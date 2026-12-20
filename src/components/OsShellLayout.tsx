@@ -58,6 +58,7 @@ import {
 } from '../lib/workspaceTheme.ts';
 import { GlassSheet } from './os/GlassPrimitives.tsx';
 import { IdentityAvatar } from './os/IdentityAvatar.tsx';
+import { WorkspaceSwitcher } from './os/WorkspaceSwitcher.tsx';
 import { PersonalizeSheet } from './PersonalizeSheet.tsx';
 
 export type OsPillarId = ShellPillarId;
@@ -475,6 +476,16 @@ export function OsShellLayout({
                 </div>
               )}
             </div>
+
+            {/* BERIS 3.0 Authorized Responsibility Workspace Switcher */}
+            {hasProvider && (
+              <WorkspaceSwitcher
+                collapsed={railCollapsed}
+                darkMode={darkMode}
+                isEn={isEn}
+                onSelectWorkspace={handleNavClick}
+              />
+            )}
 
             {/* Grouped Navigation from Single Registry */}
             <nav

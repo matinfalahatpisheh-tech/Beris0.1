@@ -9,6 +9,7 @@ import {
   createPermissionDelegationTx,
   createPositionTx,
   getOrganizationOverview,
+  revokePermissionDelegationTx,
   revokePositionAssignmentTx,
 } from '../services/organizationService.ts';
 import {
@@ -126,7 +127,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/enterprise/org/assignments', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/enterprise/org/assignments', requireAuth, requirePermission('system.permissions.manage'), (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
     try {
@@ -149,6 +150,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/org/assignments/:id/revoke',
     requireAuth,
+    requirePermission('system.permissions.manage'),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(revokePositionAssignmentTx(db, actorFrom(req), String(req.params.id)));
@@ -165,6 +167,25 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
       handleErr(res, err, 'خطا در ثبت تفویض اختیار.');
     }
   });
+
+  app.post(
+    '/api/enterprise/org/delegations/:id/revoke',
+    requireAuth,
+    (req: AuthenticatedRequest, res) => {
+      try {
+        res.json(
+          revokePermissionDelegationTx(
+            db,
+            actorFrom(req),
+            String(req.params.id),
+            typeof req.body?.reason === 'string' ? req.body.reason : undefined
+          )
+        );
+      } catch (err) {
+        handleErr(res, err, 'خطا در لغو تفویض اختیار.');
+      }
+    }
+  );
 
   // ── A4 / B1: Procurement Lifecycle (PR -> PO -> GRN -> QC -> 3-Way Match) ──
   app.get('/api/enterprise/procurement', requireAuth, (req: AuthenticatedRequest, res) => {
@@ -446,6 +467,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/treasury/statements/import',
     requireAuth,
+    requirePermission('finance.bank_reconciliation.manage'),
     (req: AuthenticatedRequest, res) => {
       try {
         res.status(201).json(importBankStatementsTx(db, actorFrom(req), req.body ?? {}));
@@ -455,17 +477,23 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   );
 
-  app.post('/api/enterprise/treasury/reconcile', requireAuth, (req: AuthenticatedRequest, res) => {
-    try {
-      res.json(runMultiSignalReconciliationTx(db, actorFrom(req), req.body ?? {}));
-    } catch (err) {
-      handleErr(res, err, 'خطا در تطبیق بانکی.');
+  app.post(
+    '/api/enterprise/treasury/reconcile',
+    requireAuth,
+    requirePermission('finance.bank_reconciliation.manage'),
+    (req: AuthenticatedRequest, res) => {
+      try {
+        res.json(runMultiSignalReconciliationTx(db, actorFrom(req), req.body ?? {}));
+      } catch (err) {
+        handleErr(res, err, 'خطا در تطبیق بانکی.');
+      }
     }
-  });
+  );
 
   app.post(
     '/api/enterprise/treasury/statements/:id/reverse',
     requireAuth,
+    requirePermission('finance.bank_reconciliation.manage'),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(reverseStatementMatchTx(db, actorFrom(req), String(req.params.id)));

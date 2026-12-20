@@ -3,6 +3,12 @@ import type { EffectivePermissionContext } from '../engine/authorization.ts';
 import type { RoleId } from '../engine/osContracts.ts';
 import type { EnabledModule, UserAccount, Warehouse } from '../engine/types.ts';
 import {
+  pickDefaultWorkspaceId,
+  resolveAuthorizedWorkspaces,
+  type WorkspaceDefinition,
+  type WorkspaceId,
+} from '../engine/workspaces.ts';
+import {
   getPermissionsForRole,
   mapEffectiveAuthToNavPermissions,
   type PermissionKey,
@@ -148,6 +154,10 @@ export interface WorkspaceContextValue {
   enabledModules: EnabledModule[];
   permissions: Set<PermissionKey>;
   authContext?: EffectivePermissionContext | null;
+  authorizedWorkspaces: WorkspaceDefinition[];
+  activeWorkspaceId: WorkspaceId | null;
+  activeWorkspaceDef: WorkspaceDefinition | null;
+  setActiveWorkspaceId: (workspaceId: WorkspaceId) => boolean;
   can: (permission: PermissionKey) => boolean;
   uiPrefs: WorkspaceUiPreferences;
   setSidebarCollapsed: (collapsed: boolean) => void;
@@ -175,6 +185,10 @@ const defaultWorkspaceContext: WorkspaceContextValue = {
   enabledModules: [],
   permissions: FAIL_CLOSED_PERMS,
   authContext: null,
+  authorizedWorkspaces: [],
+  activeWorkspaceId: null,
+  activeWorkspaceDef: null,
+  setActiveWorkspaceId: () => false,
   can: () => false,
   uiPrefs: makeDefaultPrefs(),
   setSidebarCollapsed: () => {},
@@ -335,6 +349,37 @@ export function WorkspaceProvider({
   );
   const can = useCallback((permission: PermissionKey) => permissions.has(permission), [permissions]);
 
+  const authorizedWorkspaces = useMemo(
+    () => resolveAuthorizedWorkspaces(authContext, activeRoleId),
+    [authContext, activeRoleId]
+  );
+
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<WorkspaceId | null>(null);
+
+  const activeWorkspaceId = useMemo<WorkspaceId | null>(() => {
+    if (selectedWorkspaceId && authorizedWorkspaces.some((w) => w.id === selectedWorkspaceId)) {
+      return selectedWorkspaceId;
+    }
+    return pickDefaultWorkspaceId(authorizedWorkspaces, activeRoleId);
+  }, [selectedWorkspaceId, authorizedWorkspaces, activeRoleId]);
+
+  const activeWorkspaceDef = useMemo<WorkspaceDefinition | null>(
+    () => authorizedWorkspaces.find((w) => w.id === activeWorkspaceId) ?? null,
+    [authorizedWorkspaces, activeWorkspaceId]
+  );
+
+  // Guarded switcher: NEVER allows entering an unauthorized workspace
+  const setActiveWorkspaceId = useCallback(
+    (workspaceId: WorkspaceId): boolean => {
+      if (!authorizedWorkspaces.some((w) => w.id === workspaceId)) {
+        return false;
+      }
+      setSelectedWorkspaceId(workspaceId);
+      return true;
+    },
+    [authorizedWorkspaces]
+  );
+
   const value = useMemo<WorkspaceContextValue>(
     () => ({
       activeUser,
@@ -347,6 +392,10 @@ export function WorkspaceProvider({
       enabledModules,
       permissions,
       authContext: authContext ?? null,
+      authorizedWorkspaces,
+      activeWorkspaceId,
+      activeWorkspaceDef,
+      setActiveWorkspaceId,
       can,
       uiPrefs,
       setSidebarCollapsed,
@@ -370,6 +419,10 @@ export function WorkspaceProvider({
       enabledModules,
       permissions,
       authContext,
+      authorizedWorkspaces,
+      activeWorkspaceId,
+      activeWorkspaceDef,
+      setActiveWorkspaceId,
       can,
       uiPrefs,
       setSidebarCollapsed,

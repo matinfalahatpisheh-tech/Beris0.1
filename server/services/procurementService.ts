@@ -1,7 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
+import { evaluateSegregationOfDuties } from '../../src/engine/segregationOfDuties.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
@@ -274,8 +276,17 @@ export function decidePurchaseRequisitionTx(
     }
 
     // Segregation of duties: non-owner cannot self-approve their own requisition
-    if (params.decision === 'approve' && row.requested_by_user_id === actor.userId && actor.role !== 'owner') {
-      throw new HttpServiceError(403, 'تأیید درخواست خرید خودتان طبق اصل تفکیک وظایف مجاز نیست.');
+    if (params.decision === 'approve') {
+      const sod = evaluateSegregationOfDuties({
+        action: 'procurement.pr.approve',
+        creatorUserId: row.requested_by_user_id,
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        isOwner: actor.role === 'owner',
+      });
+      if (!sod.allowed) {
+        throw new HttpServiceError(403, sod.reasonFa ?? 'تأیید درخواست خرید خودتان طبق اصل تفکیک وظایف مجاز نیست.');
+      }
     }
 
     const nextStatus = params.decision === 'approve' ? 'approved' : 'rejected';

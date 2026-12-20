@@ -69,7 +69,7 @@ export function resolveBusinessContext(
     .all(actor.businessId) as Array<{ id: string; name_fa: string; member_user_ids_json: string }>;
 
   const allowedPods = podsRows.filter((p) => {
-    if (isPrivileged || effectiveRole === 'accountant' || actor.role === 'accountant') return true;
+    if (isPrivileged) return true;
     try {
       const members = JSON.parse(p.member_user_ids_json || '[]') as string[];
       return Array.isArray(members) && members.includes(actor.userId);

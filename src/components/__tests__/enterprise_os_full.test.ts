@@ -81,8 +81,8 @@ function setupMemDb() {
 
   mem
     .prepare(
-      `INSERT INTO parties (id, business_id, name, type, phone, created_at)
-       VALUES ('cust_1', 'biz_full', 'مشتری سپهر', 'customer', '09120001111', ?)`
+      `INSERT INTO parties (id, business_id, name, type, phone, assigned_salesperson_id, created_at)
+       VALUES ('cust_1', 'biz_full', 'مشتری سپهر', 'customer', '09120001111', 'u_sales', ?)`
     )
     .run(now);
 

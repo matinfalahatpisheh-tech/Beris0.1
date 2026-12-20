@@ -537,6 +537,27 @@ export function revokePositionAssignmentTx(
   });
 }
 
+function roleRank(role: string): number {
+  switch (role) {
+    case 'owner':
+      return 100;
+    case 'admin':
+      return 90;
+    case 'accountant':
+    case 'hr':
+      return 50;
+    case 'buyer':
+    case 'sales':
+    case 'warehouse':
+    case 'quality':
+    case 'logistics':
+    case 'support':
+      return 30;
+    default:
+      return 0;
+  }
+}
+
 export function createPermissionDelegationTx(
   db: DatabaseSync,
   actor: LifecycleActor,
@@ -556,34 +577,91 @@ export function createPermissionDelegationTx(
   if (!toUserId || toUserId === actor.userId) {
     throw new HttpServiceError(400, 'گیرنده تفویض اختیار باید کاربر دیگری در سازمان باشد.');
   }
+  if (!ALLOWED_PERMISSION_ROLES.has(scopeRole as PositionPermissionRole)) {
+    throw new HttpServiceError(400, 'نقش تفویض اختیار نامعتبر است.');
+  }
   if (reason.length < 3) {
     throw new HttpServiceError(400, 'ثبت دلیل تفویض اختیار الزامی است.');
   }
-  if (!endsAtIso || endsAtIso <= todayIsoDate()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(endsAtIso) || endsAtIso <= todayIsoDate()) {
     throw new HttpServiceError(400, 'تاریخ پایان تفویض اختیار باید در آینده باشد.');
   }
+
+  const delegatorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+  if (delegatorPolicy && !delegatorPolicy.active) {
+    throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است و مجاز به تفویض اختیار نیست.');
+  }
+
+  const isOwner = actor.role === 'owner';
+  const delegatorRole = delegatorPolicy?.role ?? userRoleToRoleId(actor.role);
+
   // Security: cannot delegate owner/admin privileges unless actor is owner
-  if ((scopeRole === 'owner' || scopeRole === 'admin') && actor.role !== 'owner') {
+  if ((scopeRole === 'owner' || scopeRole === 'admin') && !isOwner) {
     throw new HttpServiceError(403, 'تفویض اختیارات مالک یا مدیر سیستم فقط توسط مالک مجاز است.');
+  }
+
+  // Security: prevent privilege escalation — delegator MUST actually hold the scopeRole (or outrank it via admin/owner)
+  if (!isOwner && delegatorRole !== 'admin') {
+    const held = resolveEffectiveUserAuthorities(db, actor.businessId, actor.userId);
+    const holdsRole =
+      delegatorRole === scopeRole || held.activeRoles.includes(scopeRole);
+    if (!holdsRole || roleRank(delegatorRole) < roleRank(scopeRole)) {
+      throw new HttpServiceError(
+        403,
+        `امکان تفویض نقش «${scopeRole}» وجود ندارد زیرا خودتان دارای این اختیار نیستید.`
+      );
+    }
+  }
+
+  // Security: delegator cannot delegate a higher approval amount than their own effective ceiling
+  const requestedAmount = Math.max(0, Math.trunc(Number(params.maxAmountRial) || 0));
+  if (!isOwner) {
+    const held = resolveEffectiveUserAuthorities(db, actor.businessId, actor.userId);
+    const actorCeiling = Math.max(
+      delegatorPolicy?.approvalLimitRial ?? 0,
+      held.maxApprovalLimitRial
+    );
+    if (requestedAmount > actorCeiling) {
+      throw new HttpServiceError(
+        403,
+        'سقف مبلغ تفویض‌شده نمی‌تواند از سقف تأیید مجاز خودتان بیشتر باشد.'
+      );
+    }
   }
 
   return runInTransaction(db, () => {
     const targetUser = db
       .prepare('SELECT id, name FROM users WHERE id = ? AND business_id = ?')
       .get(toUserId, actor.businessId) as { id: string; name: string } | undefined;
-    if (!targetUser) throw new HttpServiceError(404, 'کاربر گیرنده یافت نشد.');
+    if (!targetUser) throw new HttpServiceError(404, 'کاربر گیرنده در این سازمان یافت نشد.');
+
+    const targetPolicy = loadUserPolicyRow(db, actor.businessId, toUserId);
+    if (targetPolicy && !targetPolicy.active) {
+      throw new HttpServiceError(400, 'امکان تفویض اختیار به کاربر غیرفعال وجود ندارد.');
+    }
+
+    const today = todayIsoDate();
+    const conflict = db
+      .prepare(
+        `SELECT id FROM permission_delegations
+         WHERE business_id = ? AND from_user_id = ? AND to_user_id = ?
+           AND scope_role = ? AND active = 1 AND ends_at_iso >= ?`
+      )
+      .get(actor.businessId, actor.userId, toUserId, scopeRole, today);
+    if (conflict) {
+      throw new HttpServiceError(409, 'تفویض اختیار فعال مشابه برای این کاربر و نقش قبلاً ثبت شده است.');
+    }
 
     const id = genId('dlg');
     const nowIso = new Date().toISOString();
-    const startsAtIso = todayIsoDate();
-    const maxAmountRial = Math.max(0, Math.trunc(Number(params.maxAmountRial) || 0));
+    const startsAtIso = today;
 
     db.prepare(
       `INSERT INTO permission_delegations (
         id, business_id, from_user_id, to_user_id, scope_role, max_amount_rial,
         reason, starts_at_iso, ends_at_iso, active, created_at_iso
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
-    ).run(id, actor.businessId, actor.userId, toUserId, scopeRole, maxAmountRial, reason, startsAtIso, endsAtIso, nowIso);
+    ).run(id, actor.businessId, actor.userId, toUserId, scopeRole, requestedAmount, reason, startsAtIso, endsAtIso, nowIso);
 
     insertAuditLogRow(db, {
       businessId: actor.businessId,
@@ -593,7 +671,8 @@ export function createPermissionDelegationTx(
       action: 'تفویض اختیار موقت',
       targetType: 'permission_delegation',
       targetId: id,
-      summary: `تفویض نقش ${scopeRole} به «${targetUser.name}» تا ${endsAtIso}`,
+      summary: `تفویض نقش ${scopeRole} (سقف ${requestedAmount}) به «${targetUser.name}» از ${startsAtIso} تا ${endsAtIso}`,
+      afterJson: JSON.stringify({ toUserId, scopeRole, maxAmountRial: requestedAmount, startsAtIso, endsAtIso, reason }),
     });
 
     return {
@@ -604,7 +683,7 @@ export function createPermissionDelegationTx(
       toUserId,
       toUserName: targetUser.name,
       scopeRole,
-      maxAmountRial,
+      maxAmountRial: requestedAmount,
       reason,
       startsAtIso,
       endsAtIso,
@@ -614,8 +693,57 @@ export function createPermissionDelegationTx(
 }
 
 /**
+ * Revokes an active permission delegation immediately AND invalidates active sessions
+ * of the delegatee so stale elevated permissions cannot persist (A3).
+ */
+export function revokePermissionDelegationTx(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  delegationId: string,
+  reason?: string
+): { ok: true; revokedSessions: number } {
+  return runInTransaction(db, () => {
+    const row = db
+      .prepare(
+        `SELECT id, from_user_id, to_user_id, scope_role, active
+         FROM permission_delegations WHERE id = ? AND business_id = ?`
+      )
+      .get(delegationId, actor.businessId) as
+      | { id: string; from_user_id: string; to_user_id: string; scope_role: string; active: number }
+      | undefined;
+    if (!row) throw new HttpServiceError(404, 'تفویض اختیار یافت نشد.');
+
+    const canRevoke =
+      row.from_user_id === actor.userId || isOwnerOrAdmin(db, actor);
+    if (!canRevoke) {
+      throw new HttpServiceError(403, 'فقط تفویض‌دهنده، مالک یا مدیر سیستم مجاز به لغو این تفویض اختیار است.');
+    }
+
+    db.prepare(
+      'UPDATE permission_delegations SET active = 0 WHERE id = ? AND business_id = ?'
+    ).run(delegationId, actor.businessId);
+
+    const revokedSessions = revokeAllUserSessions(db, row.to_user_id, actor.businessId);
+
+    insertAuditLogRow(db, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'لغو تفویض اختیار و ابطال نشست‌ها',
+      targetType: 'permission_delegation',
+      targetId: delegationId,
+      summary: `لغو تفویض نقش ${row.scope_role} و ابطال ${revokedSessions} نشست فعال کاربر${reason ? ` (${reason})` : ''}`,
+    });
+
+    return { ok: true, revokedSessions };
+  });
+}
+
+/**
  * Resolves a user's active effective positions & delegated authorities server-side.
- * Never trusts stale JWT claims or auto-promotes specialists to owner.
+ * Never trusts stale JWT claims, auto-promotes specialists to owner, or honors
+ * delegations from deactivated users.
  */
 export function resolveEffectiveUserAuthorities(
   db: DatabaseSync,
@@ -645,11 +773,17 @@ export function resolveEffectiveUserAuthorities(
 
   const delegRows = db
     .prepare(
-      `SELECT scope_role, max_amount_rial FROM permission_delegations
-       WHERE business_id = ? AND to_user_id = ? AND active = 1
-         AND starts_at_iso <= ? AND ends_at_iso >= ?`
+      `SELECT d.from_user_id, d.scope_role, d.max_amount_rial
+       FROM permission_delegations d
+       JOIN users fu ON fu.id = d.from_user_id AND fu.business_id = d.business_id
+       WHERE d.business_id = ? AND d.to_user_id = ? AND d.active = 1
+         AND d.starts_at_iso <= ? AND d.ends_at_iso >= ?`
     )
-    .all(businessId, userId, today, today) as Array<{ scope_role: string; max_amount_rial: number }>;
+    .all(businessId, userId, today, today) as Array<{
+    from_user_id: string;
+    scope_role: string;
+    max_amount_rial: number;
+  }>;
 
   const roles = new Set<string>();
   let maxLimit = 0;
@@ -658,6 +792,9 @@ export function resolveEffectiveUserAuthorities(
     if (r.approval_limit_rial > maxLimit) maxLimit = r.approval_limit_rial;
   }
   for (const d of delegRows) {
+    // Only honor delegation if the delegator account is still active
+    const delegatorPolicy = loadUserPolicyRow(db, businessId, d.from_user_id);
+    if (delegatorPolicy && !delegatorPolicy.active) continue;
     roles.add(d.scope_role);
     if (d.max_amount_rial > maxLimit) maxLimit = d.max_amount_rial;
   }

@@ -26,6 +26,7 @@ import {
   roleIdToUserRole,
   userRoleToRoleId,
 } from '../../src/engine/policies.ts';
+import { evaluateSegregationOfDuties } from '../../src/engine/segregationOfDuties.ts';
 import type {
   EmployeeRecord,
   JournalEntry,
@@ -981,17 +982,18 @@ export function transitionPayrollRunTx(
       throw new HttpServiceError(403, 'تأیید و ثبت حسابداری حقوق فقط برای مدیر یا حسابدار مجاز است.');
     }
 
-    // Maker-checker control: non-owner preparer cannot self-approve their own payroll run
-    if (
-      params.nextStatus === 'approved' &&
-      actor.role !== 'owner' &&
-      row.created_by &&
-      row.created_by === actor.userId
-    ) {
-      throw new HttpServiceError(
-        403,
-        'طبق کنترل تفکیک وظایف، تهیه‌کننده لیست حقوق مجاز به تأیید نهایی لیست خودش نیست.'
-      );
+    // Maker-checker control via canonical Segregation of Duties engine
+    if (params.nextStatus === 'approved') {
+      const sod = evaluateSegregationOfDuties({
+        action: 'payroll.approve',
+        creatorUserId: row.created_by,
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        isOwner: actor.role === 'owner',
+      });
+      if (!sod.allowed) {
+        throw new HttpServiceError(403, sod.reasonFa ?? 'طبق کنترل تفکیک وظایف، تهیه‌کننده لیست حقوق مجاز به تأیید نهایی لیست خودش نیست.');
+      }
     }
 
     const lines = JSON.parse(row.lines_json) as PayrollLine[];

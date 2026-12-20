@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
@@ -44,28 +45,56 @@ function nextDocNumber(db: DatabaseSync, table: string, prefix: string, business
 }
 
 export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActor) {
-  const roleId = getEffectiveRole(db, actor);
-  if (roleId === 'hr') {
-    throw new HttpServiceError(403, 'نقش منابع انسانی دسترسی به فروش و ارسال ندارد.');
+  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+  if (policy && !policy.active) {
+    throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
   }
+  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
+  if (roleId === 'hr' || roleId === 'restricted') {
+    throw new HttpServiceError(403, 'مجوز دسترسی به فروش و ارسال را ندارید.');
+  }
+
+  const isPrivileged = actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant';
+  const assignedPartyIds =
+    !isPrivileged && (roleId === 'sales' || roleId === 'medical_plugin')
+      ? new Set(
+          (
+            db
+              .prepare('SELECT id FROM parties WHERE business_id = ? AND assigned_salesperson_id = ?')
+              .all(actor.businessId, actor.userId) as Array<{ id: string }>
+          ).map((p) => p.id)
+        )
+      : null;
+
+  const allowWarehouse = (warehouseId: string) => {
+    if (isPrivileged || assignedPartyIds !== null) return true;
+    return isWarehouseAllowedFailClosed('explicit_only', policy?.allowedWarehouseIds ?? [], warehouseId);
+  };
 
   const orders = (
     db
       .prepare('SELECT * FROM sales_orders WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
       .all(actor.businessId) as Array<Record<string, unknown>>
-  ).map((r) => ({
-    id: String(r.id),
-    number: String(r.number),
-    partyId: String(r.party_id),
-    partyName: String(r.party_name),
-    warehouseId: String(r.warehouse_id),
-    status: String(r.status),
-    lines: safeParse<SalesOrderLine[]>(r.lines_json as string, []),
-    totalAmountRial: Number(r.total_amount_rial ?? 0),
-    expectedDeliveryIso: r.expected_delivery_iso ? String(r.expected_delivery_iso) : null,
-    notes: String(r.notes ?? ''),
-    createdAtIso: String(r.created_at_iso),
-  }));
+  )
+    .filter((r) => {
+      const pid = String(r.party_id);
+      const wid = String(r.warehouse_id);
+      if (assignedPartyIds !== null && !assignedPartyIds.has(pid)) return false;
+      return allowWarehouse(wid);
+    })
+    .map((r) => ({
+      id: String(r.id),
+      number: String(r.number),
+      partyId: String(r.party_id),
+      partyName: String(r.party_name),
+      warehouseId: String(r.warehouse_id),
+      status: String(r.status),
+      lines: safeParse<SalesOrderLine[]>(r.lines_json as string, []),
+      totalAmountRial: Number(r.total_amount_rial ?? 0),
+      expectedDeliveryIso: r.expected_delivery_iso ? String(r.expected_delivery_iso) : null,
+      notes: String(r.notes ?? ''),
+      createdAtIso: String(r.created_at_iso),
+    }));
 
   const reservations = (
     db
@@ -141,9 +170,20 @@ export function createSalesOrderTx(
 
   return runInTransaction(db, () => {
     const party = db
-      .prepare('SELECT id, name FROM parties WHERE id = ? AND business_id = ?')
-      .get(String(params.partyId), actor.businessId) as { id: string; name: string } | undefined;
+      .prepare('SELECT id, name, assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?')
+      .get(String(params.partyId), actor.businessId) as
+      | { id: string; name: string; assigned_salesperson_id: string | null }
+      | undefined;
     if (!party) throw new HttpServiceError(404, 'مشتری یافت نشد.');
+
+    if (
+      actor.role !== 'owner' &&
+      roleId !== 'admin' &&
+      roleId !== 'accountant' &&
+      party.assigned_salesperson_id !== actor.userId
+    ) {
+      throw new HttpServiceError(403, 'این مشتری به شما تخصیص داده نشده است و مجاز به ثبت سفارش برای آن نیستید.');
+    }
 
     const wh = db
       .prepare('SELECT id FROM warehouses WHERE id = ? AND business_id = ?')
