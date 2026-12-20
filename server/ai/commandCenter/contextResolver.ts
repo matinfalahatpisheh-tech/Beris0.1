@@ -29,17 +29,36 @@ export function resolveBusinessContext(
   const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
   const effectiveRole = policy?.role ?? userRoleToRoleId(actor.role);
   const isPrivileged = effectiveRole === 'admin' || actor.role === 'owner';
+  const isAccountant = effectiveRole === 'accountant';
   const policyActive = policy ? policy.active : true;
-  const allowedWarehouseIds = isPrivileged ? [] : (policy?.allowedWarehouseIds ?? []);
+  const allowedWarehouseIds = isPrivileged || isAccountant ? [] : (policy?.allowedWarehouseIds ?? []);
   const canAccessPayroll =
     effectiveRole === 'admin' ||
     actor.role === 'owner' ||
     effectiveRole === 'hr' ||
     Boolean(policy?.canAccessPayroll);
 
-  const partiesRows = db
-    .prepare('SELECT id, name, type FROM parties WHERE business_id = ? ORDER BY name LIMIT 120')
-    .all(actor.businessId) as Array<{ id: string; name: string; type: 'customer' | 'supplier' | 'both' }>;
+  const allPartiesRows = db
+    .prepare('SELECT id, name, type, assigned_salesperson_id FROM parties WHERE business_id = ? ORDER BY name LIMIT 120')
+    .all(actor.businessId) as Array<{
+    id: string;
+    name: string;
+    type: 'customer' | 'supplier' | 'both';
+    assigned_salesperson_id: string | null;
+  }>;
+
+  const partiesRows = allPartiesRows
+    .filter((p) => {
+      if (isPrivileged || isAccountant) return true;
+      if (effectiveRole === 'sales' || effectiveRole === 'medical_plugin') {
+        return (p.type === 'customer' || p.type === 'both') && p.assigned_salesperson_id === actor.userId;
+      }
+      if (effectiveRole === 'buyer' || effectiveRole === 'warehouse') {
+        return p.type === 'supplier' || p.type === 'both';
+      }
+      return false;
+    })
+    .map(({ id, name, type }) => ({ id, name, type }));
 
   const usersRows = db
     .prepare('SELECT id, name, role FROM users WHERE business_id = ? ORDER BY name LIMIT 60')
@@ -64,7 +83,13 @@ export function resolveBusinessContext(
     .all(actor.businessId) as Array<{ id: string; name: string }>;
 
   const allowedWarehouses =
-    allowedWarehouseIds.length > 0 ? whRows.filter((w) => allowedWarehouseIds.includes(w.id)) : whRows;
+    isPrivileged || isAccountant
+      ? whRows
+      : effectiveRole === 'hr' || effectiveRole === 'restricted'
+        ? []
+        : allowedWarehouseIds.length > 0
+          ? whRows.filter((w) => allowedWarehouseIds.includes(w.id))
+          : [];
 
   // Sanitize UI context (never allow arbitrary long strings)
   const cleanUi: ActiveUiContext = {

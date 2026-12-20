@@ -397,6 +397,8 @@ describe('Security guards and idempotent database migrations', () => {
       '011_security_hardening_and_handoff_state',
       '012_ai_command_center_observability',
       '013_experience_os_onboarding_and_closing',
+      '014_enterprise_os_integrity_core',
+      '015_enterprise_os_full_operations',
     ]);
 
     const second = runMigrations(db);

@@ -56,6 +56,8 @@ const ROLE_LABELS: Record<UserRole, string> = {
   salesperson: 'فروشنده (فاکتور، چک، مشتری)',
   warehouse: 'انباردار (موجودی کالا)',
   buyer: 'مسئول خرید و تدارکات (تأمین و سفارش)',
+  hr: 'منابع انسانی و پرسنل',
+  restricted: 'دسترسی محدود',
 };
 
 export function SettingsView({

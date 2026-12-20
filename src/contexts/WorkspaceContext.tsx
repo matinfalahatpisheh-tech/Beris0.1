@@ -1,8 +1,10 @@
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from 'react';
+import type { EffectivePermissionContext } from '../engine/authorization.ts';
 import type { RoleId } from '../engine/osContracts.ts';
 import type { EnabledModule, UserAccount, Warehouse } from '../engine/types.ts';
 import {
   getPermissionsForRole,
+  mapEffectiveAuthToNavPermissions,
   type PermissionKey,
 } from '../navigation/navigationRegistry.ts';
 
@@ -84,7 +86,7 @@ function loadPreferences(businessId: string, userId: string): WorkspaceUiPrefere
     const accent =
       parsed.accentTheme && VALID_ACCENT_THEMES.has(parsed.accentTheme)
         ? parsed.accentTheme
-        : 'auto';
+        : 'role';
     return {
       sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
       expandedGroups: {
@@ -145,6 +147,7 @@ export interface WorkspaceContextValue {
   setActiveWarehouseId: (warehouseId: string) => void;
   enabledModules: EnabledModule[];
   permissions: Set<PermissionKey>;
+  authContext?: EffectivePermissionContext | null;
   can: (permission: PermissionKey) => boolean;
   uiPrefs: WorkspaceUiPreferences;
   setSidebarCollapsed: (collapsed: boolean) => void;
@@ -159,17 +162,20 @@ export interface WorkspaceContextValue {
   resetShellPrefs: () => void;
 }
 
+const FAIL_CLOSED_PERMS = new Set<PermissionKey>();
+
 const defaultWorkspaceContext: WorkspaceContextValue = {
   activeUser: null,
-  activeRoleId: 'admin',
+  activeRoleId: 'restricted',
   canSwitchDemoRole: false,
   activeOrganization: null,
   warehouses: [],
   activeWarehouseId: 'all',
   setActiveWarehouseId: () => {},
   enabledModules: [],
-  permissions: getPermissionsForRole('admin'),
-  can: (permission) => getPermissionsForRole('admin').has(permission),
+  permissions: FAIL_CLOSED_PERMS,
+  authContext: null,
+  can: () => false,
   uiPrefs: makeDefaultPrefs(),
   setSidebarCollapsed: () => {},
   toggleSidebarCollapsed: () => {},
@@ -197,6 +203,7 @@ interface WorkspaceProviderProps {
   };
   warehouses: Warehouse[];
   enabledModules: EnabledModule[];
+  authContext?: EffectivePermissionContext | null;
   children: ReactNode;
 }
 
@@ -212,6 +219,7 @@ export function WorkspaceProvider({
   activeOrganization,
   warehouses,
   enabledModules,
+  authContext,
   children,
 }: WorkspaceProviderProps) {
   const [activeWarehouseId, setActiveWarehouseId] = useState<string>('all');
@@ -318,7 +326,13 @@ export function WorkspaceProvider({
     updatePrefs(() => makeDefaultPrefs());
   }, [updatePrefs]);
 
-  const permissions = useMemo(() => getPermissionsForRole(activeRoleId), [activeRoleId]);
+  const permissions = useMemo(
+    () =>
+      authContext && authContext.effectiveRoleId === activeRoleId
+        ? mapEffectiveAuthToNavPermissions(authContext)
+        : getPermissionsForRole(activeRoleId),
+    [authContext, activeRoleId]
+  );
   const can = useCallback((permission: PermissionKey) => permissions.has(permission), [permissions]);
 
   const value = useMemo<WorkspaceContextValue>(
@@ -332,6 +346,7 @@ export function WorkspaceProvider({
       setActiveWarehouseId,
       enabledModules,
       permissions,
+      authContext: authContext ?? null,
       can,
       uiPrefs,
       setSidebarCollapsed,
@@ -354,6 +369,7 @@ export function WorkspaceProvider({
       activeWarehouseId,
       enabledModules,
       permissions,
+      authContext,
       can,
       uiPrefs,
       setSidebarCollapsed,

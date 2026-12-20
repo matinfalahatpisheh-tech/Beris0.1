@@ -955,6 +955,7 @@ export function transitionPayrollRunTx(
           policy_disclaimer_fa: string;
           lines_json: string;
           journal_entry_id: string | null;
+          created_by?: string | null;
         }
       | undefined;
 
@@ -980,15 +981,81 @@ export function transitionPayrollRunTx(
       throw new HttpServiceError(403, 'تأیید و ثبت حسابداری حقوق فقط برای مدیر یا حسابدار مجاز است.');
     }
 
+    // Maker-checker control: non-owner preparer cannot self-approve their own payroll run
+    if (
+      params.nextStatus === 'approved' &&
+      actor.role !== 'owner' &&
+      row.created_by &&
+      row.created_by === actor.userId
+    ) {
+      throw new HttpServiceError(
+        403,
+        'طبق کنترل تفکیک وظایف، تهیه‌کننده لیست حقوق مجاز به تأیید نهایی لیست خودش نیست.'
+      );
+    }
+
     const lines = JSON.parse(row.lines_json) as PayrollLine[];
     const nowIso = new Date().toISOString();
     let journalEntryId = row.journal_entry_id ?? undefined;
     let createdJournal: JournalEntry | undefined;
 
     if (params.nextStatus === 'posted') {
+      const totalGross = lines.reduce(
+        (s, l) => s + l.baseSalaryRial + l.overtimePayRial + l.commissionRial,
+        0
+      );
+      const totalTaxAndInsurance = lines.reduce((s, l) => s + l.taxAndInsuranceEstimateRial, 0);
+      const totalAdvanceAndLoan = lines.reduce(
+        (s, l) => s + l.advanceDeductionRial + l.loanDeductionRial,
+        0
+      );
       const totalNet = lines.reduce((s, l) => s + l.netPayableRial, 0);
-      if (totalNet <= 0) {
-        throw new HttpServiceError(400, 'جمع خالص پرداختی لیست حقوق باید بزرگ‌تر از صفر باشد.');
+
+      if (totalGross <= 0 || totalNet <= 0) {
+        throw new HttpServiceError(400, 'جمع حقوق ناخالص و خالص پرداختی باید بزرگ‌تر از صفر باشد.');
+      }
+
+      // Build balanced double-entry payroll lines (Gross Expense vs Liabilities + Deductions + Net Bank)
+      const effectiveCredits = totalNet + totalTaxAndInsurance + totalAdvanceAndLoan;
+      const journalLines: JournalEntry['lines'] = [
+        {
+          accountCode: '6100',
+          accountName: `${ACCOUNT_NAMES['6100']} (حقوق ناخالص)`,
+          debitRial: Math.max(totalGross, effectiveCredits),
+          creditRial: 0,
+        },
+        {
+          accountCode: '1020',
+          accountName: `${ACCOUNT_NAMES['1020']} (خالص پرداختی حقوق)`,
+          debitRial: 0,
+          creditRial: totalNet,
+        },
+      ];
+      if (totalTaxAndInsurance > 0) {
+        journalLines.push({
+          accountCode: '2100',
+          accountName: `${ACCOUNT_NAMES['2100']} (بدهی مالیات و بیمه سهم کارمند)`,
+          debitRial: 0,
+          creditRial: totalTaxAndInsurance,
+        });
+      }
+      if (totalAdvanceAndLoan > 0) {
+        journalLines.push({
+          accountCode: '1100',
+          accountName: `${ACCOUNT_NAMES['1100']} (کسر مساعده و وام پرسنل)`,
+          debitRial: 0,
+          creditRial: totalAdvanceAndLoan,
+        });
+      }
+      // If rounding/clamping left a residual gap between gross and credit total, record it as payroll payable
+      const residualCredit = totalGross - effectiveCredits;
+      if (residualCredit > 0) {
+        journalLines.push({
+          accountCode: '2100',
+          accountName: `${ACCOUNT_NAMES['2100']} (سایر تعهدات حقوق)`,
+          debitRial: 0,
+          creditRial: residualCredit,
+        });
       }
 
       const jId = `jrn_pr_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
@@ -998,21 +1065,8 @@ export function transitionPayrollRunTx(
         dateIso: todayIsoDate(),
         referenceType: 'expense',
         referenceId: row.id,
-        description: `پرداخت و ثبت سند حقوق و دستمزد ${row.period_jalali} (${lines.length} نفر)`,
-        lines: [
-          {
-            accountCode: '6100',
-            accountName: ACCOUNT_NAMES['6100'],
-            debitRial: totalNet,
-            creditRial: 0,
-          },
-          {
-            accountCode: '1020',
-            accountName: ACCOUNT_NAMES['1020'],
-            debitRial: 0,
-            creditRial: totalNet,
-          },
-        ],
+        description: `ثبت سند کامل حقوق و دستمزد ${row.period_jalali} (ناخالص ${formatToman(totalGross)} / خالص ${formatToman(totalNet)} / کسورات و تعهدات ${formatToman(totalTaxAndInsurance + totalAdvanceAndLoan)})`,
+        lines: journalLines,
         createdBy: actor.userId,
         createdAt: nowIso,
       };

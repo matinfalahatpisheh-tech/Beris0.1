@@ -44,6 +44,7 @@ export const ROLE_DEFAULT_ACCENT: Record<RoleId, AccentSwatchId> = {
   warehouse: 'sky',
   hr: 'rose',
   medical_plugin: 'violet',
+  restricted: 'cyan',
 };
 
 export const ROLE_ACCENT_META: ReadonlyArray<{

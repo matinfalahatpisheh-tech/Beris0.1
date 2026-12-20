@@ -83,6 +83,7 @@ import { registerOsCoreRoutes } from './server/routes/osCore.ts';
 import { registerAiCommandCenterRoutes } from './server/routes/aiCommandCenter.ts';
 import { registerWorkCenterRoutes } from './server/routes/workCenter.ts';
 import { registerExperienceOsRoutes } from './server/routes/experienceOs.ts';
+import { registerEnterpriseOpsRoutes } from './server/routes/enterpriseOps.ts';
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
@@ -614,7 +615,7 @@ app.post(
 app.post(
   '/api/invoices',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requireRole(['owner', 'accountant', 'salesperson', 'buyer']),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
@@ -634,6 +635,19 @@ app.post(
       docKind = 'invoice',
       warehouseId,
     } = req.body ?? {};
+
+    if (s.role === 'salesperson' && (type === 'purchase' || type === 'purchase_return')) {
+      res.status(403).json({
+        error: 'فروشنده مجوز ثبت فاکتور خرید یا برگشت از خرید را ندارد.',
+      });
+      return;
+    }
+    if (s.role === 'buyer' && (type === 'sale' || type === 'sale_return')) {
+      res.status(403).json({
+        error: 'کارشناس خرید فقط مجاز به ثبت اسناد خرید است.',
+      });
+      return;
+    }
 
     try {
       const result = executeIdempotentMutation(db, {
@@ -2277,6 +2291,7 @@ registerOsCoreRoutes(app);
 registerWorkCenterRoutes(app);
 registerAiCommandCenterRoutes(app);
 registerExperienceOsRoutes(app);
+registerEnterpriseOpsRoutes(app);
 app.use(apiNotFoundHandler);
 
 async function startServer() {

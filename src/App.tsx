@@ -27,6 +27,7 @@ import {
   PanelRightOpen,
   Plus,
   RotateCcw,
+  Scale,
   Search,
   Send,
   Settings,
@@ -101,6 +102,9 @@ const ChecksView = lazy(() =>
 );
 const CommandModulesBrowser = lazy(() =>
   import('./components/CommandModulesBrowser.tsx').then((m) => ({ default: m.CommandModulesBrowser }))
+);
+const EnterpriseOpsView = lazy(() =>
+  import('./components/enterprise/EnterpriseOpsView.tsx').then((m) => ({ default: m.EnterpriseOpsView }))
 );
 const CommandPaletteModal = lazy(() =>
   import('./components/CommandPaletteModal.tsx').then((m) => ({ default: m.CommandPaletteModal }))
@@ -219,7 +223,7 @@ export default function App() {
   const [section, setSection] = useState<NavSection>('home');
   const [businessSubTab, setBusinessSubTab] = useState<BusinessSubTab>('sales');
   const [workflowTab, setWorkflowTab] = useState<'inbox' | 'my_desk' | 'approvals' | 'pods' | 'ocr' | 'sales' | 'purchases' | 'inventory' | 'parties' | 'assistant'>('approvals');
-  const [commandTab, setCommandTab] = useState<'analytics' | 'policies' | 'modules' | 'settings'>('settings');
+  const [commandTab, setCommandTab] = useState<'analytics' | 'policies' | 'enterprise' | 'modules' | 'settings'>('settings');
   const [pendingPolicyPrompt, setPendingPolicyPrompt] = useState<string>('');
   const [financeSubTab, setFinanceSubTab] = useState<FinanceSubTab>('checks');
   const [analyticsSubTab, setAnalyticsSubTab] = useState<AnalyticsSubTab>('overview');
@@ -1205,9 +1209,9 @@ export default function App() {
       navigateTo('assistant');
     } else {
       const target =
-        subTarget === 'policies' || subTarget === 'modules' || subTarget === 'settings'
+        subTarget === 'policies' || subTarget === 'enterprise' || subTarget === 'modules' || subTarget === 'settings'
           ? subTarget
-          : commandTab === 'policies' || commandTab === 'modules' || commandTab === 'settings'
+          : commandTab === 'policies' || commandTab === 'enterprise' || commandTab === 'modules' || commandTab === 'settings'
             ? commandTab
             : 'settings';
       navigateTo('settings', target);
@@ -1285,6 +1289,7 @@ export default function App() {
           }}
           warehouses={workspace.warehouses}
           enabledModules={enabledModules}
+          authContext={workspace.authContext}
         >
         <OsShellLayout
           activePillar={activePillar}
@@ -2120,6 +2125,7 @@ export default function App() {
                     <div className="flex sm:inline-flex items-center gap-1 p-1.5 rounded-2xl glass-pill overflow-x-auto max-w-full">
                       {[
                         { id: 'policies' as const, label: i18n.t('سیاست‌های دسترسی', 'Access Policies'), icon: User },
+                        { id: 'enterprise' as const, label: i18n.t('تدارکات و کنترل سازمانی', 'Enterprise & Procurement'), icon: Scale },
                         { id: 'modules' as const, label: i18n.t('ماژول‌ها و افزونه‌ها', 'Modules & Extensions'), icon: Cpu },
                         { id: 'settings' as const, label: i18n.t('تنظیمات', 'Settings'), icon: Settings },
                       ].map((tab) => {
@@ -2156,6 +2162,17 @@ export default function App() {
                           await apiMutate(`/api/os/policies/${userId}`, 'PUT', patch, 'ذخیره سیاست دسترسی');
                           showToast('سیاست دسترسی و شیفت کاربر ذخیره شد ✓');
                         }}
+                      />
+                    )}
+
+                    {commandTab === 'enterprise' && (
+                      <EnterpriseOpsView
+                        workspace={workspace}
+                        authToken={token}
+                        onRefreshWorkspace={async () => {
+                          if (token) await fetchWorkspace(token);
+                        }}
+                        onToast={showToast}
                       />
                     )}
 
