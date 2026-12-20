@@ -115,9 +115,14 @@ describe('Phase 2C: Work Center Backend Service, Lifecycle, Security & Aggregati
       transitionWorkTaskStatusTx(db, warehouse, { taskId: task.id, nextStatus: 'completed' })
     ).toThrow(/مجاز نیست/);
 
-    // Cancel requires reason
+    // Assignee cannot cancel a task created by owner
     expect(() =>
       transitionWorkTaskStatusTx(db, warehouse, { taskId: task.id, nextStatus: 'cancelled' })
+    ).toThrow(/مجوز انجام/);
+
+    // Owner cancel requires reason
+    expect(() =>
+      transitionWorkTaskStatusTx(db, owner, { taskId: task.id, nextStatus: 'cancelled' })
     ).toThrow(/دلیل/);
 
     // Valid transitions
@@ -182,7 +187,23 @@ describe('Phase 2C: Work Center Backend Service, Lifecycle, Security & Aggregati
       })
     ).toThrow(/مجاز به تأیید/);
 
-    // Accountant self-approval on high-value payroll blocked
+    // Accountant WITHOUT explicit canAccessPayroll does not see payroll run and cannot approve
+    expect(listWorkApprovals(db, accountant).some((a) => a.domainKind === 'payroll_run')).toBe(false);
+    expect(() =>
+      decideApprovalTx(db, accountant, {
+        domainKind: 'payroll_run',
+        entityId: 'pr_1',
+        decision: 'approve',
+      })
+    ).toThrow(/مجوز حقوق/);
+
+    // Grant explicit payroll permission to accountant to verify SoD self-approval check
+    db.prepare(
+      "UPDATE user_policies SET can_access_payroll = 1 WHERE business_id = 'biz_1' AND user_id = 'u_acc'"
+    ).run();
+    expect(listWorkApprovals(db, accountant).some((a) => a.domainKind === 'payroll_run')).toBe(true);
+
+    // Accountant self-approval on high-value payroll blocked by SoD
     expect(() =>
       decideApprovalTx(db, accountant, {
         domainKind: 'payroll_run',
@@ -249,6 +270,11 @@ describe('Phase 2C: Work Center Backend Service, Lifecycle, Security & Aggregati
       actOnHandoffTx(db, warehouse, { itemId: 'h_1', operation: 'reject' })
     ).toThrow(/دلیل/);
 
+    // Direct sent -> completed jump blocked by strict transition matrix
+    expect(() =>
+      actOnHandoffTx(db, owner, { itemId: 'h_1', operation: 'complete' })
+    ).toThrow(/مجاز نیست/);
+
     // Accept
     const accepted = actOnHandoffTx(db, warehouse, { itemId: 'h_1', operation: 'accept' });
     expect(accepted.handoff.actionState).toBe('accepted');
@@ -272,10 +298,27 @@ describe('Phase 2C: Work Center Backend Service, Lifecycle, Security & Aggregati
     expect(rejected.handoff.actionState).toBe('rejected');
     expect(rejected.handoff.stage).toBe('disputed');
 
-    // Complete
+    // Direct rejected -> completed jump blocked
+    expect(() =>
+      actOnHandoffTx(db, owner, { itemId: 'h_1', operation: 'complete' })
+    ).toThrow(/مجاز نیست/);
+
+    // Valid recovery path: rejected -> return -> accept -> complete
+    const returned = actOnHandoffTx(db, owner, {
+      itemId: 'h_1',
+      operation: 'return',
+      reason: 'اصلاح و بازبینی مجدد',
+    });
+    expect(returned.handoff.actionState).toBe('returned');
+    expect(returned.handoff.stage).toBe('needs_review');
+
+    const reAccepted = actOnHandoffTx(db, owner, { itemId: 'h_1', operation: 'accept' });
+    expect(reAccepted.handoff.actionState).toBe('accepted');
+
     const completed = actOnHandoffTx(db, owner, { itemId: 'h_1', operation: 'complete' });
     expect(completed.handoff.actionState).toBe('completed');
-    expect(completed.handoff.history.length).toBe(4);
+    expect(completed.handoff.stage).toBe('posted');
+    expect(completed.handoff.history.length).toBe(6);
   });
 
   it('scopes AI missions, supports approval gate decision, and blocks non-privileged decisions', () => {

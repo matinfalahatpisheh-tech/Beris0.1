@@ -17,6 +17,112 @@ export type LifecycleStage =
   | 'disputed'
   | 'reversed';
 
+export type HandoffCanonicalState =
+  | 'draft'
+  | 'sent'
+  | 'received'
+  | 'accepted'
+  | 'in_progress'
+  | 'completed'
+  | 'rejected'
+  | 'reassigned'
+  | 'returned'
+  | 'cancelled';
+
+export type HandoffOperation =
+  | 'accept'
+  | 'reject'
+  | 'reassign'
+  | 'return'
+  | 'start'
+  | 'complete'
+  | 'cancel';
+
+/**
+ * Single source of truth: LifecycleStage is deterministically derived from canonical action_state.
+ */
+export const HANDOFF_STATE_TO_STAGE: Record<HandoffCanonicalState, LifecycleStage> = {
+  draft: 'draft',
+  sent: 'handed_off',
+  received: 'handed_off',
+  accepted: 'approved',
+  in_progress: 'handed_off',
+  completed: 'posted',
+  rejected: 'disputed',
+  reassigned: 'handed_off',
+  returned: 'needs_review',
+  cancelled: 'reversed',
+};
+
+/**
+ * Strict allowed transitions for official handoff commands.
+ * Prevents skipping acceptance/processing (e.g. sent -> completed, rejected -> completed).
+ */
+export const HANDOFF_OPERATION_TRANSITIONS: Record<
+  HandoffOperation,
+  { allowedFrom: readonly HandoffCanonicalState[]; nextState: HandoffCanonicalState; requiresReason: boolean }
+> = {
+  accept: {
+    allowedFrom: ['draft', 'sent', 'received', 'reassigned', 'returned'],
+    nextState: 'accepted',
+    requiresReason: false,
+  },
+  start: {
+    allowedFrom: ['accepted', 'reassigned'],
+    nextState: 'in_progress',
+    requiresReason: false,
+  },
+  complete: {
+    allowedFrom: ['accepted', 'in_progress'],
+    nextState: 'completed',
+    requiresReason: false,
+  },
+  reject: {
+    allowedFrom: ['draft', 'sent', 'received', 'accepted', 'in_progress', 'reassigned', 'returned'],
+    nextState: 'rejected',
+    requiresReason: true,
+  },
+  return: {
+    allowedFrom: ['sent', 'received', 'accepted', 'in_progress', 'reassigned', 'rejected'],
+    nextState: 'returned',
+    requiresReason: true,
+  },
+  reassign: {
+    allowedFrom: ['draft', 'sent', 'received', 'accepted', 'in_progress', 'reassigned', 'returned', 'rejected'],
+    nextState: 'reassigned',
+    requiresReason: true,
+  },
+  cancel: {
+    allowedFrom: ['draft', 'sent', 'received', 'returned', 'rejected'],
+    nextState: 'cancelled',
+    requiresReason: true,
+  },
+};
+
+export function deriveStageFromHandoffState(state: HandoffCanonicalState): LifecycleStage {
+  return HANDOFF_STATE_TO_STAGE[state];
+}
+
+export function deriveDefaultHandoffStateFromStage(stage: LifecycleStage): HandoffCanonicalState {
+  switch (stage) {
+    case 'draft':
+    case 'ocr_pending':
+      return 'draft';
+    case 'needs_review':
+      return 'returned';
+    case 'handed_off':
+      return 'sent';
+    case 'approved':
+      return 'accepted';
+    case 'posted':
+      return 'completed';
+    case 'disputed':
+      return 'rejected';
+    case 'reversed':
+      return 'cancelled';
+  }
+}
+
 export interface SourceTrace {
   sourceType: 'photo' | 'voice' | 'excel' | 'manual' | 'api' | 'pod_handoff';
   sourceId: string;
@@ -47,6 +153,8 @@ export interface UserPolicy {
   monthlyTargetRial?: number;
   canOverrideAfterHours: boolean;
   requiresSecondApproverAboveRial?: number;
+  /** مجوز صریح دسترسی به اطلاعات حقوق و دستمزد (برای حسابدار پیش‌فرض false است) */
+  canAccessPayroll?: boolean;
 }
 
 export interface WorkspaceNavItem {

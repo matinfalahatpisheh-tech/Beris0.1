@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Building2, Cpu, FileSpreadsheet, KeyRound, Moon, Shield, Sun, Wifi, WifiOff } from 'lucide-react';
+import { Building2, Cpu, FileSpreadsheet, KeyRound, Moon, Palette, Shield, Sun, Wifi, WifiOff } from 'lucide-react';
+import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
 import { toPersianDigits } from '../engine/persian.ts';
 import type { UserPolicy } from '../engine/osContracts.ts';
 import type {
@@ -10,7 +11,9 @@ import type {
   UserRole,
 } from '../engine/types.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { ACCENT_THEME_OPTIONS } from '../lib/workspaceTheme.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
+import { PersonalizeSheet } from './PersonalizeSheet.tsx';
 import { UserPoliciesPanel } from './UserPoliciesPanel.tsx';
 
 interface SettingsViewProps {
@@ -74,7 +77,9 @@ export function SettingsView({
   onOpenPolicies,
   onOpenExtensions,
 }: SettingsViewProps) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const wsCtx = useWorkspaceContext();
+  const [personalizeOpen, setPersonalizeOpen] = useState(false);
   const [ownerPass, setOwnerPass] = useState('');
   const [newBizName, setNewBizName] = useState('');
   const [newBizTrade, setNewBizTrade] = useState('');
@@ -193,6 +198,73 @@ export function SettingsView({
               {simulateOffline ? 'آفلاین (وصل شو)' : 'آنلاین (قطع تست)'}
             </button>
           </div>
+
+          <div className="pt-3 border-t border-[var(--border-hairline)] space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Palette className="w-5 h-5 text-[var(--brand-primary)]" />
+                <div>
+                  <div className="text-sm font-medium">رنگ‌بندی نقش، شخص و محیط‌های کاری</div>
+                  <div className="text-xs text-[var(--text-secondary)]">
+                    رنگ متفاوت برای هر عنوان کاری، هر کاربر یا هر محیط کاری و چیدمان منو
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPersonalizeOpen(true)}
+                className="min-h-[38px] px-3.5 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white text-xs font-semibold cursor-pointer transition-colors shrink-0"
+              >
+                شخصی‌سازی
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'role', label: 'هر نقش / عنوان کاری' },
+                  { id: 'person', label: 'هر شخص' },
+                  { id: 'auto', label: 'هر محیط کاری' },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => wsCtx.setAccentTheme(mode.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] border cursor-pointer transition-colors ${
+                    wsCtx.uiPrefs.accentTheme === mode.id
+                      ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold'
+                      : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+              {ACCENT_THEME_OPTIONS.map((opt) => {
+                const active = wsCtx.uiPrefs.accentTheme === opt.id;
+                const swatch = darkMode ? opt.swatchDark : opt.swatchLight;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => wsCtx.setAccentTheme(opt.id)}
+                    title={opt.labelFa}
+                    aria-label={opt.labelFa}
+                    className={`w-6 h-6 rounded-full cursor-pointer transition-transform ${
+                      active ? 'ring-2 ring-offset-2 ring-[var(--brand-primary)] scale-110' : 'opacity-80 hover:opacity-100'
+                    }`}
+                    style={{ backgroundColor: swatch }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+
+          <PersonalizeSheet
+            open={personalizeOpen}
+            onClose={() => setPersonalizeOpen(false)}
+            darkMode={darkMode}
+            isEn={lang === 'en'}
+          />
         </section>
 
         {/* Swappable AI & Moadian Prep */}

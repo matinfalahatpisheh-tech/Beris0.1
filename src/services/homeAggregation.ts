@@ -21,6 +21,7 @@ import type {
   SourceTrace,
 } from '../engine/types.ts';
 import { getPermissionsForRole, type PermissionKey } from '../navigation/navigationRegistry.ts';
+import type { WorkTask } from '../types/workCenter.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 
 export type KpiTone = 'neutral' | 'positive' | 'warning' | 'danger';
@@ -168,7 +169,7 @@ export interface WorkspaceResponsibility {
 
 export interface WorkspaceTaskItem {
   id: string;
-  source: 'pod_handoff' | 'draft_invoice' | 'ocr_review' | 'payment_promise' | 'follow_up';
+  source: 'work_task' | 'pod_handoff' | 'draft_invoice' | 'ocr_review' | 'payment_promise' | 'follow_up';
   titleFa: string;
   metaFa: string;
   dueDateIso?: string;
@@ -177,6 +178,7 @@ export interface WorkspaceTaskItem {
   isCompleted: boolean;
   amountRial?: number;
   podName?: string;
+  workTask?: WorkTask;
   handoffItem?: PodHandoffItem;
   nextStage?: LifecycleStage;
   nextStageLabelFa?: string;
@@ -1565,10 +1567,56 @@ export function buildPersonalWorkspaceBundle(params: {
     });
   }
 
-  // --- Tasks (aggregated from real pods, drafts, OCR queue, promises, follow-ups) ---
+  // --- Tasks (canonical work_tasks first, then pods, drafts, OCR queue, promises) ---
   const userNameById = new Map(workspace.users.map((u) => [u.id, u.name]));
   const tasks: WorkspaceTaskItem[] = [];
   const incomingHandoffs: PersonalWorkspaceBundle['incomingHandoffs'] = [];
+
+  for (const wt of workspace.workTasks ?? []) {
+    const isCompleted = wt.status === 'completed' || wt.status === 'cancelled';
+    const isOverdue = !isCompleted && wt.dueDateIso ? diffDaysIso(wt.dueDateIso, asOfIso) > 0 : false;
+    const isWaiting = wt.status === 'waiting' || wt.status === 'blocked';
+    const severity: PrioritySeverity =
+      wt.priority === 'critical'
+        ? 'critical'
+        : wt.priority === 'high'
+          ? 'high'
+          : wt.priority === 'low'
+            ? 'low'
+            : 'medium';
+    const bucket: WorkspaceTaskItem['bucket'] = isCompleted
+      ? 'completed'
+      : isOverdue
+        ? 'overdue'
+        : wt.priority === 'critical'
+          ? 'urgent'
+          : isWaiting
+            ? 'waiting'
+            : !wt.dueDateIso || wt.dueDateIso <= asOfIso
+              ? 'today'
+              : 'upcoming';
+
+    tasks.push({
+      id: wt.id,
+      source: 'work_task',
+      titleFa: wt.title,
+      metaFa: `${wt.assigneeName ?? 'تخصیص‌نیافته'}${wt.dueDateIso ? ` · ${jalaliDateLabel(wt.dueDateIso)}` : ''}`,
+      dueDateIso: wt.dueDateIso,
+      severity,
+      bucket,
+      isCompleted,
+      podName: wt.podName,
+      workTask: wt,
+      target: { pillar: 'workflow', subTarget: 'inbox' },
+      trace: {
+        label: wt.title,
+        formula: `وظیفه رسمی مرکز کار · وضعیت: ${wt.status}`,
+        documentIds: wt.relatedEntityId ? [wt.id, wt.relatedEntityId] : [wt.id],
+        actorName: wt.creatorName,
+        details: wt.description ? [wt.description] : [],
+      },
+    });
+  }
 
   for (const pod of workspace.workPods ?? []) {
     for (const item of pod.items) {

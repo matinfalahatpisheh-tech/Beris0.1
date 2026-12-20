@@ -73,7 +73,7 @@ export function GlassSheet({
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
             onClick={onClose}
-            className="fixed inset-0 bg-black/40 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/38 backdrop-blur-md"
           />
 
           <motion.aside

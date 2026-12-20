@@ -727,6 +727,157 @@ const MIGRATIONS: Migration[] = [
       addColumnIfMissing(db, 'pod_handoff_items', 'completed_at_iso', 'TEXT');
     },
   },
+  {
+    id: 11,
+    name: '011_security_hardening_and_handoff_state',
+    run: (db) => {
+      addColumnIfMissing(db, 'user_policies', 'can_access_payroll', 'INTEGER NOT NULL DEFAULT 0');
+
+      db.exec('BEGIN');
+      try {
+        // Explicit payroll access default for admin and hr only; accountant requires explicit grant
+        db.exec("UPDATE user_policies SET can_access_payroll = 1 WHERE role IN ('admin', 'hr')");
+
+        // Backfill inconsistent handoff (stage, action_state) rows without destroying history
+        const rows = db
+          .prepare('SELECT id, stage, action_state, status_history_json FROM pod_handoff_items')
+          .all() as Array<{
+          id: string;
+          stage: string;
+          action_state: string;
+          status_history_json: string | null;
+        }>;
+        const nowIso = new Date().toISOString();
+        const updateStmt = db.prepare(
+          'UPDATE pod_handoff_items SET action_state = ?, status_history_json = ? WHERE id = ?'
+        );
+
+        for (const row of rows) {
+          let targetState: string | null = null;
+          if (row.stage === 'needs_review' && row.action_state === 'sent') {
+            targetState = 'returned';
+          } else if (row.stage === 'posted' && row.action_state !== 'completed') {
+            targetState = 'completed';
+          } else if (
+            row.stage === 'approved' &&
+            !['accepted', 'in_progress', 'completed'].includes(row.action_state)
+          ) {
+            targetState = 'accepted';
+          } else if (row.stage === 'disputed' && row.action_state !== 'rejected') {
+            targetState = 'rejected';
+          } else if (row.stage === 'reversed' && row.action_state !== 'cancelled') {
+            targetState = 'cancelled';
+          } else if (row.stage === 'draft' && row.action_state === 'sent') {
+            targetState = 'draft';
+          }
+
+          if (targetState && targetState !== row.action_state) {
+            let history: Array<Record<string, unknown>> = [];
+            try {
+              const parsed = JSON.parse(row.status_history_json || '[]');
+              if (Array.isArray(parsed)) history = parsed;
+            } catch {
+              history = [];
+            }
+            history.push({
+              atIso: nowIso,
+              actorId: 'system_migration_011',
+              actorName: 'همگام‌سازی سیستمی (Migration 011)',
+              action: 'اصلاح ناسازگاری وضعیت تحویل کار',
+              fromState: row.action_state,
+              toState: targetState,
+              reason: `Backfill based on stage='${row.stage}'`,
+            });
+            updateStmt.run(targetState, JSON.stringify(history), row.id);
+          }
+        }
+
+        db.exec(`
+          CREATE INDEX IF NOT EXISTS idx_work_tasks_creator
+            ON work_tasks(business_id, creator_id);
+          CREATE INDEX IF NOT EXISTS idx_ai_missions_initiator
+            ON ai_missions(business_id, initiated_by_user_id);
+        `);
+
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    },
+  },
+  {
+    id: 12,
+    name: '012_ai_command_center_observability',
+    run: (db) => {
+      addColumnIfMissing(db, 'ai_missions', 'command_intent_json', 'TEXT');
+      addColumnIfMissing(db, 'ai_missions', 'command_plan_json', 'TEXT');
+      addColumnIfMissing(db, 'ai_missions', 'command_preview_json', 'TEXT');
+      addColumnIfMissing(db, 'ai_missions', 'command_state', 'TEXT');
+      addColumnIfMissing(db, 'ai_missions', 'latency_ms', 'INTEGER');
+
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ai_command_metrics (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          mission_id TEXT,
+          user_id TEXT NOT NULL,
+          event_type TEXT NOT NULL,
+          intent_kind TEXT,
+          provider_mode TEXT NOT NULL,
+          model_id TEXT,
+          tool_id TEXT,
+          status TEXT NOT NULL,
+          latency_ms INTEGER NOT NULL DEFAULT 0,
+          injection_blocked INTEGER NOT NULL DEFAULT 0,
+          approval_decision TEXT,
+          error_code TEXT,
+          created_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_cmd_metrics_biz_time
+          ON ai_command_metrics(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_ai_cmd_metrics_mission
+          ON ai_command_metrics(business_id, mission_id);
+      `);
+    },
+  },
+  {
+    id: 13,
+    name: '013_experience_os_onboarding_and_closing',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS business_onboarding_state (
+          business_id TEXT PRIMARY KEY,
+          completed_steps_json TEXT NOT NULL DEFAULT '[]',
+          skipped_steps_json TEXT NOT NULL DEFAULT '[]',
+          active_step_id TEXT,
+          dismissed INTEGER NOT NULL DEFAULT 0,
+          updated_by_user_id TEXT,
+          updated_at_iso TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS daily_closing_logs (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          date_iso TEXT NOT NULL,
+          note_text TEXT NOT NULL DEFAULT '',
+          kept_risk_ids_json TEXT NOT NULL DEFAULT '[]',
+          deferred_task_ids_json TEXT NOT NULL DEFAULT '[]',
+          completed_task_ids_json TEXT NOT NULL DEFAULT '[]',
+          summary_snapshot_json TEXT NOT NULL DEFAULT '{}',
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, user_id, date_iso)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_daily_closing_biz_date
+          ON daily_closing_logs(business_id, date_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_daily_closing_user_date
+          ON daily_closing_logs(business_id, user_id, date_iso DESC);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): string[] {

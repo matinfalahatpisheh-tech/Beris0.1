@@ -276,6 +276,7 @@ export function loadUserPolicyRow(
         monthly_target_rial: number | null;
         can_override_after_hours: number;
         requires_second_approver_above_rial: number | null;
+        can_access_payroll?: number | null;
       }
     | undefined;
   if (!r) return null;
@@ -292,6 +293,8 @@ export function loadUserPolicyRow(
     monthlyTargetRial: r.monthly_target_rial ?? undefined,
     canOverrideAfterHours: r.can_override_after_hours === 1,
     requiresSecondApproverAboveRial: r.requires_second_approver_above_rial ?? undefined,
+    canAccessPayroll:
+      r.role === 'admin' || r.role === 'hr' ? true : Number(r.can_access_payroll ?? 0) === 1,
   };
 }
 
@@ -1936,6 +1939,7 @@ export function getWorkspaceSnapshot(
       monthly_target_rial: number | null;
       can_override_after_hours: number;
       requires_second_approver_above_rial: number | null;
+      can_access_payroll?: number | null;
     }>
   ).map((r) => ({
     userId: r.user_id,
@@ -1950,6 +1954,8 @@ export function getWorkspaceSnapshot(
     monthlyTargetRial: r.monthly_target_rial ?? undefined,
     canOverrideAfterHours: r.can_override_after_hours === 1,
     requiresSecondApproverAboveRial: r.requires_second_approver_above_rial ?? undefined,
+    canAccessPayroll:
+      r.role === 'admin' || r.role === 'hr' ? true : Number(r.can_access_payroll ?? 0) === 1,
   }));
 
   const handoffRows = db
@@ -2068,3 +2074,9 @@ export function getWorkspaceSnapshot(
     payrollRuns,
   };
 }
+
+/**
+ * Trusted internal-only snapshot containing full business records.
+ * NEVER return this directly from HTTP endpoints — use getUserScopedWorkspaceSnapshot instead.
+ */
+export const getInternalBusinessSnapshot = getWorkspaceSnapshot;

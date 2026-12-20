@@ -30,6 +30,7 @@ import type {
   UserAccount,
   Warehouse,
 } from '../engine/types.ts';
+import type { WorkTask } from './workCenter.ts';
 
 export type NavSection = 'home' | 'business' | 'finance' | 'analytics' | 'assistant' | 'settings';
 
@@ -67,5 +68,6 @@ export interface WorkspaceSnapshot {
   activeUserPolicy?: UserPolicy | null;
   roleWorkspaceConfig?: RoleWorkspaceConfig;
   workPods?: WorkPod[];
+  workTasks?: WorkTask[];
   payrollRuns?: PayrollRun[];
 }

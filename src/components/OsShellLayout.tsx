@@ -1,5 +1,7 @@
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
   Bell,
   Briefcase,
@@ -18,6 +20,7 @@ import {
   Mic,
   Moon,
   Package,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -48,7 +51,14 @@ import {
   resolveActiveNavItem,
   type ShellPillarId,
 } from '../navigation/navigationRegistry.ts';
+import {
+  getAccentSwatch,
+  getRoleAccent,
+  resolveEffectiveAccent,
+} from '../lib/workspaceTheme.ts';
 import { GlassSheet } from './os/GlassPrimitives.tsx';
+import { IdentityAvatar } from './os/IdentityAvatar.tsx';
+import { PersonalizeSheet } from './PersonalizeSheet.tsx';
 
 export type OsPillarId = ShellPillarId;
 export type CommandIntent = 'idle' | 'search' | 'transaction' | 'policy';
@@ -168,6 +178,8 @@ interface OsShellLayoutProps {
   onOpenCommandPalette: () => void;
   onOpenQuickAdd: () => void;
   primaryActionLabel: string;
+  canGoBack?: boolean;
+  onGoBack?: () => void;
   isLtr?: boolean;
   children: ReactNode;
 }
@@ -209,6 +221,8 @@ export function OsShellLayout({
   onOpenCommandPalette,
   onOpenQuickAdd,
   primaryActionLabel,
+  canGoBack = false,
+  onGoBack,
   isLtr = false,
   children,
 }: OsShellLayoutProps) {
@@ -250,6 +264,32 @@ export function OsShellLayout({
   const [helpOpen, setHelpOpen] = useState(false);
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [personalizeOpen, setPersonalizeOpen] = useState(false);
+
+  const identityKey = (hasProvider && ctx.activeUser?.id) || userName;
+  const activeRoleSwatch = useMemo(
+    () => getAccentSwatch(getRoleAccent(activeRoleId), darkMode),
+    [activeRoleId, darkMode]
+  );
+
+  const effectiveAccent = useMemo(
+    () =>
+      resolveEffectiveAccent(
+        hasProvider ? ctx.uiPrefs.accentTheme : 'role',
+        activePillar,
+        activeRoleId,
+        identityKey
+      ),
+    [hasProvider, ctx.uiPrefs.accentTheme, activePillar, activeRoleId, identityKey]
+  );
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-accent', effectiveAccent);
+      document.documentElement.setAttribute('data-workspace', activePillar);
+      document.documentElement.setAttribute('data-role', activeRoleId);
+    }
+  }, [effectiveAccent, activePillar, activeRoleId]);
 
   const isEn = language === 'en' || isLtr;
   const tr = (fa: string, en: string) => (isEn ? en : fa);
@@ -262,11 +302,22 @@ export function OsShellLayout({
     [activeRoleId, effectiveWorkBadge, financeBadgeCount, isEn]
   );
 
-  // Single Source of Truth navigation groups filtered by role & enabled modules
-  const navGroups = useMemo(
-    () => getVisibleNavigationGroups(activeRoleId, ctx.enabledModules),
-    [activeRoleId, ctx.enabledModules]
-  );
+  // Single Source of Truth navigation groups filtered by role, enabled modules, and user personalization
+  const navGroups = useMemo(() => {
+    const permitted = getVisibleNavigationGroups(activeRoleId, ctx.enabledModules);
+    if (!hasProvider) return permitted;
+    const hidden = new Set(
+      ctx.uiPrefs.hiddenNavGroups.filter((id) => id !== 'home' && id !== 'system_admin')
+    );
+    const orderMap = new Map(ctx.uiPrefs.navGroupOrder.map((id, idx) => [id, idx]));
+    return permitted
+      .filter((g) => !hidden.has(g.id))
+      .sort((a, b) => {
+        const ai = orderMap.has(a.id) ? orderMap.get(a.id)! : 100 + a.order;
+        const bi = orderMap.has(b.id) ? orderMap.get(b.id)! : 100 + b.order;
+        return ai - bi;
+      });
+  }, [activeRoleId, ctx.enabledModules, hasProvider, ctx.uiPrefs.hiddenNavGroups, ctx.uiPrefs.navGroupOrder]);
 
   // Normalize legacy 'ocr' alias to 'review' for active sub-route resolution
   const normalizedSubTarget = activeSubTarget === 'ocr' ? 'review' : activeSubTarget;
@@ -339,35 +390,67 @@ export function OsShellLayout({
     : '';
 
   return (
-    <div className="min-h-screen spatial-backdrop text-[var(--text-primary)] flex">
+    <div
+      data-accent={effectiveAccent}
+      data-workspace={activePillar}
+      data-role={activeRoleId}
+      className="min-h-screen spatial-backdrop text-[var(--text-primary)] flex"
+    >
       {/* Desktop Collapsible Grouped Sidebar (Single Navigation Registry) */}
       <aside
         aria-label={tr('ناوبری اصلی', 'Main navigation')}
-        className={`no-print hidden md:flex flex-col justify-between shrink-0 sticky top-0 h-screen p-3.5 transition-[width] duration-200 ${
-          railCollapsed ? 'w-[84px]' : 'w-[252px]'
-        } ${isEn ? 'pl-4 pr-2' : 'pr-4 pl-2'}`}
+        className={`no-print hidden md:flex flex-col justify-between shrink-0 sticky top-0 z-30 h-screen py-3.5 transition-[width] duration-200 ${
+          railCollapsed ? 'w-[88px]' : 'w-[256px]'
+        } ${isEn ? 'pl-3.5 pr-2' : 'pr-3.5 pl-2'}`}
       >
         <div className="glass-card p-3 flex flex-col justify-between h-full gap-3 overflow-hidden">
-          {/* Top: Brand & Business Switcher */}
+          {/* Top: Brand, Collapse Toggle & Business Switcher */}
           <div className="space-y-3 min-h-0 flex-1 flex flex-col">
             <div className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => businesses.length > 1 && setBizMenuOpen((v) => !v)}
-                className="w-full flex items-center gap-2.5 text-start p-1.5 rounded-2xl hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer"
-              >
-                <div className="w-9 h-9 rounded-2xl bg-[var(--brand-primary)] text-white flex items-center justify-center font-bold text-sm shrink-0">
-                  {isLtr ? 'B' : 'ب'}
-                </div>
-                {!railCollapsed && (
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm font-bold leading-tight truncate">
-                      {isLtr ? 'Beris' : 'بریس'}
-                    </div>
-                    <div className="text-[11px] text-[var(--text-secondary)] truncate">{businessName}</div>
+              <div className={`flex items-center gap-1.5 ${railCollapsed ? 'flex-col' : 'justify-between'}`}>
+                <button
+                  type="button"
+                  onClick={() => businesses.length > 1 && setBizMenuOpen((v) => !v)}
+                  className={`${railCollapsed ? 'justify-center' : 'flex-1 min-w-0'} flex items-center gap-2.5 text-start p-1 rounded-2xl hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer`}
+                >
+                  <div className="w-9 h-9 rounded-2xl bg-[var(--brand-primary)] text-white flex items-center justify-center font-bold text-sm shrink-0">
+                    {isLtr ? 'B' : 'ب'}
                   </div>
-                )}
-              </button>
+                  {!railCollapsed && (
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold leading-tight truncate">
+                        {isLtr ? 'Beris' : 'بریس'}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-secondary)] truncate">{businessName}</div>
+                    </div>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleRail}
+                  title={
+                    railCollapsed
+                      ? tr('باز کردن منو', 'Expand sidebar')
+                      : tr('جمع کردن منو', 'Collapse sidebar')
+                  }
+                  aria-label={
+                    railCollapsed
+                      ? tr('باز کردن منو', 'Expand sidebar')
+                      : tr('جمع کردن منو', 'Collapse sidebar')
+                  }
+                  aria-expanded={!railCollapsed}
+                  className="w-8 h-8 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                >
+                  {isEn ? (
+                    railCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />
+                  ) : railCollapsed ? (
+                    <PanelRightOpen className="w-4 h-4" />
+                  ) : (
+                    <PanelRightClose className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
 
               {bizMenuOpen && !railCollapsed && businesses.length > 1 && (
                 <div className="absolute inset-x-0 top-14 z-50 glass-card p-1.5 space-y-1 shadow-xl">
@@ -526,8 +609,12 @@ export function OsShellLayout({
           <div className="space-y-2.5 pt-3 border-t border-[var(--border-hairline)] shrink-0">
             {!railCollapsed && canSwitchRole && (
               <label className="block space-y-1">
-                <span className="text-[10px] text-[var(--text-secondary)] px-1">
-                  {tr('میز کار نقش فعال', 'Active Role Workspace')}
+                <span className="text-[10px] text-[var(--text-secondary)] px-1 inline-flex items-center gap-1.5">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: activeRoleSwatch }}
+                  />
+                  <span>{tr('میز کار نقش فعال', 'Active Role Workspace')}</span>
                 </span>
                 <select
                   aria-label={tr('تغییر میز کار نقش', 'Switch active role workspace')}
@@ -549,13 +636,37 @@ export function OsShellLayout({
                 railCollapsed ? 'flex-col gap-1.5' : 'justify-between gap-2'
               } text-xs`}
             >
-              {!railCollapsed && (
-                <div className="min-w-0">
-                  <div className="font-semibold truncate">{userName}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)] truncate">{shiftLabelFa}</div>
-                </div>
-              )}
+              <div className={`flex items-center gap-2 min-w-0 ${railCollapsed ? 'justify-center' : ''}`}>
+                <IdentityAvatar
+                  name={userName}
+                  userId={hasProvider ? ctx.activeUser?.id : userName}
+                  roleId={activeRoleId}
+                  colorBy={hasProvider && ctx.uiPrefs.accentTheme === 'role' ? 'role' : 'person'}
+                  size="sm"
+                  darkMode={darkMode}
+                />
+                {!railCollapsed && (
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{userName}</div>
+                    <div
+                      className="text-[11px] truncate font-medium"
+                      style={{ color: activeRoleSwatch }}
+                    >
+                      {ROLE_WORKSPACES[activeRoleId]?.titleFa ?? shiftLabelFa}
+                    </div>
+                  </div>
+                )}
+              </div>
               <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPersonalizeOpen(true)}
+                  title={tr('شخصی‌سازی رنگ و بخش‌ها', 'Personalize colors & sections')}
+                  aria-label={tr('شخصی‌سازی رنگ و بخش‌ها', 'Personalize colors & sections')}
+                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] text-[var(--brand-primary)] flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  <Palette className="w-4 h-4" />
+                </button>
                 <button
                   type="button"
                   onClick={onToggleDarkMode}
@@ -563,24 +674,6 @@ export function OsShellLayout({
                   className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer"
                 >
                   {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleRail}
-                  aria-label={
-                    railCollapsed
-                      ? tr('باز کردن منو', 'Expand sidebar')
-                      : tr('جمع کردن منو', 'Collapse sidebar')
-                  }
-                  className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer"
-                >
-                  {isEn ? (
-                    railCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />
-                  ) : railCollapsed ? (
-                    <PanelRightOpen className="w-4 h-4" />
-                  ) : (
-                    <PanelRightClose className="w-4 h-4" />
-                  )}
                 </button>
               </div>
             </div>
@@ -590,9 +683,9 @@ export function OsShellLayout({
 
       {/* Main Content Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Global Top Bar (Stable, Controlled Height, Real Controls Only) */}
-        <header className="no-print sticky top-0 z-30 px-3 sm:px-6 pt-2.5 pb-1 pointer-events-none">
-          <div className="max-w-5xl mx-auto pointer-events-auto space-y-1">
+        {/* Global Top Bar (Frosted glass surface with soft feathered blur edge below) */}
+        <header className="no-print sticky top-0 z-40 px-3 sm:px-6 pt-2.5 pb-2 header-frosted">
+          <div className="max-w-5xl mx-auto space-y-1.5">
             <div className="glass-pill rounded-full h-[52px] px-2 sm:px-2.5 flex items-center gap-1.5 sm:gap-2">
               {/* Mobile Navigation Drawer Trigger */}
               <button
@@ -603,6 +696,18 @@ export function OsShellLayout({
               >
                 <Menu className="w-4 h-4" />
               </button>
+
+              {/* Mobile Back Button */}
+              {canGoBack && onGoBack && (
+                <button
+                  type="button"
+                  onClick={onGoBack}
+                  aria-label={tr('برگشت به صفحه قبل', 'Go back')}
+                  className="md:hidden w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-primary)]"
+                >
+                  {isEn ? <ArrowLeft className="w-4 h-4" /> : <ArrowRight className="w-4 h-4" />}
+                </button>
+              )}
 
               {/* Quick OCR Camera */}
               <button
@@ -821,9 +926,19 @@ export function OsShellLayout({
               </button>
             </div>
 
-            {/* Quiet desktop context bar: active breadcrumb + real warehouse selector + AI Authority Contract */}
-            <div className="hidden md:flex items-center justify-between gap-4 px-4 text-[10.5px] text-[var(--text-secondary)]">
+            {/* Quiet desktop context bar: back button + active breadcrumb + real warehouse selector + AI Authority Contract */}
+            <div className="hidden md:flex items-center justify-between gap-4 px-2 text-[10.5px] text-[var(--text-secondary)]">
               <div className="flex items-center gap-2 min-w-0 truncate">
+                {canGoBack && onGoBack && (
+                  <button
+                    type="button"
+                    onClick={onGoBack}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] font-medium shrink-0 cursor-pointer transition-colors"
+                  >
+                    {isEn ? <ArrowLeft className="w-3 h-3" /> : <ArrowRight className="w-3 h-3" />}
+                    <span>{tr('برگشت', 'Back')}</span>
+                  </button>
+                )}
                 <span className="font-semibold text-[var(--text-primary)] truncate">
                   {pillarTitle && pillarTitle !== pageTitle ? `${pillarTitle} / ${pageTitle}` : pageTitle}
                 </span>
@@ -857,10 +972,14 @@ export function OsShellLayout({
               </span>
             </div>
           </div>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-full h-6 header-soft-fade"
+          />
         </header>
 
         {/* Scrollable Workspace Content */}
-        <main className="flex-1 px-3.5 sm:px-6 lg:px-8 pt-2.5 sm:pt-4 max-w-5xl w-full mx-auto min-w-0 pb-[calc(6.25rem+env(safe-area-inset-bottom))] md:pb-12">
+        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 pt-3 sm:pt-4 max-w-5xl w-full mx-auto min-w-0 pb-[calc(6.25rem+env(safe-area-inset-bottom))] md:pb-12">
           {children}
         </main>
       </div>
@@ -1065,6 +1184,18 @@ export function OsShellLayout({
             type="button"
             onClick={() => {
               setMobileProfileOpen(false);
+              setPersonalizeOpen(true);
+            }}
+            className="w-full min-h-[44px] rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Palette className="w-4 h-4 text-[var(--brand-primary)]" />
+            <span>{tr('شخصی‌سازی رنگ محیط و بخش‌های منو', 'Personalize colors & sections')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileProfileOpen(false);
               onSelectPillar('system_admin', 'settings');
             }}
             className="w-full min-h-[44px] rounded-2xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
@@ -1074,6 +1205,14 @@ export function OsShellLayout({
           </button>
         </div>
       </GlassSheet>
+
+      {/* Appearance & Navigation Personalization Sheet */}
+      <PersonalizeSheet
+        open={personalizeOpen}
+        onClose={() => setPersonalizeOpen(false)}
+        darkMode={darkMode}
+        isEn={isEn}
+      />
     </div>
   );
 }

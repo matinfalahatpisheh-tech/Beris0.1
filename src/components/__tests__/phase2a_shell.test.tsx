@@ -115,6 +115,7 @@ describe('Phase 2A: Production Shell, Registry, Context, Palette, Quick Create &
     window.localStorage.clear();
     const ws = makeMinimalWorkspace(false);
     const onSelectPillar = vi.fn();
+    const onGoBack = vi.fn();
 
     const { unmount } = render(
       <WorkspaceProvider
@@ -155,6 +156,8 @@ describe('Phase 2A: Production Shell, Registry, Context, Palette, Quick Create &
           onOpenCommandPalette={() => {}}
           onOpenQuickAdd={() => {}}
           primaryActionLabel="ایجاد جدید"
+          canGoBack={true}
+          onGoBack={onGoBack}
         >
           <div>محتوای صفحه</div>
         </OsShellLayout>
@@ -167,6 +170,29 @@ describe('Phase 2A: Production Shell, Registry, Context, Palette, Quick Create &
     // Active sub-route breadcrumb & real warehouse selector appear
     expect(screen.getByText(/فضای کسب‌وکار \/ چک‌های صیادی/)).toBeTruthy();
     expect(screen.getByLabelText('انتخاب انبار فعال')).toBeTruthy();
+
+    // Top header uses frosted surface with soft fade edge to soften scrolled content
+    const headerEl = document.querySelector('header');
+    expect(headerEl?.className).toContain('header-frosted');
+
+    // Default per-role identity color is applied for admin (teal) with data-role attribute
+    const rootShell = headerEl?.closest('[data-workspace="business_space"]');
+    expect(rootShell?.getAttribute('data-role')).toBe('admin');
+    expect(rootShell?.getAttribute('data-accent')).toBe('teal');
+
+    // Back button is visible and invokes navigation callback
+    fireEvent.click(screen.getByRole('button', { name: 'برگشت' }));
+    expect(onGoBack).toHaveBeenCalledTimes(1);
+
+    // Personalize sheet opens, switches to workspace auto (emerald), manual override (violet), and hides a section
+    fireEvent.click(screen.getByRole('button', { name: 'شخصی‌سازی رنگ و بخش‌ها' }));
+    fireEvent.click(screen.getByRole('button', { name: /بر اساس محیط کاری/ }));
+    expect(rootShell?.getAttribute('data-accent')).toBe('emerald');
+    fireEvent.click(screen.getByRole('button', { name: 'مخفی کردن بخش هوشمندی' }));
+    expect(window.localStorage.getItem('beris.shell.prefs.biz_test.u1')).toContain('"intelligence"');
+    fireEvent.click(screen.getByRole('button', { name: /بنفش تخصصی/ }));
+    expect(rootShell?.getAttribute('data-accent')).toBe('violet');
+    fireEvent.click(screen.getByRole('button', { name: 'انجام شد' }));
 
     // Collapse sidebar and verify preference persists in localStorage
     fireEvent.click(screen.getByRole('button', { name: 'جمع کردن منو' }));

@@ -18,7 +18,10 @@ import {
   computePayrollRun,
   type ComputePayrollRunInput,
   createDefaultUserPolicy,
+  deriveDefaultHandoffStateFromStage,
+  deriveStageFromHandoffState,
   evaluateActionPolicy,
+  hasPayrollAccess,
   isWithinShiftWindow,
   roleIdToUserRole,
   userRoleToRoleId,
@@ -29,6 +32,7 @@ import type {
   OcrReviewItem,
   UserRole,
 } from '../../src/engine/types.ts';
+import { revokeAllUserSessions } from '../auth.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
@@ -161,6 +165,12 @@ export function upsertUserPolicyTx(
           ? patch.canOverrideAfterHours
           : existing.canOverrideAfterHours,
       requiresSecondApproverAboveRial: secondApproverRial,
+      canAccessPayroll:
+        nextRole === 'admin' || nextRole === 'hr'
+          ? true
+          : typeof patch.canAccessPayroll === 'boolean'
+            ? patch.canAccessPayroll
+            : existing.canAccessPayroll === true,
     };
 
     const nowIso = new Date().toISOString();
@@ -169,8 +179,8 @@ export function upsertUserPolicyTx(
         user_id, business_id, full_name, role, active, shift_json,
         approval_limit_rial, allowed_warehouse_ids_json, allowed_customer_group_ids_json,
         commission_rate_pct, monthly_target_rial, can_override_after_hours,
-        requires_second_approver_above_rial, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        requires_second_approver_above_rial, can_access_payroll, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(business_id, user_id) DO UPDATE SET
         full_name = excluded.full_name,
         role = excluded.role,
@@ -183,6 +193,7 @@ export function upsertUserPolicyTx(
         monthly_target_rial = excluded.monthly_target_rial,
         can_override_after_hours = excluded.can_override_after_hours,
         requires_second_approver_above_rial = excluded.requires_second_approver_above_rial,
+        can_access_payroll = excluded.can_access_payroll,
         updated_at = excluded.updated_at`
     ).run(
       nextPolicy.userId,
@@ -198,10 +209,14 @@ export function upsertUserPolicyTx(
       nextPolicy.monthlyTargetRial ?? null,
       nextPolicy.canOverrideAfterHours ? 1 : 0,
       nextPolicy.requiresSecondApproverAboveRial ?? null,
+      nextPolicy.canAccessPayroll ? 1 : 0,
       nowIso
     );
 
     const mappedUserRole = roleIdToUserRole(nextPolicy.role);
+    const roleChanged = mappedUserRole !== userRow.role || nextPolicy.role !== existing.role;
+    const deactivated = existing.active && !nextPolicy.active;
+    const payrollRevoked = existing.canAccessPayroll === true && !nextPolicy.canAccessPayroll;
     if (mappedUserRole !== userRow.role || nextPolicy.fullName !== userRow.name) {
       db.prepare('UPDATE users SET role = ?, name = ? WHERE id = ? AND business_id = ?').run(
         mappedUserRole,
@@ -209,6 +224,9 @@ export function upsertUserPolicyTx(
         userRow.id,
         actor.businessId
       );
+    }
+    if (roleChanged || deactivated || payrollRevoked) {
+      revokeAllUserSessions(db, userRow.id, actor.businessId);
     }
 
     insertAuditLogRow(db, {
@@ -314,10 +332,22 @@ export function createPodHandoffTx(
 ): { item: PodHandoffItem } {
   return runInTransaction(db, () => {
     const pod = db
-      .prepare('SELECT id, name_fa FROM work_pods WHERE id = ? AND business_id = ?')
-      .get(params.podId, actor.businessId) as { id: string; name_fa: string } | undefined;
+      .prepare('SELECT id, name_fa, member_user_ids_json FROM work_pods WHERE id = ? AND business_id = ?')
+      .get(params.podId, actor.businessId) as
+      | { id: string; name_fa: string; member_user_ids_json: string }
+      | undefined;
     if (!pod) {
       throw new HttpServiceError(404, 'غرفه کاری یافت نشد.');
+    }
+
+    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+    if (actorPolicy && !actorPolicy.active) {
+      throw new HttpServiceError(403, 'حساب کاربری غیرفعال است.');
+    }
+    const actorRoleId = actorPolicy?.role ?? userRoleToRoleId(actor.role);
+    const members = JSON.parse(pod.member_user_ids_json) as string[];
+    if (actorRoleId !== 'admin' && actorRoleId !== 'accountant' && !members.includes(actor.userId)) {
+      throw new HttpServiceError(403, 'شما عضو این غرفه همکاری نیستید.');
     }
 
     const titleFa = String(params.titleFa || '').trim();
@@ -341,8 +371,10 @@ export function createPodHandoffTx(
       }
     }
 
-    const stage: LifecycleStage =
+    const requestedStage: LifecycleStage =
       params.stage && VALID_STAGES.has(params.stage) ? params.stage : 'handed_off';
+    const canonicalState = deriveDefaultHandoffStateFromStage(requestedStage);
+    const stage: LifecycleStage = deriveStageFromHandoffState(canonicalState);
     const amountRial =
       typeof params.amountRial === 'number' && Number.isSafeInteger(params.amountRial) && params.amountRial >= 0
         ? params.amountRial
@@ -362,11 +394,22 @@ export function createPodHandoffTx(
       editedByUserId: actor.userId,
     };
 
+    const initialHistory = [
+      {
+        atIso: nowIso,
+        actorId: actor.userId,
+        actorName: actor.name,
+        action: 'ایجاد تحویل کار',
+        toState: canonicalState,
+      },
+    ];
+
     db.prepare(
       `INSERT INTO pod_handoff_items (
-        id, pod_id, business_id, kind, title_fa, stage, created_by_user_id, assigned_to_user_id,
+        id, pod_id, business_id, kind, title_fa, stage, action_state, status_history_json,
+        created_by_user_id, assigned_to_user_id,
         amount_rial, trace_json, low_confidence_fields_json, created_at_jalali, updated_at_jalali, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       pod.id,
@@ -374,6 +417,8 @@ export function createPodHandoffTx(
       params.kind,
       titleFa.slice(0, 140),
       stage,
+      canonicalState,
+      JSON.stringify(initialHistory),
       actor.userId,
       assignedToUserId ?? null,
       amountRial ?? null,
@@ -421,6 +466,22 @@ export function createPodHandoffTx(
   });
 }
 
+const HANDOFF_STAGE_TRANSITIONS: Record<LifecycleStage, LifecycleStage[]> = {
+  draft: ['ocr_pending', 'needs_review', 'handed_off', 'reversed'],
+  ocr_pending: ['needs_review', 'handed_off', 'reversed'],
+  needs_review: ['handed_off', 'approved', 'disputed', 'reversed'],
+  handed_off: ['approved', 'needs_review', 'disputed', 'reversed'],
+  approved: ['posted', 'needs_review', 'disputed'],
+  posted: [],
+  disputed: ['needs_review', 'handed_off', 'reversed'],
+  reversed: [],
+};
+
+/**
+ * Legacy internal helper retained strictly for controlled server-side transitions.
+ * Public route PATCH /api/os/handoffs/:itemId/stage is deprecated (410 Gone);
+ * use actOnHandoffTx via POST /api/work-center/handoffs/:id/:op instead.
+ */
 export function transitionHandoffStageTx(
   db: DatabaseSync,
   actor: LifecycleActor,
@@ -431,6 +492,12 @@ export function transitionHandoffStageTx(
       throw new HttpServiceError(400, 'وضعیت چرخه کار معتبر نیست.');
     }
 
+    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+    if (actorPolicy && !actorPolicy.active) {
+      throw new HttpServiceError(403, 'حساب کاربری غیرفعال است.');
+    }
+    const actorRoleId = actorPolicy?.role ?? userRoleToRoleId(actor.role);
+
     const row = db
       .prepare('SELECT * FROM pod_handoff_items WHERE id = ? AND business_id = ?')
       .get(params.itemId, actor.businessId) as
@@ -440,6 +507,7 @@ export function transitionHandoffStageTx(
           kind: PodHandoffItem['kind'];
           title_fa: string;
           stage: LifecycleStage;
+          action_state?: string;
           created_by_user_id: string;
           assigned_to_user_id: string | null;
           amount_rial: number | null;
@@ -453,11 +521,47 @@ export function transitionHandoffStageTx(
       throw new HttpServiceError(404, 'مورد ارجاع یافت نشد.');
     }
 
+    const podRow = db
+      .prepare('SELECT member_user_ids_json FROM work_pods WHERE id = ? AND business_id = ?')
+      .get(row.pod_id, actor.businessId) as { member_user_ids_json: string } | undefined;
+    const members: string[] = podRow ? JSON.parse(podRow.member_user_ids_json) : [];
+    const isAuthorizedMember =
+      actorRoleId === 'admin' ||
+      actorRoleId === 'accountant' ||
+      row.created_by_user_id === actor.userId ||
+      row.assigned_to_user_id === actor.userId ||
+      members.includes(actor.userId);
+    if (!isAuthorizedMember) {
+      throw new HttpServiceError(403, 'شما مجاز به تغییر وضعیت این ارجاع نیستید.');
+    }
+
+    const allowedNext = HANDOFF_STAGE_TRANSITIONS[row.stage] ?? [];
+    if (params.nextStage !== row.stage && !allowedNext.includes(params.nextStage)) {
+      throw new HttpServiceError(
+        409,
+        `تغییر وضعیت ارجاع از «${row.stage}» به «${params.nextStage}» مجاز نیست.`
+      );
+    }
+
+    if ((params.nextStage === 'approved' || params.nextStage === 'posted') && actorPolicy) {
+      const evalCheck = evaluateActionPolicy({
+        policy: actorPolicy,
+        amountRial: row.amount_rial ?? 0,
+        isWithinShift: isWithinShiftWindow(actorPolicy.shift),
+        action: 'approve_posting',
+      });
+      if (!evalCheck.allowed) {
+        throw new HttpServiceError(403, evalCheck.reasonFa || 'خارج از سقف تأیید مجاز.');
+      }
+    }
+
+    const nextCanonicalState = deriveDefaultHandoffStateFromStage(params.nextStage);
+    const derivedStage = deriveStageFromHandoffState(nextCanonicalState);
     const nowIso = new Date().toISOString();
     const updatedJalali = jalaliDateLabel(todayIsoDate());
     db.prepare(
-      'UPDATE pod_handoff_items SET stage = ?, updated_at_jalali = ?, updated_at = ? WHERE id = ? AND business_id = ?'
-    ).run(params.nextStage, updatedJalali, nowIso, row.id, actor.businessId);
+      'UPDATE pod_handoff_items SET stage = ?, action_state = ?, updated_at_jalali = ?, updated_at = ? WHERE id = ? AND business_id = ?'
+    ).run(derivedStage, nextCanonicalState, updatedJalali, nowIso, row.id, actor.businessId);
     db.prepare('UPDATE work_pods SET updated_at = ? WHERE id = ? AND business_id = ?').run(
       nowIso,
       row.pod_id,
@@ -472,9 +576,9 @@ export function transitionHandoffStageTx(
       action: 'تغییر وضعیت ارجاع غرفه',
       targetType: 'pod_handoff',
       targetId: row.id,
-      summary: `تغییر وضعیت «${row.title_fa}» از ${row.stage} به ${params.nextStage}`,
-      beforeJson: JSON.stringify({ stage: row.stage }),
-      afterJson: JSON.stringify({ stage: params.nextStage }),
+      summary: `تغییر وضعیت «${row.title_fa}» از ${row.stage} به ${derivedStage}`,
+      beforeJson: JSON.stringify({ stage: row.stage, actionState: row.action_state }),
+      afterJson: JSON.stringify({ stage: derivedStage, actionState: nextCanonicalState }),
     });
 
     return {
@@ -483,7 +587,7 @@ export function transitionHandoffStageTx(
         podId: row.pod_id,
         kind: row.kind,
         titleFa: row.title_fa,
-        stage: params.nextStage,
+        stage: derivedStage,
         createdByUserId: row.created_by_user_id,
         assignedToUserId: row.assigned_to_user_id ?? undefined,
         amountRial: row.amount_rial ?? undefined,
@@ -690,13 +794,15 @@ export function handoffOcrReviewToPodTx(
 
     const nowIso = new Date().toISOString();
     const itemId = `hoff_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const item: PodHandoffItem = { ...built.item, id: itemId };
+    const canonicalState = deriveDefaultHandoffStateFromStage(built.item.stage);
+    const derivedStage = deriveStageFromHandoffState(canonicalState);
+    const item: PodHandoffItem = { ...built.item, id: itemId, stage: derivedStage };
 
     db.prepare(
       `INSERT INTO pod_handoff_items (
-        id, pod_id, business_id, kind, title_fa, stage, created_by_user_id, assigned_to_user_id,
+        id, pod_id, business_id, kind, title_fa, stage, action_state, created_by_user_id, assigned_to_user_id,
         amount_rial, trace_json, low_confidence_fields_json, created_at_jalali, updated_at_jalali, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       item.id,
       item.podId,
@@ -704,6 +810,7 @@ export function handoffOcrReviewToPodTx(
       item.kind,
       item.titleFa.slice(0, 140),
       item.stage,
+      canonicalState,
       item.createdByUserId,
       item.assignedToUserId ?? null,
       item.amountRial ?? null,
@@ -745,6 +852,12 @@ export function createPayrollRunTx(
   }
 ): { payrollRun: PayrollRun } {
   return runInTransaction(db, () => {
+    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+    const actorRoleId = actorPolicy?.role ?? userRoleToRoleId(actor.role);
+    if (!hasPayrollAccess(actorRoleId, actorPolicy)) {
+      throw new HttpServiceError(403, 'دسترسی به ایجاد لیست حقوق و دستمزد مجاز نیست.');
+    }
+
     const periodJalali = String(params.periodJalali || '').trim();
     if (periodJalali.length < 4) {
       throw new HttpServiceError(400, 'دوره شمسی لیست حقوق (مثلاً ۱۴۰۵/۱۰) الزامی است.');
@@ -855,6 +968,12 @@ export function transitionPayrollRunTx(
         400,
         `تغییر وضعیت از «${row.status}» به «${params.nextStatus}» مجاز نیست.`
       );
+    }
+
+    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+    const actorRoleId = actorPolicy?.role ?? userRoleToRoleId(actor.role);
+    if (!hasPayrollAccess(actorRoleId, actorPolicy)) {
+      throw new HttpServiceError(403, 'دسترسی به عملیات حقوق و دستمزد مجاز نیست.');
     }
 
     if ((params.nextStatus === 'approved' || params.nextStatus === 'posted') && actor.role !== 'owner' && actor.role !== 'accountant') {

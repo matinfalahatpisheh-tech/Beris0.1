@@ -39,11 +39,12 @@ import {
 import { isGeminiConfigured } from '../ai/config.ts';
 import { synthesizeBriefAudio } from '../ai/provider.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
-import { appendAuditLog, db, getBusinessById, getWorkspaceSnapshot, insertAuditLogRow } from '../db.ts';
+import { appendAuditLog, db, getBusinessById, getInternalBusinessSnapshot, insertAuditLogRow } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
 import { convertDocumentToInvoiceTx, HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import { executeIdempotentMutation, runInTransaction } from '../services/transaction.ts';
 import { recordAutomationMissionTx } from '../services/workCenterService.ts';
+import { getUserScopedWorkspaceSnapshot } from '../services/workspaceScopeService.ts';
 
 const aiAgentLimiter = createRateLimiter({
   windowMs: 60_000,
@@ -57,8 +58,18 @@ export function registerExtensionRoutes(app: Express): void {
   // 1. Morning Executive Briefing & Proactive Anomalies (role-scoped, never leaks cash/profit to warehouse)
   app.get('/api/ai/briefing', requireAuth, (req: AuthenticatedRequest, res) => {
     const s = req.session!;
-    const snapshot = getWorkspaceSnapshot(s.businessId, { id: s.userId, role: s.role });
-    if (!snapshot) {
+    let snapshot;
+    try {
+      snapshot = getUserScopedWorkspaceSnapshot(
+        db,
+        { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+        { includeWorkTasks: false }
+      );
+    } catch (err) {
+      if (err instanceof HttpServiceError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
       res.status(404).json({ error: 'کسب‌وکار یافت نشد.' });
       return;
     }
@@ -118,8 +129,18 @@ export function registerExtensionRoutes(app: Express): void {
       return;
     }
 
-    const snapshot = getWorkspaceSnapshot(s.businessId);
-    if (!snapshot) {
+    let snapshot;
+    try {
+      snapshot = getUserScopedWorkspaceSnapshot(
+        db,
+        { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+        { includeWorkTasks: false }
+      );
+    } catch (err) {
+      if (err instanceof HttpServiceError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
       res.status(404).json({ error: 'کسب‌وکار یافت نشد.' });
       return;
     }
@@ -286,7 +307,21 @@ export function registerExtensionRoutes(app: Express): void {
       return;
     }
 
-    const snapshot = getWorkspaceSnapshot(s.businessId)!;
+    let snapshot;
+    try {
+      snapshot = getUserScopedWorkspaceSnapshot(
+        db,
+        { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+        { includeWorkTasks: false }
+      );
+    } catch (err) {
+      if (err instanceof HttpServiceError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(404).json({ error: 'کسب‌وکار یافت نشد.' });
+      return;
+    }
     const today = todayIsoDate();
     let resultSummary = '';
 
@@ -628,7 +663,7 @@ export function registerExtensionRoutes(app: Express): void {
         s.businessId
       );
 
-      const snapshot = getWorkspaceSnapshot(s.businessId)!;
+      const snapshot = getInternalBusinessSnapshot(s.businessId)!;
       const batch = snapshot.batches.find((b) => b.id === String(req.params.id));
       if (!batch) {
         res.status(404).json({ error: 'بچ یافت نشد.' });
@@ -962,7 +997,7 @@ export function registerExtensionRoutes(app: Express): void {
         return;
       }
 
-      const snapshot = getWorkspaceSnapshot(s.businessId);
+      const snapshot = getInternalBusinessSnapshot(s.businessId);
       if (!snapshot) {
         res.status(404).json({ error: 'کسب‌وکار یافت نشد.' });
         return;
@@ -1597,7 +1632,7 @@ export function registerExtensionRoutes(app: Express): void {
       return;
     }
 
-    const snapshot = getWorkspaceSnapshot(share.business_id);
+    const snapshot = getInternalBusinessSnapshot(share.business_id);
     if (!snapshot) {
       res.status(404).json({ error: 'کسب‌وکار یافت نشد.' });
       return;

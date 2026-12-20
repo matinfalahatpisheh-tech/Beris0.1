@@ -156,6 +156,9 @@ const WorkPodBoardView = lazy(() =>
 const WorkCenterView = lazy(() =>
   import('./components/workcenter/WorkCenterView.tsx').then((m) => ({ default: m.WorkCenterView }))
 );
+const DailyClosingSheet = lazy(() =>
+  import('./components/experience/DailyClosingSheet.tsx').then((m) => ({ default: m.DailyClosingSheet }))
+);
 
 function ViewFallbackSkeleton() {
   return (
@@ -220,13 +223,23 @@ export default function App() {
   const [pendingPolicyPrompt, setPendingPolicyPrompt] = useState<string>('');
   const [financeSubTab, setFinanceSubTab] = useState<FinanceSubTab>('checks');
   const [analyticsSubTab, setAnalyticsSubTab] = useState<AnalyticsSubTab>('overview');
-  const [navHistory, setNavHistory] = useState<NavSection[]>([]);
+  const [navHistory, setNavHistory] = useState<
+    Array<{
+      section: NavSection;
+      workflowTab: typeof workflowTab;
+      businessSubTab: BusinessSubTab;
+      financeSubTab: FinanceSubTab;
+      analyticsSubTab: AnalyticsSubTab;
+      commandTab: typeof commandTab;
+    }>
+  >([]);
   const [detailItem, setDetailItem] = useState<DetailPanelItem>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [commandInput, setCommandInput] = useState('');
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [contextualAiOpen, setContextualAiOpen] = useState(false);
+  const [dailyClosingOpen, setDailyClosingOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [activeRoleView, setActiveRoleView] = useState<RoleId | null>(null);
   const [fatigueConfirm, setFatigueConfirm] = useState<{
@@ -447,49 +460,91 @@ export default function App() {
 
   const navigateTo = useCallback(
     (next: NavSection, subTab?: string) => {
+      let nextWorkflowTab = workflowTab;
+      let nextBusinessSubTab = businessSubTab;
+      let nextFinanceSubTab = financeSubTab;
+      let nextAnalyticsSubTab = analyticsSubTab;
+      let nextCommandTab = commandTab;
+
       if (next === 'business') {
         if (subTab === 'review' || subTab === 'ocr') {
-          setBusinessSubTab('review');
-          setWorkflowTab('ocr');
+          nextBusinessSubTab = 'review';
+          nextWorkflowTab = 'ocr';
         } else if (subTab === 'inbox') {
-          setWorkflowTab('inbox');
+          nextWorkflowTab = 'inbox';
         } else if (subTab === 'my_desk') {
-          setWorkflowTab('my_desk');
+          nextWorkflowTab = 'my_desk';
         } else if (subTab === 'approvals') {
-          setWorkflowTab('approvals');
+          nextWorkflowTab = 'approvals';
         } else if (subTab === 'pods') {
-          setWorkflowTab('pods');
+          nextWorkflowTab = 'pods';
         } else if (subTab) {
-          setBusinessSubTab(subTab as BusinessSubTab);
-          setWorkflowTab(subTab as 'sales' | 'purchases' | 'inventory' | 'parties');
+          nextBusinessSubTab = subTab as BusinessSubTab;
+          nextWorkflowTab = subTab as 'sales' | 'purchases' | 'inventory' | 'parties';
         } else {
-          setWorkflowTab('approvals');
+          nextWorkflowTab = 'approvals';
         }
       } else if (next === 'assistant') {
-        setWorkflowTab('assistant');
+        nextWorkflowTab = 'assistant';
       } else if (next === 'finance' && subTab) {
-        setFinanceSubTab(subTab as FinanceSubTab);
+        nextFinanceSubTab = subTab as FinanceSubTab;
       } else if (next === 'analytics') {
-        setCommandTab('analytics');
-        if (subTab) setAnalyticsSubTab(subTab as AnalyticsSubTab);
+        nextCommandTab = 'analytics';
+        if (subTab) nextAnalyticsSubTab = subTab as AnalyticsSubTab;
       } else if (next === 'settings') {
-        setCommandTab(subTab === 'policies' ? 'policies' : subTab === 'modules' ? 'modules' : 'settings');
+        nextCommandTab =
+          subTab === 'policies' ? 'policies' : subTab === 'modules' ? 'modules' : 'settings';
       }
-      if (next !== section) {
-        setNavHistory((h) => [...h.slice(-10), section]);
-        setSection(next);
+
+      const routeChanged =
+        next !== section ||
+        nextWorkflowTab !== workflowTab ||
+        nextBusinessSubTab !== businessSubTab ||
+        nextFinanceSubTab !== financeSubTab ||
+        nextAnalyticsSubTab !== analyticsSubTab ||
+        nextCommandTab !== commandTab;
+
+      if (routeChanged) {
+        setNavHistory((h) => [
+          ...h.slice(-19),
+          {
+            section,
+            workflowTab,
+            businessSubTab,
+            financeSubTab,
+            analyticsSubTab,
+            commandTab,
+          },
+        ]);
       }
+
+      setSection(next);
+      setWorkflowTab(nextWorkflowTab);
+      setBusinessSubTab(nextBusinessSubTab);
+      setFinanceSubTab(nextFinanceSubTab);
+      setAnalyticsSubTab(nextAnalyticsSubTab);
+      setCommandTab(nextCommandTab);
       setNewMenuOpen(false);
     },
-    [section]
+    [section, workflowTab, businessSubTab, financeSubTab, analyticsSubTab, commandTab]
   );
 
-  const goBack = () => {
-    if (navHistory.length === 0) return;
+  const goBack = useCallback(() => {
+    if (navHistory.length === 0) {
+      if (section !== 'home') {
+        setSection('home');
+      }
+      return;
+    }
     const prev = navHistory[navHistory.length - 1];
     setNavHistory((h) => h.slice(0, -1));
-    setSection(prev);
-  };
+    setSection(prev.section);
+    setWorkflowTab(prev.workflowTab);
+    setBusinessSubTab(prev.businessSubTab);
+    setFinanceSubTab(prev.financeSubTab);
+    setAnalyticsSubTab(prev.analyticsSubTab);
+    setCommandTab(prev.commandTab);
+  }, [navHistory, section]);
 
   // Safe API helper with offline queue fallback + optimistic version + Idempotency-Key support
   const apiMutate = async (
@@ -1271,6 +1326,8 @@ export default function App() {
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onOpenQuickAdd={() => setNewMenuOpen(true)}
           primaryActionLabel={primaryActionLabel}
+          canGoBack={navHistory.length > 0 || activePillar !== 'home'}
+          onGoBack={goBack}
           isLtr={isLtr}
         >
           {/* Shared Hidden Camera File Input for instant OCR capture from any screen */}
@@ -1349,6 +1406,8 @@ export default function App() {
                       else setQuickModal(kind);
                     }}
                     onOpenPersonalWorkspace={() => navigateTo('business', 'my_desk')}
+                    onOpenDailyClosing={() => setDailyClosingOpen(true)}
+                    authToken={token}
                     uiMode={uiMode}
                     onToggleUiMode={(nextMode) => {
                       if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
@@ -1403,6 +1462,7 @@ export default function App() {
 
                     {workflowTab === 'inbox' && (
                       <WorkCenterView
+                        authToken={token}
                         onNavigateToModule={(target) => {
                           if (target === 'hr_assets') navigateTo('finance', 'hr_assets');
                           else if (target === 'ocr') navigateTo('business', 'review');
@@ -1421,9 +1481,44 @@ export default function App() {
                         currentUserId={currentUser.id}
                         currentUserName={currentUser.name}
                         activeRoleId={effectiveRoleId}
+                        onOpenDailyClosing={() => setDailyClosingOpen(true)}
                         onTransitionHandoff={async (itemId, nextStage) => {
-                          await apiMutate(`/api/os/handoffs/${itemId}/stage`, 'PATCH', { nextStage }, 'تغییر وضعیت ارجاع غرفه');
+                          const op =
+                            nextStage === 'approved'
+                              ? 'accept'
+                              : nextStage === 'posted'
+                                ? 'complete'
+                                : nextStage === 'disputed'
+                                  ? 'reject'
+                                  : nextStage === 'needs_review'
+                                    ? 'return'
+                                    : nextStage === 'reversed'
+                                      ? 'cancel'
+                                      : 'start';
+                          const payload =
+                            op === 'reject'
+                              ? { reason: 'اعلام مغایرت از میز کار' }
+                              : op === 'return'
+                                ? { reason: 'برگشت برای بازبینی مجدد' }
+                                : op === 'cancel'
+                                  ? { reason: 'لغو تحویل کار' }
+                                  : {};
+                          await apiMutate(
+                            `/api/work-center/handoffs/${itemId}/${op}`,
+                            'POST',
+                            payload,
+                            'اجرای دستور تحویل کار'
+                          );
                           showToast(i18n.t('وضعیت ارجاع به‌روز شد ✓', 'Handoff updated ✓'));
+                        }}
+                        onTransitionTask={async (taskId, nextStatus, reason) => {
+                          await apiMutate(
+                            `/api/work-center/tasks/${taskId}/status`,
+                            'PATCH',
+                            { nextStatus, reason },
+                            'تغییر وضعیت وظیفه'
+                          );
+                          showToast(i18n.t('وضعیت وظیفه به‌روز شد ✓', 'Task status updated ✓'));
                         }}
                         onOpenApprovals={() => navigateTo('business', 'approvals')}
                         onOpenPods={() => navigateTo('business', 'pods')}
@@ -1463,7 +1558,32 @@ export default function App() {
                         onConfirmDraft={handleConfirmDraft}
                         onDiscardDraft={handleDiscardDraft}
                         onTransitionHandoff={async (itemId, nextStage) => {
-                          await apiMutate(`/api/os/handoffs/${itemId}/stage`, 'PATCH', { nextStage }, 'تغییر وضعیت ارجاع غرفه');
+                          const op =
+                            nextStage === 'approved'
+                              ? 'accept'
+                              : nextStage === 'posted'
+                                ? 'complete'
+                                : nextStage === 'disputed'
+                                  ? 'reject'
+                                  : nextStage === 'needs_review'
+                                    ? 'return'
+                                    : nextStage === 'reversed'
+                                      ? 'cancel'
+                                      : 'start';
+                          const payload =
+                            op === 'reject'
+                              ? { reason: 'رد شده در صندوق تأییدها' }
+                              : op === 'return'
+                                ? { reason: 'برگشت برای اصلاح' }
+                                : op === 'cancel'
+                                  ? { reason: 'لغو تحویل کار' }
+                                  : {};
+                          await apiMutate(
+                            `/api/work-center/handoffs/${itemId}/${op}`,
+                            'POST',
+                            payload,
+                            'اجرای دستور تحویل کار'
+                          );
                           showToast(i18n.t('وضعیت ارجاع به‌روز شد ✓', 'Handoff updated ✓'));
                         }}
                         onOpenOcrReview={() => navigateTo('business', 'review')}
@@ -1497,7 +1617,32 @@ export default function App() {
                           showToast('ارجاع جدید در غرفه ثبت شد ✓');
                         }}
                         onTransitionHandoff={async (itemId, nextStage) => {
-                          await apiMutate(`/api/os/handoffs/${itemId}/stage`, 'PATCH', { nextStage }, 'تغییر وضعیت ارجاع غرفه');
+                          const op =
+                            nextStage === 'approved'
+                              ? 'accept'
+                              : nextStage === 'posted'
+                                ? 'complete'
+                                : nextStage === 'disputed'
+                                  ? 'reject'
+                                  : nextStage === 'needs_review'
+                                    ? 'return'
+                                    : nextStage === 'reversed'
+                                      ? 'cancel'
+                                      : 'start';
+                          const payload =
+                            op === 'reject'
+                              ? { reason: 'اعلام مغایرت در برد همکاری' }
+                              : op === 'return'
+                                ? { reason: 'برگشت برای بررسی مجدد' }
+                                : op === 'cancel'
+                                  ? { reason: 'لغو تحویل کار' }
+                                  : {};
+                          await apiMutate(
+                            `/api/work-center/handoffs/${itemId}/${op}`,
+                            'POST',
+                            payload,
+                            'اجرای دستور تحویل کار'
+                          );
                           showToast('وضعیت ارجاع به‌روز شد ✓');
                         }}
                         onAddPodNote={async (podId, noteFa) => {
@@ -2408,6 +2553,24 @@ export default function App() {
               );
             }}
           />
+
+          {/* Moment 7: Daily Closing Brief Sheet */}
+          <Suspense fallback={null}>
+            <DailyClosingSheet
+              open={dailyClosingOpen}
+              onClose={() => setDailyClosingOpen(false)}
+              authToken={token}
+              onNavigate={(pillar, subTarget) => {
+                if (pillar === 'workflow') navigateTo('business', subTarget ?? 'sales');
+                else if (pillar === 'finance_people') navigateTo('finance', subTarget ?? 'checks');
+                else navigateTo('settings', subTarget ?? 'settings');
+              }}
+              onRefreshWorkspace={async () => {
+                if (token) await fetchWorkspace(token);
+              }}
+              onToast={(msg) => showToast(msg)}
+            />
+          </Suspense>
 
           {/* Quick Action Modals */}
           <QuickActionModal

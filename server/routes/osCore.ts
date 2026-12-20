@@ -9,7 +9,6 @@ import {
   createPodHandoffTx,
   createWorkPodTx,
   handoffOcrReviewToPodTx,
-  transitionHandoffStageTx,
   transitionPayrollRunTx,
   upsertUserPolicyTx,
   verifyOcrReviewFieldsTx,
@@ -114,30 +113,14 @@ export function registerOsCoreRoutes(app: Express): void {
     }
   });
 
-  // Transition a PodHandoffItem LifecycleStage
+  // Deprecated direct stage mutation endpoint (replaced by validated Work Center handoff commands)
   app.patch('/api/os/handoffs/:itemId/stage', requireAuth, (req: AuthenticatedRequest, res) => {
-    const s = req.session!;
-    const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
-    const { nextStage } = req.body ?? {};
-    try {
-      const result = executeIdempotentMutation(db, {
-        businessId: s.businessId,
-        idempotencyKey: idemKey,
-        method: req.method,
-        path: req.path,
-        execute: () => ({
-          statusCode: 200,
-          body: transitionHandoffStageTx(
-            db,
-            { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
-            { itemId: String(req.params.itemId), nextStage }
-          ),
-        }),
-      });
-      res.status(result.statusCode).json(result.body);
-    } catch (err) {
-      handleRouteError(res, err, 'خطا در تغییر وضعیت ارجاع.');
-    }
+    res.status(410).json({
+      error:
+        'این مسیر تغییر مستقیم وضعیت تحویل کار منسوخ و غیرفعال شده است. لطفاً از دستورات رسمی مرکز کار (/api/work-center/handoffs/:id/:op) استفاده کنید.',
+      code: 'ENDPOINT_DEPRECATED',
+      replacement: '/api/work-center/handoffs/:id/:op',
+    });
   });
 
   // Add a pinned note to a WorkPod

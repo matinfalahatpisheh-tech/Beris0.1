@@ -6,12 +6,17 @@ import {
   type PermissionKey,
 } from '../navigation/navigationRegistry.ts';
 
+import type { AccentThemeId } from '../lib/workspaceTheme.ts';
+
 export interface WorkspaceUiPreferences {
   sidebarCollapsed: boolean;
   expandedGroups: Record<string, boolean>;
   workspaceDensity: 'compact' | 'detailed';
   personalShortcuts: string[];
   uiModeOverride?: 'simple' | 'pro';
+  accentTheme: AccentThemeId;
+  hiddenNavGroups: string[];
+  navGroupOrder: string[];
 }
 
 const DEFAULT_EXPANDED_GROUPS: Record<string, boolean> = {
@@ -29,26 +34,57 @@ function storageKey(businessId: string, userId: string): string {
   return `beris.shell.prefs.${businessId}.${userId}`;
 }
 
+const DEFAULT_NAV_GROUP_ORDER = [
+  'home',
+  'work_center',
+  'business_space',
+  'intelligence',
+  'ai_workforce',
+  'system_admin',
+];
+
+const VALID_ACCENT_THEMES = new Set<AccentThemeId>([
+  'role',
+  'person',
+  'auto',
+  'teal',
+  'indigo',
+  'emerald',
+  'sky',
+  'violet',
+  'amber',
+  'rose',
+  'cobalt',
+  'plum',
+  'cyan',
+]);
+
+function makeDefaultPrefs(): WorkspaceUiPreferences {
+  return {
+    sidebarCollapsed: false,
+    expandedGroups: DEFAULT_EXPANDED_GROUPS,
+    workspaceDensity: 'detailed',
+    personalShortcuts: DEFAULT_PERSONAL_SHORTCUTS,
+    accentTheme: 'role',
+    hiddenNavGroups: [],
+    navGroupOrder: DEFAULT_NAV_GROUP_ORDER,
+  };
+}
+
 function loadPreferences(businessId: string, userId: string): WorkspaceUiPreferences {
   if (typeof window === 'undefined') {
-    return {
-      sidebarCollapsed: false,
-      expandedGroups: DEFAULT_EXPANDED_GROUPS,
-      workspaceDensity: 'detailed',
-      personalShortcuts: DEFAULT_PERSONAL_SHORTCUTS,
-    };
+    return makeDefaultPrefs();
   }
   try {
     const raw = window.localStorage.getItem(storageKey(businessId, userId));
     if (!raw) {
-      return {
-        sidebarCollapsed: false,
-        expandedGroups: DEFAULT_EXPANDED_GROUPS,
-        workspaceDensity: 'detailed',
-        personalShortcuts: DEFAULT_PERSONAL_SHORTCUTS,
-      };
+      return makeDefaultPrefs();
     }
     const parsed = JSON.parse(raw) as Partial<WorkspaceUiPreferences>;
+    const accent =
+      parsed.accentTheme && VALID_ACCENT_THEMES.has(parsed.accentTheme)
+        ? parsed.accentTheme
+        : 'auto';
     return {
       sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
       expandedGroups: {
@@ -64,14 +100,19 @@ function loadPreferences(businessId: string, userId: string): WorkspaceUiPrefere
         parsed.uiModeOverride === 'simple' || parsed.uiModeOverride === 'pro'
           ? parsed.uiModeOverride
           : undefined,
+      accentTheme: accent,
+      hiddenNavGroups: Array.isArray(parsed.hiddenNavGroups)
+        ? parsed.hiddenNavGroups
+            .map(String)
+            .filter((id) => id !== 'home' && id !== 'system_admin')
+        : [],
+      navGroupOrder:
+        Array.isArray(parsed.navGroupOrder) && parsed.navGroupOrder.length > 0
+          ? parsed.navGroupOrder.map(String)
+          : DEFAULT_NAV_GROUP_ORDER,
     };
   } catch {
-    return {
-      sidebarCollapsed: false,
-      expandedGroups: DEFAULT_EXPANDED_GROUPS,
-      workspaceDensity: 'detailed',
-      personalShortcuts: DEFAULT_PERSONAL_SHORTCUTS,
-    };
+    return makeDefaultPrefs();
   }
 }
 
@@ -112,6 +153,10 @@ export interface WorkspaceContextValue {
   setWorkspaceDensity: (density: 'compact' | 'detailed') => void;
   togglePersonalShortcut: (shortcutId: string) => void;
   setUiModeOverride: (mode: 'simple' | 'pro') => void;
+  setAccentTheme: (theme: AccentThemeId) => void;
+  toggleNavGroupVisibility: (groupId: string) => void;
+  setNavGroupOrder: (order: string[]) => void;
+  resetShellPrefs: () => void;
 }
 
 const defaultWorkspaceContext: WorkspaceContextValue = {
@@ -125,18 +170,17 @@ const defaultWorkspaceContext: WorkspaceContextValue = {
   enabledModules: [],
   permissions: getPermissionsForRole('admin'),
   can: (permission) => getPermissionsForRole('admin').has(permission),
-  uiPrefs: {
-    sidebarCollapsed: false,
-    expandedGroups: DEFAULT_EXPANDED_GROUPS,
-    workspaceDensity: 'detailed',
-    personalShortcuts: DEFAULT_PERSONAL_SHORTCUTS,
-  },
+  uiPrefs: makeDefaultPrefs(),
   setSidebarCollapsed: () => {},
   toggleSidebarCollapsed: () => {},
   toggleGroupExpanded: () => {},
   setWorkspaceDensity: () => {},
   togglePersonalShortcut: () => {},
   setUiModeOverride: () => {},
+  setAccentTheme: () => {},
+  toggleNavGroupVisibility: () => {},
+  setNavGroupOrder: () => {},
+  resetShellPrefs: () => {},
 };
 
 const WorkspaceContext = createContext<WorkspaceContextValue>(defaultWorkspaceContext);
@@ -240,6 +284,40 @@ export function WorkspaceProvider({
     [updatePrefs]
   );
 
+  const setAccentTheme = useCallback(
+    (theme: AccentThemeId) => {
+      updatePrefs((prev) => ({ ...prev, accentTheme: theme }));
+    },
+    [updatePrefs]
+  );
+
+  const toggleNavGroupVisibility = useCallback(
+    (groupId: string) => {
+      if (groupId === 'home' || groupId === 'system_admin') return;
+      updatePrefs((prev) => {
+        const exists = prev.hiddenNavGroups.includes(groupId);
+        return {
+          ...prev,
+          hiddenNavGroups: exists
+            ? prev.hiddenNavGroups.filter((id) => id !== groupId)
+            : [...prev.hiddenNavGroups, groupId],
+        };
+      });
+    },
+    [updatePrefs]
+  );
+
+  const setNavGroupOrder = useCallback(
+    (order: string[]) => {
+      updatePrefs((prev) => ({ ...prev, navGroupOrder: order }));
+    },
+    [updatePrefs]
+  );
+
+  const resetShellPrefs = useCallback(() => {
+    updatePrefs(() => makeDefaultPrefs());
+  }, [updatePrefs]);
+
   const permissions = useMemo(() => getPermissionsForRole(activeRoleId), [activeRoleId]);
   const can = useCallback((permission: PermissionKey) => permissions.has(permission), [permissions]);
 
@@ -262,6 +340,10 @@ export function WorkspaceProvider({
       setWorkspaceDensity,
       togglePersonalShortcut,
       setUiModeOverride,
+      setAccentTheme,
+      toggleNavGroupVisibility,
+      setNavGroupOrder,
+      resetShellPrefs,
     }),
     [
       activeUser,
@@ -280,6 +362,10 @@ export function WorkspaceProvider({
       setWorkspaceDensity,
       togglePersonalShortcut,
       setUiModeOverride,
+      setAccentTheme,
+      toggleNavGroupVisibility,
+      setNavGroupOrder,
+      resetShellPrefs,
     ]
   );
 

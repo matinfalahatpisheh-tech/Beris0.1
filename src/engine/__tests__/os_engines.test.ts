@@ -394,6 +394,9 @@ describe('Security guards and idempotent database migrations', () => {
       '008_phase0_valuation_security_idempotency',
       '009_policies_pods_payroll',
       '010_work_center_tables',
+      '011_security_hardening_and_handoff_state',
+      '012_ai_command_center_observability',
+      '013_experience_os_onboarding_and_closing',
     ]);
 
     const second = runMigrations(db);

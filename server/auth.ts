@@ -234,6 +234,72 @@ export function isSessionActiveInDb(db: DatabaseSync, jti: string): boolean {
   }
 }
 
+export function validateSessionIdentityInDb(
+  db: DatabaseSync,
+  payload: SessionPayload
+): { ok: true } | { ok: false; status: 401 | 403; error: string } {
+  let hasSessionRow = false;
+  if (payload.jti) {
+    try {
+      const sesRow = db
+        .prepare('SELECT revoked_at, expires_at FROM user_sessions WHERE token_jti = ?')
+        .get(payload.jti) as { revoked_at: string | null; expires_at: string } | undefined;
+      if (sesRow) {
+        hasSessionRow = true;
+        if (sesRow.revoked_at !== null || sesRow.expires_at <= new Date().toISOString()) {
+          return {
+            ok: false,
+            status: 401,
+            error: 'این نشست کاربری لغو شده است. لطفاً مجدداً وارد شوید.',
+          };
+        }
+      }
+    } catch {
+      // Allow pure unit-test environments without user_sessions table
+    }
+  }
+
+  try {
+    const userRow = db
+      .prepare('SELECT role FROM users WHERE id = ? AND business_id = ?')
+      .get(payload.userId, payload.businessId) as { role: UserRole } | undefined;
+    if (!userRow) {
+      if (hasSessionRow) {
+        return {
+          ok: false,
+          status: 401,
+          error: 'کاربر مرتبط با این نشست دیگر در این کسب‌وکار فعال نیست.',
+        };
+      }
+    } else if (userRow.role !== payload.role) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'نقش کاربری شما تغییر کرده است. لطفاً مجدداً وارد شوید.',
+      };
+    }
+  } catch {
+    // Allow pure unit-test environments without users table
+  }
+
+  try {
+    const policyRow = db
+      .prepare('SELECT active FROM user_policies WHERE business_id = ? AND user_id = ?')
+      .get(payload.businessId, payload.userId) as { active: number } | undefined;
+    if (policyRow && Number(policyRow.active) === 0) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'حساب کاربری شما غیرفعال شده است.',
+      };
+    }
+  } catch {
+    // Allow pure unit-test environments without user_policies table
+  }
+
+  return { ok: true };
+}
+
 export interface AuthenticatedRequest extends Request {
   session?: SessionPayload;
 }
@@ -250,9 +316,12 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     res.status(401).json({ error: 'اعتبار نشست منقضی شده یا نامعتبر است.' });
     return;
   }
-  if (sessionDb && payload.jti && !isSessionActiveInDb(sessionDb, payload.jti)) {
-    res.status(401).json({ error: 'این نشست کاربری لغو شده است. لطفاً مجدداً وارد شوید.' });
-    return;
+  if (sessionDb) {
+    const check = validateSessionIdentityInDb(sessionDb, payload);
+    if (!check.ok) {
+      res.status(check.status).json({ error: check.error });
+      return;
+    }
   }
   req.session = payload;
   next();

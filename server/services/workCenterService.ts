@@ -3,6 +3,7 @@ import { findExpiringBatches } from '../../src/engine/inventory.ts';
 import { jalaliDateLabel, todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import type {
+  HandoffOperation,
   LifecycleStage,
   PayrollRun,
   PodHandoffItem,
@@ -13,7 +14,11 @@ import type {
 import { toPersianDigits } from '../../src/engine/persian.ts';
 import {
   buildOcrDocumentDraft,
+  deriveDefaultHandoffStateFromStage,
+  deriveStageFromHandoffState,
   evaluateUserPolicyAction,
+  HANDOFF_OPERATION_TRANSITIONS,
+  hasPayrollAccess,
   isWithinShiftWindow,
   userRoleToRoleId,
 } from '../../src/engine/policies.ts';
@@ -45,17 +50,15 @@ import type {
   WorkTaskStatus,
 } from '../../src/types/workCenter.ts';
 import { scanBusinessAnomalies } from '../ai/agent.ts';
-import { getWorkspaceSnapshot, insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import {
   confirmDraftInvoiceTx,
   HttpServiceError,
   type LifecycleActor,
 } from './invoiceLifecycleService.ts';
-import {
-  transitionHandoffStageTx,
-  transitionPayrollRunTx,
-} from './osOperationsService.ts';
+import { transitionPayrollRunTx } from './osOperationsService.ts';
 import { runInTransaction } from './transaction.ts';
+import { getUserScopedWorkspaceSnapshot } from './workspaceScopeService.ts';
 
 export const TASK_TRANSITIONS: Record<WorkTaskStatus, WorkTaskStatus[]> = {
   open: ['accepted', 'in_progress', 'blocked', 'waiting', 'cancelled'],
@@ -394,20 +397,81 @@ function mapTaskRow(
   };
 }
 
-function canViewTask(task: WorkTask, actor: LifecycleActor, roleId: RoleId, policy: UserPolicy | null): boolean {
-  if (isPrivilegedRole(roleId)) return true;
-  if (task.creatorId === actor.userId || task.assigneeId === actor.userId) return true;
+function isPayrollRelatedTask(task: WorkTask): boolean {
+  return (
+    task.relatedEntityType === 'payroll_run' ||
+    isSensitiveHrEvent(`${task.title} ${task.description} ${task.relatedDocLabel ?? ''}`)
+  );
+}
+
+export function canViewTask(
+  task: WorkTask,
+  actor: LifecycleActor,
+  roleId: RoleId,
+  policy: UserPolicy | null
+): boolean {
+  if (task.businessId !== actor.businessId) return false;
+  if (policy && !policy.active) return false;
+
+  // 1. Sensitive & payroll checks run BEFORE creator/assignee shortcuts
+  if (isPayrollRelatedTask(task) && !hasPayrollAccess(roleId, policy)) {
+    return false;
+  }
+  if (task.sensitive && roleId !== 'admin' && roleId !== 'hr' && roleId !== 'accountant') {
+    return false;
+  }
+
+  // 2. Warehouse scope check (non-admin/accountant)
   if (
     task.scopeWarehouseId &&
+    roleId !== 'admin' &&
+    roleId !== 'accountant' &&
     policy &&
     policy.allowedWarehouseIds.length > 0 &&
     !policy.allowedWarehouseIds.includes(task.scopeWarehouseId)
   ) {
     return false;
   }
-  if (task.sensitive && roleId !== 'admin' && roleId !== 'accountant') return false;
-  if (task.relatedEntityType === 'payroll_run' && roleId !== 'hr') return false;
-  return !task.assigneeId; // Unassigned tasks inside allowed scope are visible to team
+
+  // 3. Privileged visibility (after payroll gate above)
+  if (roleId === 'admin') return true;
+  if (roleId === 'accountant') return true;
+  if (roleId === 'hr' && isPayrollRelatedTask(task)) return true;
+
+  // 4. Creator / assignee / unassigned in allowed scope
+  if (task.creatorId === actor.userId || task.assigneeId === actor.userId) return true;
+  return !task.assigneeId;
+}
+
+export function canActOnTask(
+  task: WorkTask,
+  actor: LifecycleActor,
+  roleId: RoleId,
+  policy: UserPolicy | null,
+  params: { nextStatus: WorkTaskStatus; reassigning?: boolean }
+): boolean {
+  if (!canViewTask(task, actor, roleId, policy)) return false;
+  if (roleId === 'admin') return true;
+  if (isPayrollRelatedTask(task) && !hasPayrollAccess(roleId, policy)) return false;
+  if (params.reassigning) {
+    return (
+      roleId === 'accountant' ||
+      (roleId === 'hr' && isPayrollRelatedTask(task)) ||
+      task.creatorId === actor.userId ||
+      task.assigneeId === actor.userId
+    );
+  }
+  if (params.nextStatus === 'cancelled') {
+    return (
+      roleId === 'accountant' ||
+      (roleId === 'hr' && isPayrollRelatedTask(task)) ||
+      task.creatorId === actor.userId
+    );
+  }
+  if (task.assigneeId && task.assigneeId !== actor.userId && task.creatorId !== actor.userId) {
+    return roleId === 'accountant' || (roleId === 'hr' && isPayrollRelatedTask(task));
+  }
+  return true;
 }
 
 export function listWorkTasks(
@@ -451,6 +515,13 @@ export function createWorkTaskTx(
     const { roleId, policy } = getEffectiveRoleId(db, actor);
     if (policy && !policy.active) {
       throw new HttpServiceError(403, 'حساب کاربری غیرفعال است.');
+    }
+
+    const isPayrollTask =
+      input.relatedEntityType === 'payroll_run' ||
+      isSensitiveHrEvent(`${title} ${input.description ?? ''} ${input.relatedDocLabel ?? ''}`);
+    if (isPayrollTask && !hasPayrollAccess(roleId, policy)) {
+      throw new HttpServiceError(403, 'مجوز ایجاد وظیفه مرتبط با حقوق و دستمزد را ندارید.');
     }
 
     const scopeWarehouseId = input.scopeWarehouseId ? String(input.scopeWarehouseId).trim() : undefined;
@@ -586,8 +657,12 @@ export function transitionWorkTaskStatusTx(
     const podsMap = getPodsMap(db, actor.businessId);
     const task = mapTaskRow(row, podsMap);
 
+    const isReassigning = Boolean(params.assigneeId && params.assigneeId !== task.assigneeId);
     if (!canViewTask(task, actor, roleId, policy)) {
       throw new HttpServiceError(403, 'دسترسی به این وظیفه خارج از محدوده مجاز شماست.');
+    }
+    if (!canActOnTask(task, actor, roleId, policy, { nextStatus: params.nextStatus, reassigning: isReassigning })) {
+      throw new HttpServiceError(403, 'شما مجوز انجام این تغییر روی این وظیفه را ندارید.');
     }
 
     if (!VALID_TASK_STATUSES.has(params.nextStatus)) {
@@ -769,17 +844,25 @@ export function actOnHandoffTx(
   actor: LifecycleActor,
   params: {
     itemId: string;
-    operation: 'accept' | 'reject' | 'reassign' | 'return' | 'start' | 'complete';
+    operation: HandoffOperation;
     reason?: string;
     targetUserId?: string;
   }
 ): { handoff: EnhancedPodHandoff } {
   return runInTransaction(db, () => {
+    // 1. Verify active user policy
     const { roleId, policy } = getEffectiveRoleId(db, actor);
     if (policy && !policy.active) {
       throw new HttpServiceError(403, 'حساب کاربری غیرفعال است.');
     }
 
+    // 2. Verify operation exists in official transition matrix
+    const rule = HANDOFF_OPERATION_TRANSITIONS[params.operation];
+    if (!rule) {
+      throw new HttpServiceError(400, 'عملیات تحویل کار معتبر نیست.');
+    }
+
+    // 3. Load handoff inside actor's business
     const row = db
       .prepare('SELECT * FROM pod_handoff_items WHERE id = ? AND business_id = ?')
       .get(params.itemId, actor.businessId) as Record<string, unknown> | undefined;
@@ -791,63 +874,76 @@ export function actOnHandoffTx(
     const usersMap = getUsersMap(db, actor.businessId);
     const current = mapHandoffRow(row, podsMap, usersMap);
 
+    // 4. Verify pod membership / assignment / privileged role
     if (!canAccessHandoff(current, actor, roleId, podsMap)) {
       throw new HttpServiceError(403, 'شما مجاز به اقدام روی این تحویل کار نیستید.');
     }
 
+    // 5. Enforce strict canonical state transition matrix
+    if (!rule.allowedFrom.includes(current.actionState)) {
+      throw new HttpServiceError(
+        409,
+        `اجرای عملیات «${params.operation}» در وضعیت «${HANDOFF_STATE_LABEL_FA[current.actionState]}» مجاز نیست.`
+      );
+    }
+
+    // 6. Enforce mandatory reason when required by operation
     const reason = params.reason ? String(params.reason).trim().slice(0, 400) : '';
-    let nextState: HandoffActionState = current.actionState;
-    let nextStage: LifecycleStage = current.stage;
+    if (rule.requiresReason && reason.length < 2) {
+      throw new HttpServiceError(400, 'برای این عملیات تحویل کار، ثبت دلیل الزامی است.');
+    }
+
+    // 7. Enforce policy approval limit / shift on final completion for financial handoffs
+    const amountRial = current.amountRial ?? 0;
+    if (params.operation === 'complete' && amountRial > 0 && policy) {
+      const evalRes = evaluateUserPolicyAction({
+        policy,
+        amountRial,
+        action: 'approve_posting',
+      });
+      if (!evalRes.allowed) {
+        throw new HttpServiceError(403, evalRes.reasonFa || 'خارج از سقف تأیید مجاز.');
+      }
+    }
+
+    // 8. Segregation of Duties on high-value completion
+    if (
+      params.operation === 'complete' &&
+      current.createdByUserId === actor.userId &&
+      roleId !== 'admin' &&
+      amountRial >= 50_000_000
+    ) {
+      throw new HttpServiceError(403, 'تفکیک وظایف: تحویل‌دهنده مجاز به تکمیل نهایی مبلغ بالا نیست.');
+    }
+
+    // 9. Derive next canonical state and deterministic stage (single source of truth)
+    const nextState: HandoffActionState = rule.nextState;
+    const nextStage: LifecycleStage = deriveStageFromHandoffState(nextState);
     let nextAssignee = current.assignedToUserId;
     const nowIso = new Date().toISOString();
     let acceptedAtIso = current.acceptedAtIso;
     let completedAtIso = current.completedAtIso;
 
     if (params.operation === 'accept') {
-      if (current.actionState === 'completed' || current.actionState === 'cancelled') {
-        throw new HttpServiceError(400, 'این تحویل کار بسته شده است.');
-      }
-      nextState = 'accepted';
-      nextStage = 'approved';
       acceptedAtIso = nowIso;
-    } else if (params.operation === 'start') {
-      nextState = 'in_progress';
-      nextStage = 'handed_off';
-    } else if (params.operation === 'reject') {
-      if (reason.length < 2) {
-        throw new HttpServiceError(400, 'برای رد یا اعلام مغایرت، ثبت دلیل الزامی است.');
-      }
-      nextState = 'rejected';
-      nextStage = 'disputed';
     } else if (params.operation === 'return') {
-      if (reason.length < 2) {
-        throw new HttpServiceError(400, 'برای برگشت دادن تحویل کار، ثبت دلیل الزامی است.');
-      }
-      nextState = 'returned';
-      nextStage = 'needs_review';
       nextAssignee = current.createdByUserId;
     } else if (params.operation === 'reassign') {
       if (!params.targetUserId || !usersMap.has(params.targetUserId)) {
         throw new HttpServiceError(400, 'کاربر مقصد معتبر در این کسب‌وکار انتخاب نشده است.');
       }
-      if (reason.length < 2) {
-        throw new HttpServiceError(400, 'برای واگذاری مجدد، ثبت دلیل الزامی است.');
-      }
-      nextState = 'reassigned';
-      nextStage = 'handed_off';
       nextAssignee = params.targetUserId;
     } else if (params.operation === 'complete') {
-      nextState = 'completed';
-      nextStage = 'posted';
       completedAtIso = nowIso;
     }
 
+    // 10. Persist atomic update + structured history event
     const updatedJalali = jalaliDateLabel(todayIsoDate());
     const historyEvent: HistoryEvent = {
       atIso: nowIso,
       actorId: actor.userId,
       actorName: actor.name,
-      action: HANDOFF_STATE_LABEL_FA[nextState],
+      action: `${HANDOFF_STATE_LABEL_FA[nextState]} (${params.operation})`,
       fromState: current.actionState,
       toState: nextState,
       reason: reason || undefined,
@@ -879,6 +975,7 @@ export function actOnHandoffTx(
       actor.businessId
     );
 
+    // 11. Notify recipient when assigned to another user
     if (nextAssignee && nextAssignee !== actor.userId) {
       upsertNotificationTx(db, {
         businessId: actor.businessId,
@@ -893,6 +990,7 @@ export function actOnHandoffTx(
       });
     }
 
+    // 12. Audit log with full before/after stage and state
     insertAuditLogRow(db, {
       businessId: actor.businessId,
       userId: actor.userId,
@@ -902,8 +1000,19 @@ export function actOnHandoffTx(
       targetType: 'pod_handoff',
       targetId: current.id,
       summary: `«${current.titleFa}» ← ${HANDOFF_STATE_LABEL_FA[nextState]}${reason ? ` (${reason})` : ''}`,
-      beforeJson: JSON.stringify({ actionState: current.actionState, stage: current.stage, assignedTo: current.assignedToUserId }),
-      afterJson: JSON.stringify({ actionState: nextState, stage: nextStage, assignedTo: nextAssignee, reason }),
+      beforeJson: JSON.stringify({
+        operation: params.operation,
+        actionState: current.actionState,
+        stage: current.stage,
+        assignedTo: current.assignedToUserId,
+      }),
+      afterJson: JSON.stringify({
+        operation: params.operation,
+        actionState: nextState,
+        stage: nextStage,
+        assignedTo: nextAssignee,
+        reason,
+      }),
     });
 
     const refreshed = db
@@ -1084,8 +1193,8 @@ export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor): Work
     });
   }
 
-  // 4. Payroll runs awaiting approval (owner/accountant/hr ONLY — NEVER leaked to warehouse/sales/buyer)
-  if (roleId === 'admin' || roleId === 'accountant' || roleId === 'hr') {
+  // 4. Payroll runs awaiting approval (STRICT: admin, hr, or accountant WITH explicit canAccessPayroll)
+  if (hasPayrollAccess(roleId, policy)) {
     const prRows = db
       .prepare("SELECT * FROM payroll_runs WHERE business_id = ? AND status IN ('draft', 'accountant_review', 'approved') ORDER BY created_at DESC LIMIT 30")
       .all(actor.businessId) as Array<{
@@ -1224,33 +1333,32 @@ export function decideApprovalTx(
         .prepare('SELECT * FROM pod_handoff_items WHERE id = ? AND business_id = ?')
         .get(params.entityId, actor.businessId) as Record<string, unknown> | undefined;
       if (!hRow) throw new HttpServiceError(404, 'مورد تحویل کار یافت نشد.');
-      const stage = String(hRow.stage) as LifecycleStage;
-      const amountRial = typeof hRow.amount_rial === 'number' ? hRow.amount_rial : 0;
-      const createdBy = String(hRow.created_by_user_id);
+      const currentStage = String(hRow.stage) as LifecycleStage;
+      const currentState = (String(hRow.action_state || '') ||
+        deriveDefaultHandoffStateFromStage(currentStage)) as HandoffActionState;
 
       if (params.decision === 'approve') {
-        if (stage === 'posted') {
-          throw new HttpServiceError(409, 'این تحویل کار قبلاً نهایی شده است.');
+        if (currentState === 'completed' || currentState === 'cancelled') {
+          throw new HttpServiceError(409, 'این تحویل کار قبلاً نهایی یا لغو شده است.');
         }
-        if (createdBy === actor.userId && roleId !== 'admin' && amountRial >= 50_000_000) {
-          throw new HttpServiceError(403, 'تفکیک وظایف: تحویل‌دهنده مجاز به تأیید مبلغ بالا نیست.');
-        }
-        if (policy) {
-          const evalRes = evaluateUserPolicyAction({ policy, amountRial, action: 'approve_posting' });
-          if (!evalRes.allowed) {
-            throw new HttpServiceError(403, evalRes.reasonFa || 'خارج از سقف تأیید مجاز.');
-          }
-        }
-        const nextStage: LifecycleStage =
-          stage === 'needs_review' ? 'handed_off' : stage === 'handed_off' ? 'approved' : 'posted';
-        transitionHandoffStageTx(db, actor, { itemId: params.entityId, nextStage });
-        db.prepare(
-          'UPDATE pod_handoff_items SET action_state = ?, updated_at = ? WHERE id = ? AND business_id = ?'
-        ).run(nextStage === 'posted' ? 'completed' : 'accepted', new Date().toISOString(), params.entityId, actor.businessId);
-        return { ok: true, statusMessage: 'تأیید انجام و وضعیت ارجاع به‌روزرسانی شد.', newStage: nextStage };
+        const op: HandoffOperation =
+          currentState === 'accepted' || currentState === 'in_progress' ? 'complete' : 'accept';
+        const { handoff } = actOnHandoffTx(db, actor, {
+          itemId: params.entityId,
+          operation: op,
+          reason: reason || undefined,
+        });
+        return {
+          ok: true,
+          statusMessage:
+            op === 'complete'
+              ? 'تحویل کار تأیید و تکمیل نهایی شد.'
+              : 'تحویل کار پذیرفته و تأیید شد.',
+          newStage: handoff.stage,
+        };
       }
 
-      actOnHandoffTx(db, actor, {
+      const { handoff } = actOnHandoffTx(db, actor, {
         itemId: params.entityId,
         operation: params.decision === 'reject' ? 'reject' : 'return',
         reason,
@@ -1259,13 +1367,13 @@ export function decideApprovalTx(
         ok: true,
         statusMessage:
           params.decision === 'reject' ? 'ارجاع رد و به وضعیت مغایرت منتقل شد.' : 'برای اصلاح برگشت داده شد.',
-        newStage: params.decision === 'reject' ? 'disputed' : 'needs_review',
+        newStage: handoff.stage,
       };
     }
 
     if (params.domainKind === 'payroll_run') {
-      if (roleId !== 'admin' && roleId !== 'accountant') {
-        throw new HttpServiceError(403, 'فقط مدیر یا حسابدار مجاز به تصمیم‌گیری روی لیست حقوق است.');
+      if (!hasPayrollAccess(roleId, policy) || (roleId !== 'admin' && roleId !== 'accountant')) {
+        throw new HttpServiceError(403, 'فقط مدیر یا حسابدار دارای مجوز حقوق مجاز به تصمیم‌گیری روی لیست حقوق است.');
       }
       const pr = db
         .prepare('SELECT status, created_by FROM payroll_runs WHERE id = ? AND business_id = ?')
@@ -1371,21 +1479,124 @@ function mapMissionRow(r: Record<string, unknown>): AiMission {
   };
 }
 
+function isHrOrPayrollMission(mission: AiMission): boolean {
+  const scope = mission.authorizedScope ?? {};
+  const domain = String(scope.missionDomain ?? '').toLowerCase();
+  return (
+    domain === 'hr' ||
+    domain === 'payroll' ||
+    /payroll|hr_/.test(mission.missionType.toLowerCase()) ||
+    isSensitiveHrEvent(`${mission.title} ${mission.goal}`)
+  );
+}
+
+export function canViewAiMission(
+  mission: AiMission,
+  actor: LifecycleActor,
+  roleId: RoleId,
+  policy: UserPolicy | null
+): boolean {
+  if (policy && !policy.active) return false;
+  if (mission.businessId !== actor.businessId) return false;
+
+  const scope = mission.authorizedScope ?? {};
+  // 1. Tenant scope check
+  if (typeof scope.tenantId === 'string' && scope.tenantId && scope.tenantId !== actor.businessId) {
+    return false;
+  }
+
+  // 2. HR / Payroll sensitivity check BEFORE any initiator or accountant shortcut
+  if (isHrOrPayrollMission(mission) && !hasPayrollAccess(roleId, policy)) {
+    return false;
+  }
+
+  // 3. Explicit allowedUserIds / allowedRoles in authorizedScope
+  const allowedRoles = Array.isArray(scope.allowedRoles)
+    ? scope.allowedRoles.map(String)
+    : undefined;
+  const allowedUserIds = Array.isArray(scope.allowedUserIds)
+    ? scope.allowedUserIds.map(String)
+    : undefined;
+  const allowedWarehouseIds = Array.isArray(scope.allowedWarehouseIds)
+    ? scope.allowedWarehouseIds.map(String)
+    : undefined;
+  const sensitivity = String(scope.sensitivity ?? 'normal').toLowerCase();
+
+  if (roleId === 'admin') return true;
+
+  if (allowedUserIds && allowedUserIds.length > 0 && !allowedUserIds.includes(actor.userId)) {
+    return false;
+  }
+  if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(roleId) && !allowedRoles.includes(actor.role)) {
+    return false;
+  }
+  if (sensitivity === 'restricted' && roleId !== 'accountant' && roleId !== 'hr') {
+    return false;
+  }
+  if (sensitivity === 'high' && !isPrivilegedRole(roleId) && roleId !== 'hr') {
+    return false;
+  }
+
+  if (
+    allowedWarehouseIds &&
+    allowedWarehouseIds.length > 0 &&
+    !isPrivilegedRole(roleId) &&
+    policy &&
+    policy.allowedWarehouseIds.length > 0
+  ) {
+    const intersects = allowedWarehouseIds.some((wid) => policy.allowedWarehouseIds.includes(wid));
+    if (!intersects) return false;
+  }
+
+  // 4. Default role-domain allowlist (NO open fallback!)
+  if (isPrivilegedRole(roleId)) return true;
+  if (roleId === 'hr') return isHrOrPayrollMission(mission);
+  if (mission.initiatedByUserId === actor.userId && sensitivity === 'normal') return true;
+
+  if (roleId === 'warehouse') {
+    return ['expiry_watch', 'low_stock'].includes(mission.missionType);
+  }
+  if (roleId === 'buyer') {
+    return ['expiry_watch', 'low_stock', 'price_watch'].includes(mission.missionType);
+  }
+  if (roleId === 'sales') {
+    return ['overdue_followup', 'low_stock'].includes(mission.missionType);
+  }
+  return false;
+}
+
+export function canRetryAiMission(
+  mission: AiMission,
+  actor: LifecycleActor,
+  roleId: RoleId,
+  policy: UserPolicy | null
+): boolean {
+  if (!canViewAiMission(mission, actor, roleId, policy)) return false;
+  if (roleId === 'admin') return true;
+
+  const scope = mission.authorizedScope ?? {};
+  const allowRetryRoles = Array.isArray(scope.allowRetryRoles)
+    ? scope.allowRetryRoles.map(String)
+    : undefined;
+  if (allowRetryRoles && allowRetryRoles.length > 0) {
+    return allowRetryRoles.includes(roleId) || allowRetryRoles.includes(actor.role);
+  }
+  if (isHrOrPayrollMission(mission) && !hasPayrollAccess(roleId, policy)) {
+    return false;
+  }
+  if (isPrivilegedRole(roleId)) return true;
+  const sensitivity = String(scope.sensitivity ?? 'normal').toLowerCase();
+  return mission.initiatedByUserId === actor.userId && sensitivity === 'normal';
+}
+
 export function listAiMissions(db: DatabaseSync, actor: LifecycleActor): AiMission[] {
-  const { roleId } = getEffectiveRoleId(db, actor);
+  const { roleId, policy } = getEffectiveRoleId(db, actor);
   const rows = db
     .prepare('SELECT * FROM ai_missions WHERE business_id = ? ORDER BY updated_at_iso DESC LIMIT 100')
     .all(actor.businessId) as Array<Record<string, unknown>>;
   return rows
     .map(mapMissionRow)
-    .filter((m) => {
-      if (isPrivilegedRole(roleId)) return true;
-      if (m.initiatedByUserId === actor.userId) return true;
-      if (roleId === 'warehouse') {
-        return m.missionType === 'expiry_watch' || m.missionType === 'low_stock';
-      }
-      return true;
-    });
+    .filter((m) => canViewAiMission(m, actor, roleId, policy));
 }
 
 export function recordAutomationMissionTx(
@@ -1468,13 +1679,16 @@ export function retryAiMissionTx(
   missionId: string
 ): { mission: AiMission } {
   return runInTransaction(db, () => {
-    const { roleId } = getEffectiveRoleId(db, actor);
+    const { roleId, policy } = getEffectiveRoleId(db, actor);
+    if (policy && !policy.active) {
+      throw new HttpServiceError(403, 'حساب کاربری غیرفعال است.');
+    }
     const row = db
       .prepare('SELECT * FROM ai_missions WHERE id = ? AND business_id = ?')
       .get(missionId, actor.businessId) as Record<string, unknown> | undefined;
     if (!row) throw new HttpServiceError(404, 'مأموریت AI یافت نشد.');
     const mission = mapMissionRow(row);
-    if (!isPrivilegedRole(roleId) && mission.initiatedByUserId !== actor.userId) {
+    if (!canRetryAiMission(mission, actor, roleId, policy)) {
       throw new HttpServiceError(403, 'مجوز اجرای مجدد این مأموریت را ندارید.');
     }
     if (!mission.sourceAutomationId) {
@@ -1489,8 +1703,7 @@ export function retryAiMissionTx(
       throw new HttpServiceError(404, 'قانون اتوماسیون منبع یافت نشد.');
     }
 
-    const snapshot = getWorkspaceSnapshot(actor.businessId, { id: actor.userId, role: actor.role });
-    if (!snapshot) throw new HttpServiceError(404, 'داده کسب‌وکار یافت نشد.');
+    const snapshot = getUserScopedWorkspaceSnapshot(db, actor, { includeWorkTasks: false });
     const today = todayIsoDate();
     let resultSummary = '';
     if (autoRow.trigger_type === 'expiry_watch') {
@@ -1558,8 +1771,11 @@ export function decideAiMissionTx(
   params: { missionId: string; decision: 'approve' | 'reject'; reason?: string }
 ): { mission: AiMission } {
   return runInTransaction(db, () => {
-    const { roleId } = getEffectiveRoleId(db, actor);
-    if (!isPrivilegedRole(roleId)) {
+    const { roleId, policy } = getEffectiveRoleId(db, actor);
+    if (policy && !policy.active) {
+      throw new HttpServiceError(403, 'حساب کاربری غیرفعال است.');
+    }
+    if (!isPrivilegedRole(roleId) && roleId !== 'hr') {
       throw new HttpServiceError(403, 'تأیید یا رد مأموریت حساس AI فقط برای مدیر یا حسابدار مجاز است.');
     }
     const row = db
@@ -1567,6 +1783,12 @@ export function decideAiMissionTx(
       .get(params.missionId, actor.businessId) as Record<string, unknown> | undefined;
     if (!row) throw new HttpServiceError(404, 'مأموریت AI یافت نشد.');
     const mission = mapMissionRow(row);
+    if (!canViewAiMission(mission, actor, roleId, policy)) {
+      throw new HttpServiceError(403, 'شما مجاز به مشاهده یا تصمیم‌گیری روی این مأموریت نیستید.');
+    }
+    if (isHrOrPayrollMission(mission) && !hasPayrollAccess(roleId, policy)) {
+      throw new HttpServiceError(403, 'تصمیم‌گیری روی مأموریت‌های حقوق و دستمزد نیازمند مجوز صریح است.');
+    }
     const reason = params.reason ? String(params.reason).trim().slice(0, 300) : '';
     if (params.decision === 'reject' && reason.length < 2) {
       throw new HttpServiceError(400, 'برای رد مأموریت AI، ثبت دلیل الزامی است.');

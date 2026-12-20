@@ -141,6 +141,13 @@ export const DEFAULT_SHIFT_WINDOW: ShiftWindow = {
   timezone: 'Asia/Tehran',
 };
 
+export function hasPayrollAccess(roleId: RoleId, policy?: UserPolicy | null): boolean {
+  if (policy && !policy.active) return false;
+  if (roleId === 'admin' || roleId === 'hr') return true;
+  if (roleId === 'accountant') return policy?.canAccessPayroll === true;
+  return false;
+}
+
 export function createDefaultUserPolicy(
   user: { id: string; name: string; role: UserRole },
   allWarehouseIds: string[] = ['wh_default']
@@ -161,6 +168,7 @@ export function createDefaultUserPolicy(
         allowedWarehouseIds: warehouseList,
         allowedCustomerGroupIds: allGroups,
         canOverrideAfterHours: true,
+        canAccessPayroll: true,
       };
     case 'accountant':
       return {
@@ -174,6 +182,20 @@ export function createDefaultUserPolicy(
         allowedCustomerGroupIds: allGroups,
         canOverrideAfterHours: true,
         requiresSecondApproverAboveRial: 5_000_000_000,
+        canAccessPayroll: false,
+      };
+    case 'hr':
+      return {
+        userId: user.id,
+        fullName: user.name,
+        role: 'hr',
+        active: true,
+        shift: { ...DEFAULT_SHIFT_WINDOW },
+        approvalLimitRial: 10_000_000_000,
+        allowedWarehouseIds: [],
+        allowedCustomerGroupIds: [],
+        canOverrideAfterHours: false,
+        canAccessPayroll: true,
       };
     case 'sales':
       return {
@@ -189,6 +211,7 @@ export function createDefaultUserPolicy(
         monthlyTargetRial: 5_000_000_000,
         canOverrideAfterHours: false,
         requiresSecondApproverAboveRial: 1_000_000_000,
+        canAccessPayroll: false,
       };
     case 'buyer':
       return {
@@ -202,6 +225,7 @@ export function createDefaultUserPolicy(
         allowedCustomerGroupIds: allGroups,
         canOverrideAfterHours: false,
         requiresSecondApproverAboveRial: 1_500_000_000,
+        canAccessPayroll: false,
       };
     case 'warehouse':
     default:
@@ -215,6 +239,7 @@ export function createDefaultUserPolicy(
         allowedWarehouseIds: warehouseList,
         allowedCustomerGroupIds: allGroups,
         canOverrideAfterHours: false,
+        canAccessPayroll: false,
       };
   }
 }

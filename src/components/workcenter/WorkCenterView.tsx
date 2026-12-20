@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -18,6 +18,7 @@ import { jalaliDateLabel } from '../../engine/jalali.ts';
 import { formatToman } from '../../engine/money.ts';
 import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
+import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
 import type {
   ApprovalDomainKind,
   InboxItemKind,
@@ -27,10 +28,14 @@ import type {
   WorkPriority,
   WorkTaskStatus,
 } from '../../types/workCenter.ts';
+import { PodSlaClearingStrip } from '../experience/PodSlaClearingStrip.tsx';
 import { GlassSheet } from '../os/GlassPrimitives.tsx';
+import { IdentityAvatar } from '../os/IdentityAvatar.tsx';
 import { WorkCenterDetailPanel } from './WorkCenterDetailPanel.tsx';
 
 export interface WorkCenterViewProps {
+  /** In-memory Bearer session token from React state (never localStorage). */
+  authToken?: string | null;
   /** Optional injected loader for testing or custom integration. */
   fetchInbox?: (query: {
     view: InboxViewFilter;
@@ -44,47 +49,9 @@ export interface WorkCenterViewProps {
   onToast?: (msg: string) => void;
 }
 
-const DEFAULT_FETCH = async (query: {
-  view: InboxViewFilter;
-  kind: InboxItemKind | 'all';
-  priority: WorkPriority | 'all';
-  q: string;
-  page: number;
-}): Promise<WorkCenterInboxResponse> => {
-  const params = new URLSearchParams({
-    view: query.view,
-    kind: query.kind,
-    priority: query.priority,
-    q: query.q,
-    page: String(query.page),
-    pageSize: '20',
-  });
-  const res = await fetch(`/api/work-center/inbox?${params.toString()}`, {
-    credentials: 'include',
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'خطا در دریافت اطلاعات مرکز کار.');
-  }
-  return data as WorkCenterInboxResponse;
-};
-
-async function jsonPost(url: string, body?: unknown, method: 'POST' | 'PATCH' = 'POST') {
-  const res = await fetch(url, {
-    method,
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.error || 'انجام عملیات ناموفق بود.');
-  }
-  return data;
-}
-
 export function WorkCenterView({
-  fetchInbox = DEFAULT_FETCH,
+  authToken = null,
+  fetchInbox,
   onNavigateToModule,
   onRefreshWorkspace,
   onToast,
@@ -121,12 +88,70 @@ export function WorkCenterView({
   const [newHandoffTitle, setNewHandoffTitle] = useState('');
   const [newHandoffTarget, setNewHandoffTarget] = useState('');
   const [newHandoffNote, setNewHandoffNote] = useState('');
+  const pendingIdempotencyKeysRef = useRef<Map<string, string>>(new Map());
+
+  const defaultFetchInbox = useMemo(
+    () =>
+      async (query: {
+        view: InboxViewFilter;
+        kind: InboxItemKind | 'all';
+        priority: WorkPriority | 'all';
+        q: string;
+        page: number;
+      }): Promise<WorkCenterInboxResponse> => {
+        const params = new URLSearchParams({
+          view: query.view,
+          kind: query.kind,
+          priority: query.priority,
+          q: query.q,
+          page: String(query.page),
+          pageSize: '20',
+        });
+        return fetchApiJson<WorkCenterInboxResponse>({
+          url: `/api/work-center/inbox?${params.toString()}`,
+          token: authToken,
+        });
+      },
+    [authToken]
+  );
+
+  const activeFetchInbox = fetchInbox ?? defaultFetchInbox;
+
+  const authedMutate = useCallback(
+    async (
+      actionKey: string,
+      url: string,
+      body?: unknown,
+      method: 'POST' | 'PATCH' = 'POST'
+    ) => {
+      let idemKey = pendingIdempotencyKeysRef.current.get(actionKey);
+      if (!idemKey) {
+        idemKey = createIdempotencyKey();
+        pendingIdempotencyKeysRef.current.set(actionKey, idemKey);
+      }
+      const result = await mutateApiJson({
+        url,
+        method,
+        token: authToken,
+        body,
+        idempotencyKey: idemKey,
+      });
+      pendingIdempotencyKeysRef.current.delete(actionKey);
+      return result;
+    },
+    [authToken]
+  );
 
   const load = useCallback(async () => {
+    if (!fetchInbox && !authToken) {
+      setLoading(false);
+      setLoadError(t('نشست کاربری معتبر نیست. لطفاً مجدداً وارد شوید.', 'Session token missing. Please sign in again.'));
+      return;
+    }
     setLoading(true);
     setLoadError(null);
     try {
-      const result = await fetchInbox({
+      const result = await activeFetchInbox({
         view,
         kind: section,
         priority,
@@ -147,7 +172,7 @@ export function WorkCenterView({
     } finally {
       setLoading(false);
     }
-  }, [fetchInbox, view, section, priority, searchQuery, page, t]);
+  }, [activeFetchInbox, authToken, fetchInbox, view, section, priority, searchQuery, page, t]);
 
   useEffect(() => {
     void load();
@@ -161,7 +186,7 @@ export function WorkCenterView({
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  const runMutation = async (fn: () => Promise<void>, successMessage: string) => {
+  const runMutation = async (fn: () => Promise<unknown>, successMessage: string) => {
     setBusy(true);
     setActionError(null);
     try {
@@ -241,6 +266,9 @@ export function WorkCenterView({
 
   return (
     <div className="space-y-5">
+      {/* Live Work-Pod SLA Clearing Strip (Innovation #3) */}
+      <PodSlaClearingStrip authToken={authToken} />
+
       {/* Header Surface */}
       <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -359,7 +387,7 @@ export function WorkCenterView({
                 disabled={busy}
                 onClick={() =>
                   void runMutation(
-                    () => jsonPost('/api/work-center/notifications/read-all'),
+                    () => authedMutate('notif_read_all', '/api/work-center/notifications/read-all'),
                     t('همه اعلان‌ها خوانده‌شده علامت زده شدند.', 'All notifications marked read.')
                   )
                 }
@@ -512,7 +540,22 @@ export function WorkCenterView({
                       <span aria-hidden="true">·</span>
                       <span>{item.orgScope}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{item.currentOwnerName}</span>
+                      <span className="inline-flex items-center gap-1.5 text-[var(--text-primary)] font-medium">
+                        <IdentityAvatar
+                          name={item.currentOwnerName}
+                          userId={
+                            item.task?.assigneeId ??
+                            item.handoff?.assignedToUserId ??
+                            item.approval?.requesterId ??
+                            item.mission?.initiatedByUserId ??
+                            item.activity?.actorId ??
+                            item.currentOwnerName
+                          }
+                          colorBy="person"
+                          size="xs"
+                        />
+                        <span>{item.currentOwnerName}</span>
+                      </span>
                     </div>
                   </div>
 
@@ -617,7 +660,13 @@ export function WorkCenterView({
         }}
         onTransitionTask={(taskId: string, nextStatus: WorkTaskStatus, reason?: string) =>
           runMutation(
-            () => jsonPost(`/api/work-center/tasks/${taskId}/status`, { nextStatus, reason }, 'PATCH'),
+            () =>
+              authedMutate(
+                `task_status:${taskId}:${nextStatus}:${reason ?? ''}`,
+                `/api/work-center/tasks/${taskId}/status`,
+                { nextStatus, reason },
+                'PATCH'
+              ),
             t('وضعیت وظیفه به‌روزرسانی شد.', 'Task status updated.')
           )
         }
@@ -628,31 +677,54 @@ export function WorkCenterView({
           reason?: string;
         }) =>
           runMutation(
-            () => jsonPost('/api/work-center/approvals/decision', payload),
+            () =>
+              authedMutate(
+                `approval:${payload.domainKind}:${payload.entityId}:${payload.decision}:${payload.reason ?? ''}`,
+                '/api/work-center/approvals/decision',
+                payload
+              ),
             t('تصمیم تأیید ثبت شد.', 'Approval decision recorded.')
           )
         }
         onHandoffAction={(itemId, op, payload) =>
           runMutation(
-            () => jsonPost(`/api/work-center/handoffs/${itemId}/${op}`, payload),
+            () =>
+              authedMutate(
+                `handoff:${itemId}:${op}:${payload?.targetUserId ?? ''}:${payload?.reason ?? ''}`,
+                `/api/work-center/handoffs/${itemId}/${op}`,
+                payload
+              ),
             t('وضعیت تحویل کار به‌روزرسانی شد.', 'Handoff updated.')
           )
         }
         onRetryMission={(missionId) =>
           runMutation(
-            () => jsonPost(`/api/work-center/missions/${missionId}/retry`),
+            () =>
+              authedMutate(
+                `mission_retry:${missionId}`,
+                `/api/work-center/missions/${missionId}/retry`
+              ),
             t('مأموریت دوباره اجرا شد.', 'Mission retried.')
           )
         }
         onDecideMission={(missionId, decision, reason) =>
           runMutation(
-            () => jsonPost(`/api/work-center/missions/${missionId}/decision`, { decision, reason }),
+            () =>
+              authedMutate(
+                `mission_decision:${missionId}:${decision}:${reason ?? ''}`,
+                `/api/work-center/missions/${missionId}/decision`,
+                { decision, reason }
+              ),
             t('تصمیم مأموریت AI ثبت شد.', 'AI mission decision recorded.')
           )
         }
         onMarkNotificationRead={(id) =>
           runMutation(
-            () => jsonPost(`/api/work-center/notifications/${id}/read`),
+            () =>
+              authedMutate(
+                `notif_read:${id}`,
+                `/api/work-center/notifications/${id}/read`
+              ),
             t('اعلان خوانده‌شده علامت زده شد.', 'Notification marked read.')
           )
         }
@@ -677,13 +749,17 @@ export function WorkCenterView({
             disabled={busy || newTaskTitle.trim().length < 2}
             onClick={async () => {
               await runMutation(async () => {
-                await jsonPost('/api/work-center/tasks', {
-                  title: newTaskTitle.trim(),
-                  description: newTaskDesc.trim(),
-                  assigneeId: newTaskAssignee || undefined,
-                  priority: newTaskPriority,
-                  dueDateIso: newTaskDue || undefined,
-                });
+                await authedMutate(
+                  `create_task:${newTaskTitle.trim()}:${newTaskAssignee}:${newTaskPriority}:${newTaskDue}`,
+                  '/api/work-center/tasks',
+                  {
+                    title: newTaskTitle.trim(),
+                    description: newTaskDesc.trim(),
+                    assigneeId: newTaskAssignee || undefined,
+                    priority: newTaskPriority,
+                    dueDateIso: newTaskDue || undefined,
+                  }
+                );
                 setNewTaskTitle('');
                 setNewTaskDesc('');
                 setNewTaskAssignee('');
@@ -771,13 +847,17 @@ export function WorkCenterView({
             disabled={busy || !newHandoffPod || newHandoffTitle.trim().length < 2}
             onClick={async () => {
               await runMutation(async () => {
-                await jsonPost('/api/work-center/handoffs', {
-                  podId: newHandoffPod,
-                  kind: 'task',
-                  titleFa: newHandoffTitle.trim(),
-                  assignedToUserId: newHandoffTarget || undefined,
-                  contextNote: newHandoffNote.trim() || undefined,
-                });
+                await authedMutate(
+                  `create_handoff:${newHandoffPod}:${newHandoffTitle.trim()}:${newHandoffTarget}`,
+                  '/api/work-center/handoffs',
+                  {
+                    podId: newHandoffPod,
+                    kind: 'task',
+                    titleFa: newHandoffTitle.trim(),
+                    assignedToUserId: newHandoffTarget || undefined,
+                    contextNote: newHandoffNote.trim() || undefined,
+                  }
+                );
                 setNewHandoffTitle('');
                 setNewHandoffNote('');
                 setNewHandoffTarget('');

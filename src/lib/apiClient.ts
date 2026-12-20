@@ -22,6 +22,29 @@ export class ConflictHttpError extends Error {
 
 export const createIdempotencyKey = createClientIdempotencyKey;
 
+export interface FetchApiJsonOptions {
+  url: string;
+  token: string | null;
+  signal?: AbortSignal;
+}
+
+export async function fetchApiJson<T = Record<string, unknown>>({
+  url,
+  token,
+  signal,
+}: FetchApiJsonOptions): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(url, {
+    method: 'GET',
+    headers,
+    signal,
+  });
+  return safeReadJson<T>(res, 'دریافت اطلاعات انجام نشد');
+}
+
 export interface MutateApiJsonOptions {
   url: string;
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';

@@ -58,11 +58,12 @@ import {
   db,
   ensureDefaultPoliciesAndPods,
   getBusinessById,
-  getWorkspaceSnapshot,
+  getInternalBusinessSnapshot,
   initDatabase,
   insertAuditLogRow,
   listAllBusinesses,
 } from './server/db.ts';
+import { getUserScopedWorkspaceSnapshot } from './server/services/workspaceScopeService.ts';
 import {
   dispatchBusinessMessage,
   isSupportedMessagingChannel,
@@ -79,7 +80,9 @@ import {
 import { registerExtensionRoutes } from './server/routes/extensions.ts';
 import { registerMasterDataRoutes, validateOptionalImageDataUrl } from './server/routes/masterData.ts';
 import { registerOsCoreRoutes } from './server/routes/osCore.ts';
+import { registerAiCommandCenterRoutes } from './server/routes/aiCommandCenter.ts';
 import { registerWorkCenterRoutes } from './server/routes/workCenter.ts';
+import { registerExperienceOsRoutes } from './server/routes/experienceOs.ts';
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
@@ -406,15 +409,24 @@ app.post('/api/auth/set-owner-password', requireAuth, requireRole(['owner']), (r
   res.json({ ok: true });
 });
 
-// Workspace snapshot
+// Workspace snapshot (STRICTLY user-scoped DTO)
 app.get('/api/workspace', requireAuth, (req: AuthenticatedRequest, res) => {
   const s = req.session!;
-  const snapshot = getWorkspaceSnapshot(s.businessId, { id: s.userId, role: s.role });
-  if (!snapshot) {
-    res.status(404).json({ error: 'کسب‌وکار یافت نشد.' });
-    return;
+  try {
+    const snapshot = getUserScopedWorkspaceSnapshot(db, {
+      userId: s.userId,
+      businessId: s.businessId,
+      name: s.name,
+      role: s.role,
+    });
+    res.json(snapshot);
+  } catch (err) {
+    if (err instanceof HttpServiceError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    res.status(500).json({ error: 'خطا در بارگذاری فضای کاری.' });
   }
-  res.json(snapshot);
 });
 
 // Create Party (Customer/Supplier)
@@ -2028,8 +2040,18 @@ app.post('/api/ai/advisor', requireAuth, async (req: AuthenticatedRequest, res) 
     return;
   }
 
-  const snapshot = getWorkspaceSnapshot(s.businessId);
-  if (!snapshot) {
+  let snapshot;
+  try {
+    snapshot = getUserScopedWorkspaceSnapshot(
+      db,
+      { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+      { includeWorkTasks: false }
+    );
+  } catch (err) {
+    if (err instanceof HttpServiceError) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
     res.status(404).json({ error: 'کسب‌وکار یافت نشد.' });
     return;
   }
@@ -2207,14 +2229,29 @@ app.post(
   }
 );
 
-// Full JSON Backup download for current business
+// Full JSON Backup download for current business (scoped by role & explicit payroll permission)
 app.get(
   '/api/backup/export',
   requireAuth,
   requireRole(['owner', 'accountant']),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
-    const snapshot = getWorkspaceSnapshot(s.businessId);
+    let snapshot;
+    try {
+      snapshot = getUserScopedWorkspaceSnapshot(db, {
+        userId: s.userId,
+        businessId: s.businessId,
+        name: s.name,
+        role: s.role,
+      });
+    } catch (err) {
+      if (err instanceof HttpServiceError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'خطا در تهیه نسخه پشتیبان.' });
+      return;
+    }
     appendAuditLog({
       businessId: s.businessId,
       userId: s.userId,
@@ -2223,7 +2260,10 @@ app.get(
       action: 'دریافت فایل پشتیبان',
       targetType: 'backup',
       targetId: s.businessId,
-      summary: 'دانلود نسخه پشتیبان کامل کسب‌وکار',
+      summary:
+        s.role === 'owner'
+          ? 'دانلود نسخه پشتیبان کامل کسب‌وکار'
+          : 'دانلود نسخه پشتیبان مطابق سطح دسترسی کاربر',
     });
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="backup-${s.businessId}-${todayIsoDate()}.json"`);
@@ -2235,6 +2275,8 @@ registerExtensionRoutes(app);
 registerMasterDataRoutes(app);
 registerOsCoreRoutes(app);
 registerWorkCenterRoutes(app);
+registerAiCommandCenterRoutes(app);
+registerExperienceOsRoutes(app);
 app.use(apiNotFoundHandler);
 
 async function startServer() {

@@ -136,20 +136,30 @@ export function registerWorkCenterRoutes(app: Express): void {
 
   app.patch('/api/work-center/tasks/:id/status', requireAuth, (req: AuthenticatedRequest, res) => {
     const s = req.session!;
+    const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
     const { nextStatus, reason, assigneeId, dueDateIso } = req.body ?? {};
     try {
-      const result = transitionWorkTaskStatusTx(
-        db,
-        { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
-        {
-          taskId: String(req.params.id),
-          nextStatus: String(nextStatus ?? '') as WorkTaskStatus,
-          reason: typeof reason === 'string' ? reason : undefined,
-          assigneeId: typeof assigneeId === 'string' ? assigneeId : undefined,
-          dueDateIso: typeof dueDateIso === 'string' ? dueDateIso : undefined,
-        }
-      );
-      res.json(result);
+      const result = executeIdempotentMutation(db, {
+        businessId: s.businessId,
+        idempotencyKey: idemKey,
+        method: req.method,
+        path: req.path,
+        execute: () => ({
+          statusCode: 200,
+          body: transitionWorkTaskStatusTx(
+            db,
+            { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+            {
+              taskId: String(req.params.id),
+              nextStatus: String(nextStatus ?? '') as WorkTaskStatus,
+              reason: typeof reason === 'string' ? reason : undefined,
+              assigneeId: typeof assigneeId === 'string' ? assigneeId : undefined,
+              dueDateIso: typeof dueDateIso === 'string' ? dueDateIso : undefined,
+            }
+          ),
+        }),
+      });
+      res.status(result.statusCode).json(result.body);
     } catch (err) {
       sendRouteError(res, err, 'خطا در تغییر وضعیت وظیفه.');
     }
@@ -288,22 +298,32 @@ export function registerWorkCenterRoutes(app: Express): void {
     }
   });
 
-  for (const op of ['accept', 'reject', 'reassign', 'return', 'start', 'complete'] as const) {
+  for (const op of ['accept', 'reject', 'reassign', 'return', 'start', 'complete', 'cancel'] as const) {
     app.post(`/api/work-center/handoffs/:id/${op}`, requireAuth, (req: AuthenticatedRequest, res) => {
       const s = req.session!;
+      const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
       const { reason, targetUserId } = req.body ?? {};
       try {
-        const result = actOnHandoffTx(
-          db,
-          { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
-          {
-            itemId: String(req.params.id),
-            operation: op,
-            reason: typeof reason === 'string' ? reason : undefined,
-            targetUserId: typeof targetUserId === 'string' ? targetUserId : undefined,
-          }
-        );
-        res.json(result);
+        const result = executeIdempotentMutation(db, {
+          businessId: s.businessId,
+          idempotencyKey: idemKey,
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 200,
+            body: actOnHandoffTx(
+              db,
+              { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+              {
+                itemId: String(req.params.id),
+                operation: op,
+                reason: typeof reason === 'string' ? reason : undefined,
+                targetUserId: typeof targetUserId === 'string' ? targetUserId : undefined,
+              }
+            ),
+          }),
+        });
+        res.status(result.statusCode).json(result.body);
       } catch (err) {
         sendRouteError(res, err, 'خطا در انجام عملیات تحویل کار.');
       }
@@ -328,13 +348,23 @@ export function registerWorkCenterRoutes(app: Express): void {
 
   app.post('/api/work-center/missions/:id/retry', requireAuth, (req: AuthenticatedRequest, res) => {
     const s = req.session!;
+    const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
     try {
-      const result = retryAiMissionTx(
-        db,
-        { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
-        String(req.params.id)
-      );
-      res.json(result);
+      const result = executeIdempotentMutation(db, {
+        businessId: s.businessId,
+        idempotencyKey: idemKey,
+        method: req.method,
+        path: req.path,
+        execute: () => ({
+          statusCode: 200,
+          body: retryAiMissionTx(
+            db,
+            { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+            String(req.params.id)
+          ),
+        }),
+      });
+      res.status(result.statusCode).json(result.body);
     } catch (err) {
       sendRouteError(res, err, 'خطا در اجرای مجدد مأموریت.');
     }
@@ -342,22 +372,32 @@ export function registerWorkCenterRoutes(app: Express): void {
 
   app.post('/api/work-center/missions/:id/decision', requireAuth, (req: AuthenticatedRequest, res) => {
     const s = req.session!;
+    const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
     const { decision, reason } = req.body ?? {};
     if (decision !== 'approve' && decision !== 'reject') {
       res.status(400).json({ error: 'تصمیم معتبر نیست.' });
       return;
     }
     try {
-      const result = decideAiMissionTx(
-        db,
-        { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
-        {
-          missionId: String(req.params.id),
-          decision,
-          reason: typeof reason === 'string' ? reason : undefined,
-        }
-      );
-      res.json(result);
+      const result = executeIdempotentMutation(db, {
+        businessId: s.businessId,
+        idempotencyKey: idemKey,
+        method: req.method,
+        path: req.path,
+        execute: () => ({
+          statusCode: 200,
+          body: decideAiMissionTx(
+            db,
+            { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+            {
+              missionId: String(req.params.id),
+              decision,
+              reason: typeof reason === 'string' ? reason : undefined,
+            }
+          ),
+        }),
+      });
+      res.status(result.statusCode).json(result.body);
     } catch (err) {
       sendRouteError(res, err, 'خطا در ثبت تصمیم روی مأموریت AI.');
     }
@@ -397,13 +437,23 @@ export function registerWorkCenterRoutes(app: Express): void {
 
   app.post('/api/work-center/notifications/:id/read', requireAuth, (req: AuthenticatedRequest, res) => {
     const s = req.session!;
+    const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
     try {
-      markNotificationReadTx(
-        db,
-        { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
-        String(req.params.id)
-      );
-      res.json({ ok: true });
+      const result = executeIdempotentMutation(db, {
+        businessId: s.businessId,
+        idempotencyKey: idemKey,
+        method: req.method,
+        path: req.path,
+        execute: () => {
+          markNotificationReadTx(
+            db,
+            { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+            String(req.params.id)
+          );
+          return { statusCode: 200, body: { ok: true } };
+        },
+      });
+      res.status(result.statusCode).json(result.body);
     } catch (err) {
       sendRouteError(res, err, 'خطا در علامت‌گذاری اعلان.');
     }
@@ -411,14 +461,24 @@ export function registerWorkCenterRoutes(app: Express): void {
 
   app.post('/api/work-center/notifications/read-all', requireAuth, (req: AuthenticatedRequest, res) => {
     const s = req.session!;
+    const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
     try {
-      const updated = markAllNotificationsReadTx(db, {
-        userId: s.userId,
+      const result = executeIdempotentMutation(db, {
         businessId: s.businessId,
-        name: s.name,
-        role: s.role,
+        idempotencyKey: idemKey,
+        method: req.method,
+        path: req.path,
+        execute: () => {
+          const updated = markAllNotificationsReadTx(db, {
+            userId: s.userId,
+            businessId: s.businessId,
+            name: s.name,
+            role: s.role,
+          });
+          return { statusCode: 200, body: { ok: true, updated } };
+        },
       });
-      res.json({ ok: true, updated });
+      res.status(result.statusCode).json(result.body);
     } catch (err) {
       sendRouteError(res, err, 'خطا در علامت‌گذاری همه اعلان‌ها.');
     }

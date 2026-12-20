@@ -23,6 +23,7 @@ import {
   startBrowserSpeechRecognition,
 } from '../lib/voiceInput.ts';
 import type { BusinessSubTab, FinanceSubTab, NavSection, WorkspaceSnapshot } from '../types/workspace.ts';
+import { AiCommandCenterPanel } from './ai/AiCommandCenterPanel.tsx';
 
 interface AgentDraftPreview {
   docKind: 'invoice' | 'quote' | 'proforma' | 'order';
@@ -90,6 +91,7 @@ export function AssistantWorkspaceView({
   onAiStatusChange,
 }: AssistantWorkspaceViewProps) {
   const { lang, t, formatMoney, formatDate } = useI18n();
+  const [workspaceTab, setWorkspaceTab] = useState<'command_center' | 'chat_memory'>('command_center');
   const [messages, setMessages] = useState<AgentMessage[]>([
     {
       id: 'welcome',
@@ -356,7 +358,45 @@ export function AssistantWorkspaceView({
         ];
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pb-10">
+    <div className="space-y-4 pb-10">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center p-1 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+          <button
+            type="button"
+            onClick={() => setWorkspaceTab('command_center')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+              workspaceTab === 'command_center'
+                ? 'bg-[var(--brand-primary)] text-white'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {t('مرکز فرمان عملیاتی AI', 'AI Command Center')}
+          </button>
+          <button
+            type="button"
+            onClick={() => setWorkspaceTab('chat_memory')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+              workspaceTab === 'chat_memory'
+                ? 'bg-[var(--brand-primary)] text-white'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {t('گفتگو و حافظه کسب‌وکار', 'Chat & Business Memory')}
+          </button>
+        </div>
+      </div>
+
+      {workspaceTab === 'command_center' ? (
+        <AiCommandCenterPanel
+          token={token}
+          aiProviderMode={aiProviderMode}
+          activeWorkspace="ai_workforce"
+          userRole={workspace.activeUserPolicy?.role ?? 'salesperson'}
+          onRefreshWorkspace={onRefreshWorkspace}
+          onNavigate={onNavigate}
+        />
+      ) : (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       {/* Main Conversational Agent Workspace */}
       <section className="lg:col-span-8 soft-card flex flex-col min-h-[600px] max-h-[78vh]">
         <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
@@ -454,22 +494,21 @@ export function AssistantWorkspaceView({
                     <div className="text-xs text-[var(--text-secondary)]">
                       {m.preparedDraft.partyName} · {m.preparedDraft.lines.map((l) => `${l.qty} ${l.unit} ${l.description}`).join('، ')}
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onSaveDraftFromAgent(m.preparedDraft!, true)}
-                        className="px-3.5 py-1.5 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>{t('تأیید و ثبت قطعی', 'Confirm & Post')}</span>
-                      </button>
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => onSaveDraftFromAgent(m.preparedDraft!, false)}
-                        className="px-3.5 py-1.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-medium cursor-pointer"
+                        className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                       >
-                        {t('ذخیره به‌عنوان پیش‌نویس', 'Save as Draft')}
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{t('ایجاد پیش‌نویس در سیستم (بدون ثبت قطعی)', 'Create Draft Only')}</span>
                       </button>
+                      <span className="text-[11px] text-[var(--text-secondary)]">
+                        {t(
+                          'ثبت نهایی فقط پس از بازبینی انسانی در ماژول فروش/خرید انجام می‌شود.',
+                          'Final posting requires human review inside Sales/Purchases.'
+                        )}
+                      </span>
                     </div>
                   </div>
                 )}
@@ -672,6 +711,8 @@ export function AssistantWorkspaceView({
           {t('باز کردن غرفه‌های همکاری ←', 'Open Work Pods →')}
         </button>
       </div>
+    </div>
+      )}
     </div>
   );
 }

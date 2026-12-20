@@ -272,6 +272,20 @@ describe('Phase 1 OS Contracts: Policies, ShiftWindow, OCR Lock, WorkPods & Payr
     });
     expect(item.stage).toBe('handed_off');
 
+    // Direct jump handed_off -> posted must be rejected by hardened lifecycle checks
+    expect(() =>
+      transitionHandoffStageTx(db, accActor, {
+        itemId: item.id,
+        nextStage: 'posted',
+      })
+    ).toThrow(/مجاز نیست/);
+
+    const { item: approvedHandoff } = transitionHandoffStageTx(db, accActor, {
+      itemId: item.id,
+      nextStage: 'approved',
+    });
+    expect(approvedHandoff.stage).toBe('approved');
+
     const { item: postedHandoff } = transitionHandoffStageTx(db, accActor, {
       itemId: item.id,
       nextStage: 'posted',
@@ -296,6 +310,19 @@ describe('Phase 1 OS Contracts: Policies, ShiftWindow, OCR Lock, WorkPods & Payr
     const calc = computePayrollRun({ id: 'pr_x', periodJalali: '۱۴۰۵/۱۰', employees });
     expect(calc.lines[0].taxAndInsuranceEstimateRial).toBe(7_000_000);
     expect(calc.lines[0].netPayableRial).toBe(88_000_000);
+
+    // Accountant without explicit canAccessPayroll is blocked from creating payroll runs
+    expect(() =>
+      createPayrollRunTx(db, accActor, { periodJalali: '۱۴۰۵/۱۰' })
+    ).toThrow(/مجاز نیست/);
+
+    // Explicitly grant payroll access via owner policy update
+    upsertUserPolicyTx(
+      db,
+      { userId: 'usr_owner', businessId: 'biz_test', name: 'مدیر تست', role: 'owner' },
+      accActor.userId,
+      { role: 'accountant', canAccessPayroll: true }
+    );
 
     // Server PayrollRun lifecycle
     const { payrollRun } = createPayrollRunTx(db, accActor, { periodJalali: '۱۴۰۵/۱۰' });
