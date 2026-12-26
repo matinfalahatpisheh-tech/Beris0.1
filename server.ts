@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -18,7 +19,8 @@ import {
 } from './src/engine/accounting.ts';
 import { todayIsoDate } from './src/engine/jalali.ts';
 import { formatToman } from './src/engine/money.ts';
-import { persianMatch } from './src/engine/persian.ts';
+import { persianMatch, normalizePersianTight } from './src/engine/persian.ts';
+import { suggestPurchaseProductMatches } from './src/engine/purchaseMatching.ts';
 import type {
   CheckRecord,
   CheckStatus,
@@ -42,8 +44,11 @@ import {
   runAiTaskWithFallback,
   transcribeAudioCommand,
 } from './server/ai/provider.ts';
+import { runBusinessAgent } from './server/ai/agent.ts';
 import {
   type AuthenticatedRequest,
+  ensureServerSessionSecret,
+  isPasswordLoginAllowedForBusiness,
   createPersistedSessionToken,
   hashPassword,
   listActiveUserSessions,
@@ -84,6 +89,8 @@ import { registerAiCommandCenterRoutes } from './server/routes/aiCommandCenter.t
 import { registerWorkCenterRoutes } from './server/routes/workCenter.ts';
 import { registerExperienceOsRoutes } from './server/routes/experienceOs.ts';
 import { registerEnterpriseOpsRoutes } from './server/routes/enterpriseOps.ts';
+import { registerSearchRoutes } from './server/routes/search.ts';
+import { registerWorkbookIntelligenceRoutes } from './server/routes/workbookIntelligence.ts';
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
@@ -91,9 +98,30 @@ import {
   resolveReviewItemTx,
   reverseConfirmedInvoiceTx,
 } from './server/services/invoiceLifecycleService.ts';
+import {
+  listAiUserMemories,
+  deleteAiUserMemory,
+} from './server/services/aiUserMemoryService.ts';
+import {
+  appendAiAssistantMessage,
+  createAiAssistantConversation,
+  isAiAssistantConversationOwned,
+  loadAiAssistantHistory,
+  loadAiAssistantConversation,
+  loadAiAssistantResponseForRequest,
+  loadLatestAiAssistantConversation,
+  listAiAssistantConversations,
+} from './server/services/aiConversationService.ts';
 import { attachRequestContext, getRequestContext } from './server/services/requestContext.ts';
 import { executeIdempotentMutation, runInTransaction } from './server/services/transaction.ts';
+import {
+  commitOnboardingImportTx,
+  getOnboardingImportBatchTx,
+  listOnboardingImportBatches,
+  stageOnboardingImportTx,
+} from './server/services/dataImportService.ts';
 
+ensureServerSessionSecret();
 initDatabase();
 
 const authLimiter = createRateLimiter({
@@ -113,7 +141,8 @@ const aiRateLimiter = createRateLimiter({
 });
 
 const app = express();
-app.use(express.json({ limit: '10mb' }));
+// XLSX base64 uploads need room for the original file plus base64 expansion.
+app.use(express.json({ limit: '16mb' }));
 app.use(attachRequestContext);
 
 // Silence direct /favicon.ico requests with 204
@@ -209,7 +238,13 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
     return;
   }
   const user = db
-    .prepare('SELECT * FROM users WHERE business_id = ? AND phone_or_email = ?')
+    .prepare(
+      `SELECT u.id, u.business_id, u.name, u.phone_or_email, u.password_hash, u.role,
+              b.demo_unlocked
+       FROM users AS u
+       INNER JOIN businesses AS b ON b.id = u.business_id
+       WHERE u.business_id = ? AND u.phone_or_email = ?`
+    )
     .get(String(businessId), String(phoneOrEmail).trim()) as
     | {
         id: string;
@@ -218,10 +253,18 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
         phone_or_email: string;
         password_hash: string;
         role: UserRole;
+        demo_unlocked: number;
       }
     | undefined;
 
-  if (!user || !verifyPassword(String(password), user.password_hash)) {
+  if (
+    !user ||
+    !isPasswordLoginAllowedForBusiness({
+      isProduction: isProductionRuntime(),
+      demoUnlocked: user.demo_unlocked,
+    }) ||
+    !verifyPassword(String(password), user.password_hash)
+  ) {
     res.status(401).json({ error: 'نام کاربری یا رمز عبور اشتباه است.' });
     return;
   }
@@ -537,77 +580,105 @@ app.post(
   }
 );
 
-// Bulk import parties or products from Excel/CSV onboarding
+// Import recovery: list and inspect staged or completed batches in the caller's tenant.
+app.get(
+  '/api/onboarding/import/batches',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
+    const actor = { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role };
+    const requestedLimit = Number(req.query.limit ?? 30);
+    res.json({ batches: listOnboardingImportBatches(db, actor, requestedLimit) });
+  }
+);
+
+app.get(
+  '/api/onboarding/import/batches/:batchId',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
+    const actor = { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role };
+    try {
+      res.json(getOnboardingImportBatchTx(db, actor, String(req.params.batchId)));
+    } catch (err) {
+      if (err instanceof HttpServiceError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'خطا در بازیابی بسته ورود داده.' });
+    }
+  }
+);
+
+// Durable, auditable onboarding import: stage first, then commit after explicit user confirmation.
+app.post(
+  '/api/onboarding/import/prepare',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
+    const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
+    const result = executeIdempotentMutation(db, {
+      businessId: s.businessId,
+      idempotencyKey: idemKey,
+      method: req.method,
+      path: req.path,
+      execute: () => ({
+        statusCode: 201,
+        body: stageOnboardingImportTx(db, {
+          userId: s.userId,
+          businessId: s.businessId,
+          name: s.name,
+          role: s.role,
+        }, req.body ?? {}),
+      }),
+    });
+    res.status(result.statusCode).json({ ...result.body, replayed: result.replayed });
+  }
+);
+
+app.post(
+  '/api/onboarding/import/:batchId/commit',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
+    const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
+    const result = executeIdempotentMutation(db, {
+      businessId: s.businessId,
+      idempotencyKey: idemKey,
+      method: req.method,
+      path: req.path,
+      execute: () => ({
+        statusCode: 200,
+        body: commitOnboardingImportTx(db, {
+          userId: s.userId,
+          businessId: s.businessId,
+          name: s.name,
+          role: s.role,
+        }, String(req.params.batchId)),
+      }),
+    });
+    res.status(result.statusCode).json({ ...result.body, replayed: result.replayed });
+  }
+);
+
+// Backward-compatible adapter for older onboarding clients. New clients use prepare + commit separately.
 app.post(
   '/api/onboarding/import',
   requireAuth,
   requireRole(['owner', 'accountant']),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
-    const { kind, rows } = req.body ?? {};
-    if (!Array.isArray(rows) || rows.length === 0) {
-      res.status(400).json({ error: 'هیچ ردیفی برای ورود اطلاعات ارسال نشده است.' });
-      return;
-    }
-    const now = todayIsoDate();
-    let importedCount = 0;
-
-    if (kind === 'parties') {
-      const stmt = db.prepare(
-        `INSERT INTO parties (id, business_id, name, type, phone, national_or_economic_id, credit_limit_rial, notes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      );
-      for (const r of rows.slice(0, 200)) {
-        if (!r.name) continue;
-        stmt.run(
-          `pty_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          s.businessId,
-          String(r.name).trim(),
-          r.type === 'supplier' ? 'supplier' : 'customer',
-          String(r.phone || '').trim(),
-          String(r.nationalOrEconomicId || '').trim(),
-          0,
-          'ورود از فایل اکسل',
-          now
-        );
-        importedCount++;
-      }
-    } else if (kind === 'products') {
-      const stmt = db.prepare(
-        `INSERT INTO products (id, business_id, sku, name, unit, unit_price_rial, cost_price_rial, stock_qty, min_stock_threshold)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      );
-      for (const r of rows.slice(0, 200)) {
-        if (!r.name) continue;
-        const unitPriceRial = Number.isSafeInteger(Number(r.unitPriceRial)) ? Number(r.unitPriceRial) : 0;
-        const stockQty = Number.isSafeInteger(Number(r.stockQty)) ? Number(r.stockQty) : 0;
-        stmt.run(
-          `prd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          s.businessId,
-          String(r.sku || `SKU-${importedCount + 1}`),
-          String(r.name).trim(),
-          String(r.unit || 'عدد'),
-          Math.max(0, unitPriceRial),
-          Math.max(0, Math.round(unitPriceRial * 0.85)),
-          Math.max(0, stockQty),
-          5
-        );
-        importedCount++;
-      }
-    }
-
-    appendAuditLog({
-      businessId: s.businessId,
-      userId: s.userId,
-      userName: s.name,
-      userRole: s.role,
-      action: 'ورود گروهی از اکسل',
-      targetType: String(kind),
-      targetId: s.businessId,
-      summary: `${importedCount} ردیف از فایل وارد شد`,
+    const actor = { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role };
+    const result = runInTransaction(db, () => {
+      const staged = stageOnboardingImportTx(db, actor, req.body ?? {});
+      const committed = commitOnboardingImportTx(db, actor, staged.batchId);
+      return { ...staged, ...committed };
     });
-
-    res.json({ importedCount });
+    res.status(201).json(result);
   }
 );
 
@@ -1633,8 +1704,8 @@ app.get('/api/ai/status', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ aiStatus: getDefaultAiStatus(modeParam) });
 });
 
-// AI Command Parser (never computes numbers; returns structured draft or clarifying question)
-app.post('/api/ai/command', requireAuth, async (req: AuthenticatedRequest, res) => {
+// AI Command Parser (never computes numbers; understands full scoped business context!)
+app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { text, providerMode } = req.body ?? {};
   if (!text || String(text).trim().length < 2) {
@@ -1642,24 +1713,107 @@ app.post('/api/ai/command', requireAuth, async (req: AuthenticatedRequest, res) 
     return;
   }
 
-  const parties = db
-    .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
-  const products = db
-    .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
+  let scopedParties: Array<{ id: string; name: string; type: string }> = [];
+  let scopedProducts: Array<{ id: string; name: string; unit: string; unitPriceRial: number; stockQty?: number }> = [];
+  let businessSummary: {
+    businessName: string;
+    tradeSegment: string;
+    activeRole: string;
+    warehouses: string[];
+    cashAndBankTomanText: string;
+    receivables7dText: string;
+    payables7dText: string;
+    operatingProfitText: string;
+    bouncedChecksCount: number;
+    dueSoonChecksCount: number;
+    lowStockNames: string[];
+    overdueCustomers: Array<{ name: string; balanceText: string; overdueDays: number }>;
+    pendingReviewsCount: number;
+  } | undefined;
+
+  try {
+    const snapshot = getUserScopedWorkspaceSnapshot(
+      db,
+      { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+      { includeWorkTasks: false }
+    );
+    scopedParties = snapshot.parties.map((p) => ({ id: p.id, name: p.name, type: p.type }));
+    scopedProducts = snapshot.products.map((p) => ({
+      id: p.id,
+      name: p.name,
+      unit: p.unit,
+      unitPriceRial: p.unitPriceRial,
+      stockQty: p.stockQty,
+    }));
+
+    const today = todayIsoDate();
+    const liquidity = computeLiquiditySummary(
+      snapshot.journalEntries,
+      snapshot.invoices,
+      snapshot.checks,
+      today
+    );
+    const pnl = computeProfitAndLoss(snapshot.journalEntries);
+    const partyBalances = computePartyBalances(
+      snapshot.parties,
+      snapshot.invoices,
+      snapshot.checks,
+      snapshot.journalEntries,
+      today
+    );
+    businessSummary = {
+      businessName: snapshot.business.name,
+      tradeSegment: snapshot.business.tradeSegment,
+      activeRole: s.role,
+      warehouses: snapshot.warehouses.map((w) => w.name),
+      cashAndBankTomanText: formatToman(liquidity.totalLiquidRial),
+      receivables7dText: formatToman(liquidity.receivablesDue7DaysRial),
+      payables7dText: formatToman(liquidity.payablesDue7DaysRial),
+      operatingProfitText: formatToman(pnl.operatingProfitRial),
+      bouncedChecksCount: snapshot.checks.filter((c) => c.status === 'bounced').length,
+      dueSoonChecksCount: snapshot.checks.filter(
+        (c) =>
+          (c.status === 'in_flow' || c.status === 'deposited') &&
+          getCheckReminderStage(c.dueDateIso, today) !== null
+      ).length,
+      lowStockNames: snapshot.products
+        .filter((p) => p.stockQty <= p.minStockThreshold)
+        .slice(0, 8)
+        .map((p) => p.name),
+      overdueCustomers: partyBalances
+        .filter((p) => p.netReceivableRial > 0)
+        .sort((a, b) => b.netReceivableRial - a.netReceivableRial)
+        .slice(0, 5)
+        .map((p) => ({
+          name: p.partyName,
+          balanceText: formatToman(p.netReceivableRial),
+          overdueDays: p.maxOverdueDays,
+        })),
+      pendingReviewsCount: snapshot.reviewQueue.filter((r) => r.status === 'pending').length,
+    };
+  } catch {
+    const rawParties = db
+      .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
+      .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
+    const rawProducts = db
+      .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
+      .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
+    scopedParties = rawParties;
+    scopedProducts = rawProducts.map((p) => ({
+      id: p.id,
+      name: p.name,
+      unit: p.unit,
+      unitPriceRial: p.unit_price_rial,
+    }));
+  }
 
   try {
     const preferred = providerMode === 'local' ? 'local' : 'gemini';
     const { result: parsed, aiStatus } = await runAiTaskWithFallback(preferred, (provider) =>
       provider.parseCommand(String(text), {
-        parties,
-        products: products.map((p) => ({
-          id: p.id,
-          name: p.name,
-          unit: p.unit,
-          unitPriceRial: p.unit_price_rial,
-        })),
+        parties: scopedParties,
+        products: scopedProducts,
+        businessSummary,
       })
     );
 
@@ -1714,6 +1868,7 @@ app.post('/api/ai/command', requireAuth, async (req: AuthenticatedRequest, res) 
 app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { audioDataUrl, transcript: providedTranscript, providerMode, lang } = req.body ?? {};
+  const transcribeOnly = req.body?.transcribeOnly === true;
   const cleanLang: 'fa' | 'en' = lang === 'en' ? 'en' : 'fa';
 
   let transcript = typeof providedTranscript === 'string' ? providedTranscript.trim() : '';
@@ -1765,12 +1920,19 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
     }
   }
 
+  // Voice in the conversational assistant needs transcription only. Running the old
+  // command parser here would call a second model before the actual agent answers.
+  if (transcribeOnly) {
+    res.json({ transcript });
+    return;
+  }
+
   const parties = db
     .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
     .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
   const products = db
-    .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
+    .prepare('SELECT id, name, unit, unit_price_rial, sku FROM products WHERE business_id = ?')
+    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number; sku?: string | null }>;
 
   try {
     const preferred = providerMode === 'local' ? 'local' : 'gemini';
@@ -1833,37 +1995,209 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
   }
 });
 
-// AI Photo -> Invoice OCR (isolated behind provider interface, inserts into Review Queue, NEVER auto-saves!)
+// Historical document intelligence: classify and extract archival files without posting financial data.
+app.post(
+  '/api/ai/historical-documents/analyze',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  aiRateLimiter,
+  async (req: AuthenticatedRequest, res) => {
+    const session = req.session!;
+    const { fileDataUrl, sourceName, providerMode } = req.body ?? {};
+    if (providerMode === 'local' || !isGeminiConfigured()) {
+      res.status(503).json({
+        error: 'تشخیص اسناد قدیمی به مدل چندرسانه‌ای آنلاین نیاز دارد. کلید Gemini سرور را تنظیم کنید.',
+        aiStatus: getDefaultAiStatus('local'),
+      });
+      return;
+    }
+    if (typeof fileDataUrl !== 'string') {
+      res.status(400).json({ error: 'فایل PDF یا تصویر برای تحلیل ارسال نشده است.' });
+      return;
+    }
+
+    let mimeType = '';
+    let base64Data = '';
+    if (fileDataUrl.startsWith('data:application/pdf;base64,')) {
+      const clean = fileDataUrl.slice('data:application/pdf;base64,'.length).trim();
+      if (!clean || !/^[A-Za-z0-9+/=]+$/.test(clean)) {
+        res.status(400).json({ error: 'ساختار فایل PDF نامعتبر است.' });
+        return;
+      }
+      const approxBytes = Math.floor((clean.length * 3) / 4);
+      if (approxBytes <= 0 || approxBytes > 6 * 1024 * 1024) {
+        res.status(413).json({ error: 'حجم هر فایل PDF باید حداکثر ۶ مگابایت باشد.' });
+        return;
+      }
+      mimeType = 'application/pdf';
+      base64Data = clean;
+    } else {
+      const match = fileDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match) {
+        res.status(400).json({ error: 'فرمت فایل پشتیبانی نمی‌شود؛ PDF، JPG، PNG یا WebP انتخاب کنید.' });
+        return;
+      }
+      try {
+        const validated = validateBase64Image(match[2], match[1]);
+        mimeType = validated.mimeType;
+        base64Data = validated.cleanBase64;
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'تصویر نامعتبر است.' });
+        return;
+      }
+    }
+
+    const cleanSourceName =
+      typeof sourceName === 'string' && sourceName.trim().length > 0
+        ? sourceName.replace(/[\\/\u0000-\u001f]/g, '_').trim().slice(0, 180)
+        : 'historical-document';
+    const cooldown = getActiveFallbackCooldown();
+    if (cooldown) {
+      res.status(503).json({
+        error: `${cooldown.reason}. تحلیل سند آرشیوی فعلاً در دسترس نیست؛ فایل اصلی شما ذخیره نشده است.`,
+        aiStatus: cooldown,
+      });
+      return;
+    }
+
+    try {
+      const provider = getActiveAiProvider('gemini');
+      const analysis = await provider.analyzeHistoricalDocument(base64Data, mimeType, cleanSourceName);
+      const aiStatus = recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
+      const intakeId = `hdi_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const sourceHash = createHash('sha256').update(Buffer.from(base64Data, 'base64')).digest('hex');
+      const createdAtIso = new Date().toISOString();
+
+      db.prepare(
+        `INSERT INTO ai_historical_document_intakes (
+          id, business_id, created_by_user_id, source_name, source_mime_type,
+          source_sha256, document_kind, overall_confidence, analysis_json, created_at_iso
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        intakeId,
+        session.businessId,
+        session.userId,
+        cleanSourceName,
+        mimeType,
+        sourceHash,
+        analysis.documentKind,
+        analysis.overallConfidence,
+        JSON.stringify(analysis),
+        createdAtIso
+      );
+
+      appendAuditLog({
+        businessId: session.businessId,
+        userId: session.userId,
+        userName: session.name,
+        userRole: session.role,
+        action: 'تحلیل سند آرشیوی با هوش مصنوعی',
+        targetType: 'ai_historical_document',
+        targetId: intakeId,
+        summary: `سند «${cleanSourceName}» به‌عنوان «${analysis.documentKind}» تحلیل شد؛ ${analysis.records.length} ردیف استخراج شد. فایل اصلی ذخیره نشد.`,
+      });
+
+      res.status(201).json({ intakeId, sourceName: cleanSourceName, createdAtIso, analysis, aiStatus });
+    } catch (err) {
+      const aiStatus = recordAiFallback(AI_MODELS.fastMultimodal, err);
+      res.status(503).json({
+        error: err instanceof Error ? err.message : 'تحلیل سند آرشیوی ناموفق بود.',
+        aiStatus,
+      });
+    }
+  }
+);
+
+app.get(
+  '/api/ai/historical-documents',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const session = req.session!;
+    const rows = db.prepare(
+      `SELECT id, source_name, document_kind, overall_confidence, created_at_iso, analysis_json
+       FROM ai_historical_document_intakes
+       WHERE business_id = ? AND created_by_user_id = ?
+       ORDER BY created_at_iso DESC LIMIT 30`
+    ).all(session.businessId, session.userId) as Array<{
+      id: string;
+      source_name: string;
+      document_kind: string;
+      overall_confidence: number;
+      created_at_iso: string;
+      analysis_json: string;
+    }>;
+    res.json({
+      documents: rows.map((row) => ({
+        intakeId: row.id,
+        sourceName: row.source_name,
+        documentKind: row.document_kind,
+        overallConfidence: row.overall_confidence,
+        createdAtIso: row.created_at_iso,
+        analysis: JSON.parse(row.analysis_json),
+      })),
+    });
+  }
+);
+
+// AI Photo / PDF -> Invoice OCR (isolated behind provider interface, inserts into Review Queue, NEVER auto-saves!)
 app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
-  const { imageDataUrl, title = 'عکس فاکتور جدید', providerMode } = req.body ?? {};
-  if (!imageDataUrl || typeof imageDataUrl !== 'string' || !imageDataUrl.startsWith('data:image/')) {
-    res.status(400).json({ error: 'تصویر معتبر فاکتور ارسال نشده است.' });
+  const { imageDataUrl, title = 'سند فاکتور جدید', providerMode } = req.body ?? {};
+  const isImageData =
+    typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/');
+  const isPdfData =
+    typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:application/pdf;base64,');
+  if (!imageDataUrl || typeof imageDataUrl !== 'string' || (!isImageData && !isPdfData)) {
+    res.status(400).json({ error: 'فایل معتبر تصویر (JPG/PNG/WebP) یا PDF ارسال نشده است.' });
     return;
   }
 
-  const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  if (!match) {
-    res.status(400).json({ error: 'فرمت تصویر پشتیبانی نمی‌شود.' });
-    return;
-  }
   let mimeType: string;
   let base64Data: string;
-  try {
-    const validated = validateBase64Image(match[2], match[1]);
-    mimeType = validated.mimeType;
-    base64Data = validated.cleanBase64;
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'تصویر نامعتبر است.' });
-    return;
+  if (isPdfData) {
+    const cleanPdfBase64 = imageDataUrl.slice('data:application/pdf;base64,'.length).trim();
+    if (!cleanPdfBase64 || !/^[A-Za-z0-9+/=]+$/.test(cleanPdfBase64)) {
+      res.status(400).json({ error: 'ساختار فایل PDF نامعتبر است.' });
+      return;
+    }
+    const approxBytes = Math.floor((cleanPdfBase64.length * 3) / 4);
+    if (approxBytes <= 0 || approxBytes > 6 * 1024 * 1024) {
+      res.status(400).json({ error: 'حجم فایل PDF باید کمتر از ۶ مگابایت باشد.' });
+      return;
+    }
+    if (providerMode === 'local') {
+      res.status(503).json({
+        error:
+          'استخراج خودکار فایل PDF نیازمند سرویس آنلاین هوش مصنوعی (پیکربندی کلید API سرور) است و در حالت آفلاین انجام نمی‌شود.',
+        aiStatus: getDefaultAiStatus('local'),
+      });
+      return;
+    }
+    mimeType = 'application/pdf';
+    base64Data = cleanPdfBase64;
+  } else {
+    const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!match) {
+      res.status(400).json({ error: 'فرمت تصویر پشتیبانی نمی‌شود.' });
+      return;
+    }
+    try {
+      const validated = validateBase64Image(match[2], match[1]);
+      mimeType = validated.mimeType;
+      base64Data = validated.cleanBase64;
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'تصویر نامعتبر است.' });
+      return;
+    }
   }
 
   const parties = db
     .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
     .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
   const products = db
-    .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
+    .prepare('SELECT id, name, unit, unit_price_rial, sku FROM products WHERE business_id = ?')
+    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number; sku?: string | null }>;
 
   try {
     const cooldown = providerMode === 'local' ? null : getActiveFallbackCooldown();
@@ -1886,7 +2220,30 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
     });
     const onlineStatus = recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
 
-    const matchedParty = parties.find((p) => persianMatch(p.name, extracted.partyName));
+    const expectedPartyType =
+      extracted.invoiceType === 'purchase' || extracted.invoiceType === 'purchase_return'
+        ? 'supplier'
+        : 'customer';
+    const normalizedPartyName = normalizePersianTight(String(extracted.partyName ?? ''));
+    const matchingPartyCandidates = normalizedPartyName
+      ? parties.filter(
+          (p) =>
+            (p.type === expectedPartyType || p.type === 'both') &&
+            normalizePersianTight(p.name) === normalizedPartyName
+        )
+      : [];
+    const matchedParty = matchingPartyCandidates.length === 1 ? matchingPartyCandidates[0] : undefined;
+    const reviewedLines = extracted.lines.map((line) => ({
+      ...line,
+      ...(extracted.invoiceType === 'purchase'
+        ? {
+            productMatchCandidates: suggestPurchaseProductMatches(
+              line.description,
+              products.map((product) => ({ id: product.id, name: product.name, sku: product.sku }))
+            ),
+          }
+        : {}),
+    }));
     const computedCheck =
       extracted.lines.length > 0
         ? computeInvoiceTotals({
@@ -1914,7 +2271,7 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
       partyId: matchedParty?.id,
       issueDateIso: extracted.issueDateIso,
       dueDateIso: extracted.issueDateIso,
-      lines: extracted.lines,
+      lines: reviewedLines,
       extractedTotalRial: extracted.extractedPrintedTotalRial,
       computedCheck,
       fields: extracted.fields,
@@ -2045,11 +2402,84 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
   }
 });
 
-// AI Business Advisor / Copilot (uses ONLY deterministic numbers computed on server)
-app.post('/api/ai/advisor', requireAuth, async (req: AuthenticatedRequest, res) => {
+// AI conversation APIs are strictly scoped to the authenticated business and user.
+app.get('/api/ai/advisor/conversations', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
   const s = req.session!;
-  const { question, providerMode } = req.body ?? {};
-  if (!question || String(question).trim().length < 2) {
+  const requestedLimit = Number(req.query.limit);
+  const limit = Number.isFinite(requestedLimit) ? requestedLimit : 20;
+  const conversations = listAiAssistantConversations(
+    db,
+    { businessId: s.businessId, userId: s.userId },
+    limit
+  );
+  res.json({ conversations });
+});
+
+app.get('/api/ai/advisor/conversations/:id', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const conversationId = String(req.params.id ?? '').slice(0, 100);
+  const conversation = loadAiAssistantConversation(
+    db,
+    { businessId: s.businessId, userId: s.userId },
+    conversationId,
+    80
+  );
+  if (!conversation) {
+    res.status(404).json({ error: 'گفتگو در حساب فعلی پیدا نشد.' });
+    return;
+  }
+  res.json({ conversation });
+});
+
+app.get('/api/ai/advisor/conversation/latest', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const conversation = loadLatestAiAssistantConversation(db, { businessId: s.businessId, userId: s.userId }, 50);
+  res.json({ conversation });
+});
+
+app.post('/api/ai/advisor/conversation', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const owner = { businessId: s.businessId, userId: s.userId };
+  const conversationId = createAiAssistantConversation(db, owner);
+  res.status(201).json({ conversationId });
+});
+
+// Personal assistant memory is visible and removable only by its owner within this business.
+app.get('/api/ai/advisor/memories', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  res.json({
+    memories: listAiUserMemories(db, { businessId: s.businessId, userId: s.userId }, 50),
+    maxMemories: 100,
+  });
+});
+
+app.delete('/api/ai/advisor/memories/:id', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const memoryId = String(req.params.id ?? '').slice(0, 100);
+  const deleted = deleteAiUserMemory(db, { businessId: s.businessId, userId: s.userId }, memoryId);
+  if (!deleted) {
+    res.status(404).json({ error: 'این حافظه در حساب فعلی پیدا نشد.' });
+    return;
+  }
+  appendAuditLog({
+    businessId: s.businessId,
+    userId: s.userId,
+    userName: s.name ?? 'کاربر',
+    userRole: s.role,
+    action: 'حذف حافظه شخصی دستیار',
+    targetType: 'ai_user_memory',
+    targetId: memoryId,
+    summary: 'یک مورد از حافظه شخصی دستیار حذف شد.',
+  });
+  res.json({ deleted: true });
+});
+
+// AI Business Advisor / Copilot (uses ONLY deterministic numbers computed on server)
+app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+  const requestStartedAt = performance.now();
+  const s = req.session!;
+  const { question, providerMode, lang } = req.body ?? {};
+  if (typeof question !== 'string' || question.trim().length < 2) {
     res.status(400).json({ error: 'سؤال یا درخواست خود را بنویسید.' });
     return;
   }
@@ -2059,7 +2489,7 @@ app.post('/api/ai/advisor', requireAuth, async (req: AuthenticatedRequest, res) 
     snapshot = getUserScopedWorkspaceSnapshot(
       db,
       { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
-      { includeWorkTasks: false }
+      { includeWorkTasks: true }
     );
   } catch (err) {
     if (err instanceof HttpServiceError) {
@@ -2070,62 +2500,141 @@ app.post('/api/ai/advisor', requireAuth, async (req: AuthenticatedRequest, res) 
     return;
   }
 
+  const owner = { businessId: s.businessId, userId: s.userId };
+  const suppliedConversationId = typeof req.body?.conversationId === 'string'
+    ? req.body.conversationId.trim().slice(0, 100)
+    : '';
+  const conversationId = suppliedConversationId || createAiAssistantConversation(db, owner);
+  if (suppliedConversationId && !isAiAssistantConversationOwned(db, owner, conversationId)) {
+    res.status(404).json({ error: 'گفتگوی دستیار در حساب فعلی پیدا نشد.' });
+    return;
+  }
+
+  const requestId = typeof req.body?.requestId === 'string' && req.body.requestId.trim()
+    ? req.body.requestId.trim().slice(0, 100)
+    : randomUUID();
+  const savedResponse = loadAiAssistantResponseForRequest(db, owner, conversationId, requestId);
+  if (savedResponse) {
+    res.json({
+      conversationId,
+      answer: {
+        providerName: savedResponse.providerName,
+        reply: savedResponse.content,
+        suggestedActions: savedResponse.suggestedActions,
+      },
+      toolsUsed: Array.isArray(savedResponse.responseMetadata?.toolsUsed)
+        ? savedResponse.responseMetadata.toolsUsed.filter((item): item is string => typeof item === 'string').slice(0, 20)
+        : [],
+      preparedDraft: savedResponse.responseMetadata?.preparedDraft ?? undefined,
+      memorySaved: savedResponse.responseMetadata?.memorySaved ?? undefined,
+      aiStatus: savedResponse.responseMetadata?.aiStatus ?? undefined,
+      executionMetrics: savedResponse.responseMetadata?.executionMetrics ?? undefined,
+      processingMs: typeof savedResponse.responseMetadata?.processingMs === 'number'
+        ? savedResponse.responseMetadata.processingMs
+        : Math.max(0, Math.round(performance.now() - requestStartedAt)),
+      replayed: true,
+    });
+    return;
+  }
+
+  const history = loadAiAssistantHistory(db, owner, conversationId, 8);
+  const savedUserMessage = appendAiAssistantMessage(db, {
+    ...owner,
+    conversationId,
+    role: 'user',
+    requestId,
+    content: question.slice(0, 1200),
+  });
+  if (!savedUserMessage) {
+    res.status(409).json({ error: 'این پیام قبلاً دریافت شده و هنوز پاسخ آن آماده نشده است.' });
+    return;
+  }
+
   try {
-    const today = todayIsoDate();
-    const liquidity = computeLiquiditySummary(
-      snapshot.journalEntries,
-      snapshot.invoices,
-      snapshot.checks,
-      today
-    );
-    const pnl = computeProfitAndLoss(snapshot.journalEntries);
-    const partyBalances = computePartyBalances(
-      snapshot.parties,
-      snapshot.invoices,
-      snapshot.checks,
-      snapshot.journalEntries,
-      today
-    );
+    const rawUi = req.body?.uiContext && typeof req.body.uiContext === 'object'
+      ? req.body.uiContext as Record<string, unknown>
+      : {};
+    const result = await runBusinessAgent({
+      question: question.slice(0, 1200),
+      history,
+      snapshot,
+      session: { userId: s.userId, role: s.role, name: s.name },
+      providerMode: providerMode === 'local' ? 'local' : 'gemini',
+      lang: lang === 'en' ? 'en' : snapshot.business.settings.language ?? 'fa',
+      uiContext: {
+        activeWorkspace: typeof rawUi.activeWorkspace === 'string' ? rawUi.activeWorkspace.slice(0, 60) : undefined,
+        activeSubTab: typeof rawUi.activeSubTab === 'string' ? rawUi.activeSubTab.slice(0, 60) : undefined,
+        selectedEntityType: typeof rawUi.selectedEntityType === 'string' ? rawUi.selectedEntityType.slice(0, 40) : undefined,
+        selectedEntityId: typeof rawUi.selectedEntityId === 'string' ? rawUi.selectedEntityId.slice(0, 80) : undefined,
+      },
+    });
+    const processingMs = Math.max(0, Math.round(performance.now() - requestStartedAt));
+    const assistantSaved = appendAiAssistantMessage(db, {
+      ...owner,
+      conversationId,
+      role: 'assistant',
+      requestId,
+      content: result.reply,
+      providerName: result.providerName,
+      suggestedActions: result.suggestedActions,
+      responseMetadata: {
+        toolsUsed: result.toolsUsed,
+        preparedDraft: result.preparedDraft ?? null,
+        memorySaved: result.memorySaved ?? null,
+        aiStatus: result.aiStatus ?? null,
+        executionMetrics: result.executionMetrics ?? null,
+        processingMs,
+      },
+    });
+    if (!assistantSaved) {
+      const replay = loadAiAssistantResponseForRequest(db, owner, conversationId, requestId);
+      if (replay) {
+        res.json({
+          conversationId,
+          answer: { providerName: replay.providerName, reply: replay.content, suggestedActions: replay.suggestedActions },
+          toolsUsed: Array.isArray(replay.responseMetadata?.toolsUsed)
+            ? replay.responseMetadata.toolsUsed.filter((item): item is string => typeof item === 'string').slice(0, 20)
+            : result.toolsUsed,
+          preparedDraft: replay.responseMetadata?.preparedDraft ?? undefined,
+          memorySaved: replay.responseMetadata?.memorySaved ?? undefined,
+          aiStatus: replay.responseMetadata?.aiStatus ?? result.aiStatus,
+          executionMetrics: replay.responseMetadata?.executionMetrics ?? result.executionMetrics,
+          processingMs: typeof replay.responseMetadata?.processingMs === 'number'
+            ? replay.responseMetadata.processingMs
+            : Math.max(0, Math.round(performance.now() - requestStartedAt)),
+          replayed: true,
+        });
+        return;
+      }
+      throw new Error('پاسخ دستیار ذخیره نشد؛ لطفاً دوباره تلاش کنید.');
+    }
 
-    const dueSoonChecksCount = snapshot.checks.filter((c) => {
-      if (c.status !== 'in_flow' && c.status !== 'deposited') return false;
-      return getCheckReminderStage(c.dueDateIso, today) !== null;
-    }).length;
-    const bouncedChecksCount = snapshot.checks.filter((c) => c.status === 'bounced').length;
-    const lowStockNames = snapshot.products
-      .filter((p) => p.stockQty <= p.minStockThreshold)
-      .map((p) => p.name);
-    const overdueCustomers = partyBalances
-      .filter((p) => p.netReceivableRial > 0)
-      .sort((a, b) => b.netReceivableRial - a.netReceivableRial)
-      .slice(0, 3)
-      .map((p) => ({
-        name: p.partyName,
-        balanceText: formatToman(p.netReceivableRial),
-        overdueDays: p.maxOverdueDays,
-      }));
-    const pendingReviewsCount = snapshot.reviewQueue.filter((r) => r.status === 'pending').length;
-
-    const preferred = providerMode === 'local' ? 'local' : 'gemini';
-    const { result: answer, aiStatus } = await runAiTaskWithFallback(preferred, (provider) =>
-      provider.askBusinessAdvisor(String(question), {
-        businessName: snapshot.business.name,
-        cashAndBankTomanText: formatToman(liquidity.totalLiquidRial),
-        receivables7dText: formatToman(liquidity.receivablesDue7DaysRial),
-        payables7dText: formatToman(liquidity.payablesDue7DaysRial),
-        operatingProfitText: formatToman(pnl.operatingProfitRial),
-        bouncedChecksCount,
-        dueSoonChecksCount,
-        lowStockNames,
-        overdueCustomers,
-        pendingReviewsCount,
-      })
-    );
-
-    res.json({ answer, aiStatus });
+    res.json({
+      conversationId,
+      answer: {
+        providerName: result.providerName,
+        reply: result.reply,
+        suggestedActions: result.suggestedActions,
+      },
+      aiStatus: result.aiStatus,
+      toolsUsed: result.toolsUsed,
+      preparedDraft: result.preparedDraft,
+      memorySaved: result.memorySaved,
+      executionMetrics: result.executionMetrics,
+      processingMs,
+    });
   } catch (err) {
+    appendAiAssistantMessage(db, {
+      ...owner,
+      conversationId,
+      role: 'assistant',
+      requestId,
+      content: 'این پیام دریافت شد، اما پاسخ کامل نشد. می‌توانید درخواست را دوباره ارسال کنید.',
+      providerName: 'Beris System',
+    });
     res.status(500).json({
-      error: err instanceof Error ? err.message : 'خطا در دریافت تحلیل دستیار.',
+      error: err instanceof Error ? err.message : 'خطا در اجرای عامل هوشمند.',
+      conversationId,
     });
   }
 });
@@ -2292,6 +2801,8 @@ registerWorkCenterRoutes(app);
 registerAiCommandCenterRoutes(app);
 registerExperienceOsRoutes(app);
 registerEnterpriseOpsRoutes(app);
+registerSearchRoutes(app);
+registerWorkbookIntelligenceRoutes(app);
 app.use(apiNotFoundHandler);
 
 async function startServer() {

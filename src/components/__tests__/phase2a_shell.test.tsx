@@ -189,19 +189,21 @@ describe('Phase 2A: Production Shell, Registry, Context, Palette, Quick Create &
     fireEvent.click(screen.getByRole('button', { name: /بر اساس محیط کاری/ }));
     expect(rootShell?.getAttribute('data-accent')).toBe('emerald');
     fireEvent.click(screen.getByRole('button', { name: 'مخفی کردن بخش هوشمندی' }));
-    expect(window.localStorage.getItem('beris.shell.prefs.biz_test.u1')).toContain('"intelligence"');
+    expect(window.localStorage.getItem('beris.shell.prefs.biz_test.u1.admin')).toContain('"intelligence"');
     fireEvent.click(screen.getByRole('button', { name: /بنفش تخصصی/ }));
     expect(rootShell?.getAttribute('data-accent')).toBe('violet');
     fireEvent.click(screen.getByRole('button', { name: 'انجام شد' }));
 
     // Collapse sidebar and verify preference persists in localStorage
     fireEvent.click(screen.getByRole('button', { name: 'جمع کردن منو' }));
-    const saved = window.localStorage.getItem('beris.shell.prefs.biz_test.u1');
+    const saved = window.localStorage.getItem('beris.shell.prefs.biz_test.u1.admin');
     expect(saved).toContain('"sidebarCollapsed":true');
 
-    // Open mobile navigation drawer and verify all permitted sections are accessible
+    // Mobile drawer is a focused field menu, not the full professional module directory.
     fireEvent.click(screen.getByRole('button', { name: 'باز کردن منوی ناوبری' }));
-    expect(screen.getByRole('navigation', { name: 'منوی کامل موبایل' })).toBeTruthy();
+    expect(screen.getByRole('navigation', { name: 'منوی عملیات سریع' })).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'منوی کامل موبایل' })).toBeNull();
+    expect(screen.getByText('فقط مسیرهای اصلی و مجاز نقش شما در موبایل نمایش داده می‌شود.')).toBeTruthy();
 
     unmount();
 

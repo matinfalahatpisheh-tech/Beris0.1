@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownLeft,
@@ -24,12 +24,24 @@ export function GlassCard({
   children,
   className = '',
   as: Tag = 'div',
+  'aria-label': ariaLabel,
+  'data-testid': dataTestId,
 }: {
   children: ReactNode;
   className?: string;
   as?: 'div' | 'section' | 'article';
+  'aria-label'?: string;
+  'data-testid'?: string;
 }) {
-  return <Tag className={`glass-card p-5 ${className}`}>{children}</Tag>;
+  return (
+    <Tag
+      className={`glass-card p-5 ${className}`}
+      aria-label={ariaLabel}
+      data-testid={dataTestId}
+    >
+      {children}
+    </Tag>
+  );
 }
 
 /**
@@ -54,14 +66,63 @@ export function GlassSheet({
   maxWidthClass?: string;
 }) {
   const { t } = useI18n();
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const focusTarget =
+      dialogRef.current?.querySelector<HTMLElement>(
+        'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+      ) ?? closeButtonRef.current ?? dialogRef.current;
+    focusTarget?.focus();
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus();
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [open]);
+
+  const handleDialogKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      onCloseRef.current();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const focusable = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    ).filter((element) => element.getAttribute('aria-hidden') !== 'true');
+
+    if (focusable.length === 0) {
+      event.preventDefault();
+      dialog.focus();
+      return;
+    }
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   return (
     <AnimatePresence>
@@ -77,14 +138,18 @@ export function GlassSheet({
           />
 
           <motion.aside
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-label={title}
+            tabIndex={-1}
+            onKeyDown={handleDialogKeyDown}
             initial={{ y: 48, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 48, opacity: 0 }}
-            transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-            className={`relative z-10 w-full ${maxWidthClass} max-h-[90vh] sm:max-h-full sm:h-full frosted-surface border-t sm:border-t-0 sm:border-s border-[var(--border-hairline)] rounded-t-[28px] sm:rounded-none sm:rounded-s-[28px] flex flex-col shadow-2xl overflow-hidden`}
+            transition={{ type: 'spring', stiffness: 340, damping: 32, mass: 0.9 }}
+            style={{ willChange: 'transform, opacity' }}
+            className={`mac-glass-window relative z-10 w-full ${maxWidthClass} max-h-[90vh] sm:max-h-full sm:h-full frosted-surface border-t sm:border-t-0 sm:border-s border-[var(--border-hairline)] rounded-t-[28px] sm:rounded-none sm:rounded-s-[28px] flex flex-col shadow-2xl overflow-hidden`}
           >
             {/* Mobile drag handle */}
             <div className="sm:hidden flex justify-center pt-2.5 pb-1">
@@ -101,6 +166,7 @@ export function GlassSheet({
               <button
                 type="button"
                 onClick={onClose}
+                ref={closeButtonRef}
                 aria-label={t('بستن', 'Close')}
                 className="w-10 h-10 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
               >

@@ -797,11 +797,57 @@ export function getVisibleNavigationGroups(
     .sort((a, b) => a.order - b.order);
 }
 
-export function getQuickCreateActionsForRole(role: RoleId): QuickCreateActionDef[] {
-  const permissions = getPermissionsForRole(role);
+/**
+ * Dynamic Sidebar resolver backed strictly by server-verified permissions
+ * and active Workspace scope. Never grants access beyond underlying permissions.
+ */
+export function getVisibleNavigationGroupsForContext(
+  role: RoleId,
+  permissions: Set<PermissionKey>,
+  enabledModules: EnabledModule[] = [],
+  allowedPillars?: readonly ShellPillarId[]
+): NavigationGroup[] {
+  const pillarAllowSet =
+    allowedPillars && allowedPillars.length > 0
+      ? new Set<ShellPillarId>(['home', ...allowedPillars])
+      : null;
+
+  const items = NAVIGATION_REGISTRY.filter((item) => {
+    if (pillarAllowSet && !pillarAllowSet.has(item.pillar)) return false;
+    return canAccessNavItem(item, role, permissions, enabledModules);
+  }).sort((a, b) => a.order - b.order);
+
+  return NAVIGATION_GROUP_META.map((meta) => ({
+    ...meta,
+    items: items.filter((item) => item.group === meta.id),
+  }))
+    .filter((group) => group.items.length > 0)
+    .sort((a, b) => a.order - b.order);
+}
+
+export function getAuthorizedQuickCreateActions(
+  permissions: Set<PermissionKey>
+): QuickCreateActionDef[] {
   return QUICK_CREATE_ACTIONS.filter((a) => permissions.has(a.requiredPermission)).sort(
     (a, b) => a.order - b.order
   );
+}
+
+export function canUserCreateTasks(
+  role: RoleId,
+  authContext?: EffectivePermissionContext | null
+): boolean {
+  if (authContext) {
+    if (!authContext.active) return false;
+    if (authContext.isOwnerOrAdmin) return true;
+    return authContext.permissions.includes('work.task.create');
+  }
+  return role !== 'restricted';
+}
+
+export function getQuickCreateActionsForRole(role: RoleId): QuickCreateActionDef[] {
+  const permissions = getPermissionsForRole(role);
+  return getAuthorizedQuickCreateActions(permissions);
 }
 
 export function resolveActiveNavItem(

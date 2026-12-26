@@ -65,6 +65,7 @@ import type {
   UserAccount,
   UserRole,
 } from './engine/types.ts';
+import type { WorkNotification } from './types/workCenter.ts';
 import { buildI18nValue, I18nContext } from './i18n/index.tsx';
 import {
   type AssistantDraftPreview,
@@ -75,12 +76,23 @@ import {
   QuickActionModal,
   type QuickModalKind,
 } from './components/ModalsAndPanels.tsx';
-import type { AdvisorSuggestedAction } from './components/AiAdvisorDrawer.tsx';
+import type {
+  AdvisorConversationTurn,
+  AdvisorPersonalMemory,
+  AdvisorSuggestedAction,
+  PersistedAdvisorConversation,
+} from './components/AiAdvisorDrawer.tsx';
+import type { AgentDraftPreview } from './components/AssistantWorkspaceView.tsx';
 import { OsShellLayout, type OsPillarId } from './components/OsShellLayout.tsx';
 import { QuickCreateMenu } from './components/QuickCreateMenu.tsx';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
 import { WorkspaceProvider } from './contexts/WorkspaceContext.tsx';
 import { TodayPulseView } from './components/TodayPulseView.tsx';
+import type {
+  ImportBatchHistoryItem,
+  ImportCommitResult,
+  ImportStageResult,
+} from './components/ImportWizardModal.tsx';
 
 const AccountantView = lazy(() =>
   import('./components/AccountantView.tsx').then((m) => ({ default: m.AccountantView }))
@@ -109,8 +121,8 @@ const EnterpriseOpsView = lazy(() =>
 const CommandPaletteModal = lazy(() =>
   import('./components/CommandPaletteModal.tsx').then((m) => ({ default: m.CommandPaletteModal }))
 );
-const ContextualAiPanel = lazy(() =>
-  import('./components/ContextualAiPanel.tsx').then((m) => ({ default: m.ContextualAiPanel }))
+const AiInlineConversationPanel = lazy(() =>
+  import('./components/os/AiInlineConversationPanel.tsx').then((m) => ({ default: m.AiInlineConversationPanel }))
 );
 const MyDeskView = lazy(() =>
   import('./components/MyDeskView.tsx').then((m) => ({ default: m.MyDeskView }))
@@ -126,6 +138,12 @@ const HrAndAssetsView = lazy(() =>
 );
 const ImportWizardModal = lazy(() =>
   import('./components/ImportWizardModal.tsx').then((m) => ({ default: m.ImportWizardModal }))
+);
+const HistoricalDocumentIntakeModal = lazy(() =>
+  import('./components/HistoricalDocumentIntakeModal.tsx').then((m) => ({ default: m.HistoricalDocumentIntakeModal }))
+);
+const WorkbookIntelligenceModal = lazy(() =>
+  import('./components/WorkbookIntelligenceModal.tsx').then((m) => ({ default: m.WorkbookIntelligenceModal }))
 );
 const InvoicesListView = lazy(() =>
   import('./components/InvoicesAndInventoryView.tsx').then((m) => ({ default: m.InvoicesListView }))
@@ -183,7 +201,7 @@ import {
   flushOfflineMutationQueue,
   mutateApiJson,
 } from './lib/apiClient.ts';
-import { prepareUploadImageDataUrl } from './lib/imageUpload.ts';
+import { prepareUploadDocumentDataUrl } from './lib/imageUpload.ts';
 import {
   dismissSyncConflict,
   enqueueOfflineMutation,
@@ -242,7 +260,20 @@ export default function App() {
   const [commandInput, setCommandInput] = useState('');
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [contextualAiOpen, setContextualAiOpen] = useState(false);
+  const [workNotifications, setWorkNotifications] = useState<WorkNotification[]>([]);
+  const [notificationError, setNotificationError] = useState<string | null>(null);
+  const [inlineAiOpen, setInlineAiOpen] = useState(false);
+  const [pendingInlineQuestion, setPendingInlineQuestion] = useState<{ id: string; text: string } | null>(null);
+  const inlineAssistantScopeRef = useRef(`${workspace?.business.id ?? ''}:${currentUser?.id ?? ''}`);
+  useEffect(() => {
+    if (!workspace || !currentUser) return;
+    const nextScope = `${workspace.business.id}:${currentUser.id}`;
+    if (inlineAssistantScopeRef.current !== nextScope) {
+      inlineAssistantScopeRef.current = nextScope;
+      setPendingInlineQuestion(null);
+      setInlineAiOpen(false);
+    }
+  }, [workspace?.business.id, currentUser?.id]);
   const [dailyClosingOpen, setDailyClosingOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [activeRoleView, setActiveRoleView] = useState<RoleId | null>(null);
@@ -278,7 +309,7 @@ export default function App() {
     attemptedModel?: string;
     fallbackUsed: boolean;
     reason?: string;
-  }>({ mode: 'online', model: 'gemini-4-hydrogen', fallbackUsed: false });
+  }>({ mode: 'online', model: 'gemini-helium', fallbackUsed: false });
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [advisorOpen, setAdvisorOpen] = useState(false);
   const [draftSheetOpen, setDraftSheetOpen] = useState(false);
@@ -290,6 +321,8 @@ export default function App() {
   const [checkPrefill, setCheckPrefill] = useState<CheckPrefill | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [importWizardOpen, setImportWizardOpen] = useState(false);
+  const [historicalDocumentOpen, setHistoricalDocumentOpen] = useState(false);
+  const [workbookIntelligenceOpen, setWorkbookIntelligenceOpen] = useState(false);
   const [productModalState, setProductModalState] = useState<{ open: boolean; product: Product | null }>({
     open: false,
     product: null,
@@ -313,6 +346,7 @@ export default function App() {
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const docUploadInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const speechHandleRef = useRef<BrowserSpeechHandle | null>(null);
@@ -388,6 +422,94 @@ export default function App() {
     return snap;
   }, []);
 
+  const fetchUserNotifications = useCallback(async (authToken: string): Promise<WorkNotification[]> => {
+    const res = await fetch('/api/work-center/notifications', {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+    const payload = await safeReadJson<{ notifications: WorkNotification[] }>(
+      res,
+      'خطا در دریافت اعلان‌های شخصی'
+    );
+    return Array.isArray(payload.notifications) ? payload.notifications : [];
+  }, []);
+
+  const refreshUserNotifications = useCallback(async () => {
+    if (!token) {
+      setWorkNotifications([]);
+      setNotificationError(null);
+      return [];
+    }
+    const next = await fetchUserNotifications(token);
+    setWorkNotifications(next);
+    setNotificationError(null);
+    return next;
+  }, [token, fetchUserNotifications]);
+
+  const markUserNotificationRead = useCallback(async (notificationId?: string) => {
+    if (!token) return;
+    const idempotencyKey = createIdempotencyKey();
+    const url = notificationId
+      ? `/api/work-center/notifications/${encodeURIComponent(notificationId)}/read`
+      : '/api/work-center/notifications/read-all';
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({ idempotencyKey }),
+      });
+      await safeReadJson<{ ok: boolean }>(res, 'خطا در به‌روزرسانی وضعیت اعلان');
+      await refreshUserNotifications();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'خطا در به‌روزرسانی اعلان';
+      setNotificationError(message);
+      showToast(message);
+    }
+  }, [token, refreshUserNotifications, showToast]);
+
+  useEffect(() => {
+    if (!token) {
+      setWorkNotifications([]);
+      setNotificationError(null);
+      return;
+    }
+    let active = true;
+    void fetchUserNotifications(token)
+      .then((next) => {
+        if (!active) return;
+        setWorkNotifications(next);
+        setNotificationError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setNotificationError(err instanceof Error ? err.message : 'خطا در دریافت اعلان‌ها');
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, currentUser?.id, fetchUserNotifications]);
+
+  useEffect(() => {
+    if (!notifOpen || !token) return;
+    let active = true;
+    void fetchUserNotifications(token)
+      .then((next) => {
+        if (!active) return;
+        setWorkNotifications(next);
+        setNotificationError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setNotificationError(err instanceof Error ? err.message : 'خطا در دریافت اعلان‌ها');
+      });
+    return () => {
+      active = false;
+    };
+  }, [notifOpen, token, currentUser?.id, fetchUserNotifications]);
+
   const enterDemoSession = useCallback(
     async (businessId = 'biz_bahar', role: UserRole = 'owner') => {
       setLoading(true);
@@ -445,19 +567,23 @@ export default function App() {
     if (getOfflineQueue(offlineScope).length === 0) return;
 
     (async () => {
-      const syncedCount = await flushOfflineMutationQueue({
-        token,
-        scope: offlineScope,
-        onSyncedItem: (_item, remaining) => setPendingQueueCount(remaining),
-        onConflictItem: (conflicts, remaining) => {
-          setSyncConflicts(conflicts);
-          setPendingQueueCount(remaining);
-          setConflictModalOpen(true);
-        },
-      });
-      await fetchWorkspace(token);
-      if (syncedCount > 0) {
-        showToast(i18n.t('تغییرات آفلاین همگام‌سازی شد ✓', 'Offline changes synced ✓'));
+      try {
+        const syncedCount = await flushOfflineMutationQueue({
+          token,
+          scope: offlineScope,
+          onSyncedItem: (_item, remaining) => setPendingQueueCount(remaining),
+          onConflictItem: (conflicts, remaining) => {
+            setSyncConflicts(conflicts);
+            setPendingQueueCount(remaining);
+            setConflictModalOpen(true);
+          },
+        });
+        await fetchWorkspace(token);
+        if (syncedCount > 0) {
+          showToast(i18n.t('تغییرات آفلاین همگام‌سازی شد ✓', 'Offline changes synced ✓'));
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : i18n.t('خطا در همگام‌سازی تغییرات آفلاین', 'Failed to sync offline changes'));
       }
     })();
   }, [isOffline, token, offlineScope, fetchWorkspace, showToast, i18n]);
@@ -692,9 +818,25 @@ export default function App() {
       setAiStatus(data.aiStatus);
     }
 
-    const parsed = data.parsed;
+    const parsed = data.parsed as
+      | {
+          action?: string;
+          clarifyingQuestion?: string;
+          partyId?: string;
+          expenseAmountRial?: number;
+          expenseTitle?: string;
+          paymentMode?: string;
+          providerName?: string;
+          reply?: string;
+          suggestedActions?: Array<{ label: string; targetSection: string }>;
+        }
+      | undefined;
+
     if (!parsed || parsed.action === 'clarify') {
       setClarifyingQ(parsed?.clarifyingQuestion || 'لطفاً جزئیات بیشتری بنویسید.');
+      setDraftSheetOpen(true);
+    } else if (parsed.action === 'business_answer' && parsed.reply) {
+      setQueryMsg(parsed.reply);
       setDraftSheetOpen(true);
     } else if (parsed.action === 'query_customer' && parsed.partyId) {
       const balances = computePartyBalances(
@@ -853,7 +995,69 @@ export default function App() {
     }
   };
 
-  const handleAskAdvisor = async (question: string) => {
+  const handleLoadLatestAdvisorConversation = async (): Promise<PersistedAdvisorConversation | null> => {
+    if (!token) return null;
+    const res = await fetch('/api/ai/advisor/conversation/latest', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await safeReadJson<{ conversation: PersistedAdvisorConversation | null }>(
+      res,
+      'بازیابی گفتگوی قبلی ناموفق بود'
+    );
+    return data.conversation;
+  };
+
+  const handleLoadPersonalMemories = async (): Promise<AdvisorPersonalMemory[]> => {
+    if (!token) return [];
+    const res = await fetch('/api/ai/advisor/memories', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await safeReadJson<{ memories: AdvisorPersonalMemory[] }>(
+      res,
+      'بارگذاری حافظه شخصی ناموفق بود'
+    );
+    return data.memories ?? [];
+  };
+
+  const handleDeletePersonalMemory = async (memoryId: string): Promise<void> => {
+    if (!token) throw new Error('لطفاً ابتدا وارد شوید.');
+    const res = await fetch(`/api/ai/advisor/memories/${encodeURIComponent(memoryId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await safeReadJson<{ deleted: boolean }>(res, 'حذف حافظه ناموفق بود');
+  };
+
+  const handleSaveDraftFromAgent = async (draft: AgentDraftPreview, confirmNow: boolean) => {
+    const res = await apiMutate(
+      '/api/invoices',
+      'POST',
+      {
+        type: draft.invoiceType,
+        docKind: draft.docKind,
+        partyId: draft.partyId,
+        issueDateIso: draft.issueDateIso,
+        dueDateIso: draft.dueDateIso,
+        lines: draft.lines,
+        notes: draft.notes,
+        // Quotes, proformas and orders always remain drafts; final confirmation is invoice-only.
+        confirmNow: draft.docKind === 'invoice' ? confirmNow : false,
+      },
+      'ثبت سند از دستیار هوشمند'
+    );
+    showToast(
+      confirmNow && draft.docKind === 'invoice'
+        ? i18n.t('سند با موفقیت ثبت قطعی شد ✓', 'Invoice confirmed ✓')
+        : i18n.t('پیش‌نویس ذخیره شد ✓', 'Draft saved ✓'),
+      confirmNow && draft.docKind === 'invoice' ? res?.invoice?.id : undefined
+    );
+  };
+
+  const handleAskAdvisor = async (
+    question: string,
+    history: AdvisorConversationTurn[] = [],
+    request: { conversationId?: string; requestId: string } = { requestId: `req_${Date.now()}` }
+  ) => {
     if (!token) {
       throw new Error('لطفاً ابتدا وارد شوید.');
     }
@@ -863,9 +1067,20 @@ export default function App() {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ question, providerMode: aiProviderMode }),
+      body: JSON.stringify({
+        question,
+        history: history.slice(-8),
+        conversationId: request.conversationId,
+        requestId: request.requestId,
+        uiContext: {
+          activeWorkspace: activePillar,
+          activeSubTab: activeSubTarget,
+        },
+        providerMode: aiProviderMode,
+      }),
     });
     const data = await safeReadJson<{
+      conversationId: string;
       answer: {
         providerName: string;
         reply: string;
@@ -876,7 +1091,7 @@ export default function App() {
     if (data.aiStatus) {
       setAiStatus(data.aiStatus);
     }
-    return data.answer;
+    return { ...data.answer, conversationId: data.conversationId };
   };
 
   const startBrowserSpeechFallback = () => {
@@ -886,8 +1101,8 @@ export default function App() {
       onTranscript: (transcript) => {
         setIsRecordingVoice(false);
         speechHandleRef.current = null;
-        setCommandInput(transcript);
-        handleRunCommand(transcript);
+        setCommandInput('');
+        handleDynamicCommandSubmit(transcript);
       },
       onError: (msg) => {
         setIsRecordingVoice(false);
@@ -964,21 +1179,20 @@ export default function App() {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${token}`,
               },
-              body: JSON.stringify({ audioDataUrl, providerMode: aiProviderMode, lang: i18n.lang }),
+              body: JSON.stringify({ audioDataUrl, providerMode: aiProviderMode, lang: i18n.lang, transcribeOnly: true }),
             });
             const data = await safeReadJson<{
               transcript?: string;
               aiStatus?: typeof aiStatus;
-              parsed?: Parameters<typeof applyCommandPayload>[1]['parsed'];
-              draftPreview?: Parameters<typeof applyCommandPayload>[1]['draftPreview'];
             }>(res, 'تبدیل صدا انجام نشد');
             if (data.aiStatus) {
               setAiStatus(data.aiStatus);
             }
-            if (data.transcript) {
-              setCommandInput(data.transcript);
+            if (!data.transcript?.trim()) {
+              throw new Error(i18n.t('متن قابل تشخیصی از صدا دریافت نشد.', 'No speech transcript was detected.'));
             }
-            await applyCommandPayload(data.transcript || '', data);
+            setCommandInput('');
+            handleDynamicCommandSubmit(data.transcript);
           } catch (err) {
             if (err instanceof HttpJsonError && err.payload && typeof err.payload === 'object' && 'aiStatus' in err.payload) {
               setAiStatus((err.payload as { aiStatus: typeof aiStatus }).aiStatus);
@@ -1146,6 +1360,7 @@ export default function App() {
   const bouncedChecksCount = workspace.checks.filter((c) => c.status === 'bounced').length;
   const approvalBadgeCount =
     draftInvoicesCount + pendingReviewsCount + openApprovalHandoffsCount + bouncedChecksCount;
+  const unreadNotificationCount = workNotifications.filter((notification) => !notification.isRead).length;
 
   const activePillar: OsPillarId =
     section === 'home'
@@ -1271,7 +1486,12 @@ export default function App() {
       showToast('پیش‌نمایش سیاست دسترسی آماده است — لطفاً بررسی و تأیید کنید');
       return;
     }
-    handleRunCommand(trimmed);
+    setCommandInput('');
+    setPendingInlineQuestion({
+      id: `dock_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      text: trimmed,
+    });
+    setInlineAiOpen(true);
   };
 
   return (
@@ -1310,15 +1530,19 @@ export default function App() {
           workflowBadgeCount={pendingReviewsCount}
           approvalBadgeCount={approvalBadgeCount}
           financeBadgeCount={dueSoonChecksCount}
-          notificationCount={approvalBadgeCount + dueSoonChecksCount + syncConflicts.length}
+          notificationCount={unreadNotificationCount + syncConflicts.length}
           onOpenNotifications={() => setNotifOpen(true)}
-          onOpenContextualAi={() => setContextualAiOpen(true)}
+          onOpenAiConversation={() => setInlineAiOpen(true)}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           language={i18n.lang}
-          onToggleLanguage={() =>
-            apiMutate('/api/settings', 'POST', { language: i18n.lang === 'fa' ? 'en' : 'fa' }, 'تغییر زبان')
-          }
+          onToggleLanguage={() => {
+            if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
+              void apiMutate('/api/settings', 'POST', { language: i18n.lang === 'fa' ? 'en' : 'fa' }, 'تغییر زبان').catch(
+                (err) => showToast(err instanceof Error ? err.message : 'خطا در تغییر زبان')
+              );
+            }
+          }}
           commandInput={commandInput}
           onCommandInputChange={setCommandInput}
           searchQuery={searchQuery}
@@ -1328,11 +1552,17 @@ export default function App() {
           isRecordingVoice={isRecordingVoice}
           onToggleVoice={handleVoiceMic}
           onTriggerScanCamera={() => fileInputRef.current?.click()}
+          onTriggerUploadFile={() => docUploadInputRef.current?.click()}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onOpenQuickAdd={() => setNewMenuOpen(true)}
           primaryActionLabel={primaryActionLabel}
           canGoBack={navHistory.length > 0 || activePillar !== 'home'}
           onGoBack={goBack}
+          authToken={token}
+          onOpenSearchResult={(item) => {
+            setSearchQuery(item.title.split('·')[0]?.trim() || item.title);
+            handleSelectPillar(item.pillar, item.subTarget);
+          }}
           isLtr={isLtr}
         >
           {/* Shared Hidden Camera File Input for instant OCR capture from any screen */}
@@ -1346,10 +1576,30 @@ export default function App() {
               const file = e.target.files?.[0];
               if (!file) return;
               try {
-                const dataUrl = await prepareUploadImageDataUrl(file, { maxDimension: 1600, quality: 0.85 });
+                const dataUrl = await prepareUploadDocumentDataUrl(file, { maxDimension: 1600, quality: 0.85 });
                 await handlePhotoUploadDirect(dataUrl, file.name.replace(/\.[^.]+$/, ''));
               } catch (err) {
                 showToast(err instanceof Error ? err.message : 'خطا در خواندن تصویر');
+              } finally {
+                e.target.value = '';
+              }
+            }}
+          />
+
+          {/* Shared Hidden Document Upload Input (Images & PDF) triggered from Bottom AI Dock */}
+          <input
+            ref={docUploadInputRef}
+            type="file"
+            accept="image/*,.heic,.heif,application/pdf"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              try {
+                const dataUrl = await prepareUploadDocumentDataUrl(file, { maxDimension: 1600, quality: 0.85 });
+                await handlePhotoUploadDirect(dataUrl, file.name.replace(/\.[^.]+$/, ''));
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'خطا در خواندن فایل سند');
               } finally {
                 e.target.value = '';
               }
@@ -1369,6 +1619,7 @@ export default function App() {
                 {activePillar === 'home' && (
                   <TodayPulseView
                     workspace={workspace}
+                    currentUserId={currentUser.id}
                     userName={currentUser.name}
                     activeRoleId={effectiveRoleId}
                     onOpenPillar={(pillar, subTarget) => {
@@ -1416,7 +1667,9 @@ export default function App() {
                     uiMode={uiMode}
                     onToggleUiMode={(nextMode) => {
                       if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
-                        void apiMutate('/api/settings', 'POST', { uiMode: nextMode }, 'تغییر حالت نمایش');
+                        void apiMutate('/api/settings', 'POST', { uiMode: nextMode }, 'تغییر حالت نمایش').catch(
+                          (err) => showToast(err instanceof Error ? err.message : 'خطا در تغییر حالت نمایش')
+                        );
                       }
                     }}
                   />
@@ -1549,7 +1802,9 @@ export default function App() {
                         uiMode={uiMode}
                         onToggleUiMode={(nextMode) => {
                           if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
-                            void apiMutate('/api/settings', 'POST', { uiMode: nextMode }, 'تغییر حالت نمایش');
+                            void apiMutate('/api/settings', 'POST', { uiMode: nextMode }, 'تغییر حالت نمایش').catch(
+                              (err) => showToast(err instanceof Error ? err.message : 'خطا در تغییر حالت نمایش')
+                            );
                           }
                         }}
                       />
@@ -1667,6 +1922,7 @@ export default function App() {
                       <PhotoReviewView
                         items={workspace.reviewQueue}
                         parties={workspace.parties}
+                        products={workspace.products}
                         workPods={workspace.workPods}
                         users={workspace.users}
                         onUploadPhoto={handlePhotoUploadDirect}
@@ -1690,9 +1946,12 @@ export default function App() {
                               { decision, ...edited },
                               'تأیید فاکتور تصویر'
                             );
+                            const resolvedItem = workspace.reviewQueue.find((item) => item.id === id);
                             showToast(
                               decision === 'approve'
-                                ? i18n.t('فاکتور از روی عکس ثبت قطعی شد ✓', 'Scanned invoice posted ✓')
+                                ? resolvedItem?.invoiceType === 'purchase'
+                                  ? i18n.t('پیش‌نویس فاکتور خرید ساخته شد؛ موجودی تغییر نکرد.', 'Purchase invoice draft created; stock was not changed.')
+                                  : i18n.t('فاکتور از روی عکس ثبت قطعی شد ✓', 'Scanned invoice posted ✓')
                                 : i18n.t('آیتم رد شد.', 'Item rejected.')
                             );
                           };
@@ -1761,7 +2020,11 @@ export default function App() {
                           type="button"
                           onClick={() => {
                             setFinanceSubTab('accountant');
-                            apiMutate('/api/settings', 'POST', { uiMode: 'pro' }, 'ورود به حالت حرفه‌ای');
+                            if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
+                              void apiMutate('/api/settings', 'POST', { uiMode: 'pro' }, 'ورود به حالت حرفه‌ای').catch(
+                                (err) => showToast(err instanceof Error ? err.message : 'خطا در تغییر حالت نمایش')
+                              );
+                            }
                           }}
                           className="text-xs font-medium text-[var(--brand-primary)] hover:underline cursor-pointer"
                         >
@@ -2087,34 +2350,14 @@ export default function App() {
                       token={token}
                       aiProviderMode={aiProviderMode}
                       aiStatus={aiStatus}
+                      activeWorkspace={activePillar}
+                      activeSubTab={activeSubTarget}
                     onRefreshWorkspace={async () => {
                       await fetchWorkspace(token);
                     }}
                     onNavigate={navigateTo}
                     onAiStatusChange={setAiStatus}
-                    onSaveDraftFromAgent={async (draft, confirmNow) => {
-                      const res = await apiMutate(
-                        '/api/invoices',
-                        'POST',
-                        {
-                          type: draft.invoiceType,
-                          docKind: draft.docKind,
-                          partyId: draft.partyId,
-                          issueDateIso: draft.issueDateIso,
-                          dueDateIso: draft.dueDateIso,
-                          lines: draft.lines,
-                          notes: draft.notes,
-                          confirmNow: draft.docKind === 'invoice' ? confirmNow : false,
-                        },
-                        'ثبت سند از دستیار هوشمند'
-                      );
-                      showToast(
-                        confirmNow && draft.docKind === 'invoice'
-                          ? i18n.t('سند با موفقیت ثبت قطعی شد ✓', 'Invoice confirmed ✓')
-                          : i18n.t('پیش‌نویس ذخیره شد ✓', 'Draft saved ✓'),
-                        confirmNow && draft.docKind === 'invoice' ? res?.invoice?.id : undefined
-                      );
-                    }}
+                    onSaveDraftFromAgent={handleSaveDraftFromAgent}
                   />
                   </div>
                 )}
@@ -2169,6 +2412,18 @@ export default function App() {
                       <EnterpriseOpsView
                         workspace={workspace}
                         authToken={token}
+                        isOffline={isOffline}
+                        pendingQueueCount={pendingQueueCount}
+                        onQueueOfflineMutation={(mutation) => {
+                          const nextQueue = enqueueOfflineMutation(mutation, offlineScope);
+                          setPendingQueueCount(nextQueue.length);
+                          const message = i18n.t(
+                            'رسید کالا به صف امن آفلاین اضافه شد؛ تا همگام‌سازی، موجودی تغییر نمی‌کند.',
+                            'Goods receipt saved to the secure offline queue; stock will not change until sync.'
+                          );
+                          showToast(message);
+                          return nextQueue.length;
+                        }}
                         onRefreshWorkspace={async () => {
                           if (token) await fetchWorkspace(token);
                         }}
@@ -2238,7 +2493,32 @@ export default function App() {
                           }
                         }}
                         onImportCsvRows={async (kind, rows) => {
-                          await apiMutate('/api/onboarding/import', 'POST', { kind, rows }, 'ورود گروهی فایل');
+                          if (isOffline) {
+                            throw new Error('برای ورود گروهی داده باید اتصال آنلاین فعال باشد تا پیش‌نمایش و ثبت قطعی هر دو انجام شوند.');
+                          }
+                          const staged = await apiMutate(
+                            '/api/onboarding/import/prepare',
+                            'POST',
+                            { kind, rows, sourceName: 'onboarding-import-ui', sourceFormat: 'normalized-json' },
+                            'آماده‌سازی ورود گروهی فایل'
+                          ) as { batchId?: string; totalRows?: number; readyRows?: number; duplicateRows?: number; invalidRows?: number } | null;
+                          if (!staged?.batchId) {
+                            throw new Error('مرحله آماده‌سازی ورود داده انجام نشد؛ اتصال آنلاین و مجوز حساب را بررسی کنید.');
+                          }
+                          const committed = await apiMutate(
+                            `/api/onboarding/import/${encodeURIComponent(staged.batchId)}/commit`,
+                            'POST',
+                            {},
+                            'ثبت قطعی بسته ورود داده'
+                          ) as { importedCount?: number; duplicatesSkipped?: number; invalidSkipped?: number; reviewRequiredCount?: number } | null;
+                          if (!committed) {
+                            throw new Error('بسته در مرحله آماده‌سازی ذخیره شد، اما ثبت قطعی انجام نشد. همان بسته را از تاریخچه ورود داده ادامه دهید.');
+                          }
+                          const count = Number(committed.importedCount ?? 0);
+                          const review = Number(committed.reviewRequiredCount ?? 0);
+                          showToast(
+                            `${count.toLocaleString('fa-IR')} ردیف ثبت شد؛ ${Number(committed.duplicatesSkipped ?? 0).toLocaleString('fa-IR')} تکراری رد شد${review > 0 ? `؛ ${review.toLocaleString('fa-IR')} کالا نیازمند بررسی موجودی/بهای اولیه است` : ''} ✓`
+                          );
                         }}
                         onOpenImportWizard={() => setImportWizardOpen(true)}
                         onSaveUserPolicy={async (userId, patch) => {
@@ -2262,27 +2542,46 @@ export default function App() {
           </Suspense>
         </OsShellLayout>
 
-        {/* ONE-TAP VERTICAL SOURCE-TRACE TIMELINE SHEET */}
+        <Suspense fallback={null}>
+          <AiInlineConversationPanel
+            open={inlineAiOpen}
+            queuedQuestion={pendingInlineQuestion}
+            onQuestionConsumed={(id) =>
+              setPendingInlineQuestion((current) => current?.id === id ? null : current)
+            }
+            token={token ?? ''}
+            businessId={`${workspace.business.id}:${currentUser.id}`}
+            aiProviderMode={aiProviderMode}
+            lang={i18n.lang}
+            activeWorkspace={activePillar}
+            activeSubTab={activeSubTarget}
+            onAiStatusChange={setAiStatus}
+            onAssistantBusyChange={setAssistantBusy}
+            onSaveDraftFromAgent={handleSaveDraftFromAgent}
+            onNavigate={navigateTo}
+            onNavigateHub={handleSelectPillar}
+            onTriggerScan={() => fileInputRef.current?.click()}
+            onOpenHistoricalDocuments={
+              currentUser?.role === 'owner' || currentUser?.role === 'accountant'
+                ? () => setHistoricalDocumentOpen(true)
+                : undefined
+            }
+            onRefreshWorkspace={async () => {
+              if (token) await fetchWorkspace(token);
+            }}
+            onOpenFullAssistant={() => {
+              setInlineAiOpen(false);
+              navigateTo('assistant');
+            }}
+            onClose={() => setInlineAiOpen(false)}
+          />
+        </Suspense>
+
+                {/* ONE-TAP VERTICAL SOURCE-TRACE TIMELINE SHEET */}
         <SourceTraceTimelineSheet
           trace={detailItem?.kind === 'trace' ? detailItem.trace : null}
           onClose={() => setDetailItem(null)}
         />
-
-        {/* Contextual AI Side Panel (available from every hub) */}
-        <Suspense fallback={null}>
-          <ContextualAiPanel
-            open={contextualAiOpen}
-            onClose={() => setContextualAiOpen(false)}
-            workspace={workspace}
-            activePillar={activePillar}
-            activeSubTarget={activeSubTarget}
-            activeRoleId={effectiveRoleId}
-            commandBusy={assistantBusy}
-            onSubmitCommand={handleDynamicCommandSubmit}
-            onTriggerScan={() => fileInputRef.current?.click()}
-            onNavigateHub={handleSelectPillar}
-          />
-        </Suspense>
 
         {/* DETAIL PANEL (Checks & Invoices only; traces use SourceTraceTimelineSheet) */}
         <DetailPanel
@@ -2310,7 +2609,7 @@ export default function App() {
           onReverseInvoice={handleReverseInvoice}
         />
 
-        {/* QUICK CREATE MENU (Ctrl/Cmd + N — role & permission filtered) */}
+        {/* QUICK CREATE & ROLE-AWARE SESSION TASKS MENU (Ctrl/Cmd + N) */}
         <QuickCreateMenu
           open={newMenuOpen}
           onClose={() => setNewMenuOpen(false)}
@@ -2325,13 +2624,26 @@ export default function App() {
               setQuickModal(kind);
             }
           }}
+          onRunAiPrompt={(prompt) => handleRunCommand(prompt)}
+          onTriggerScan={() => handleSelectPillar('work_center', 'ocr')}
+          onQuickNavigate={(target) => {
+            if (target === 'home') handleSelectPillar('home');
+            else if (target === 'work_center') handleSelectPillar('work_center');
+            else if (target === 'review') handleSelectPillar('work_center', 'review');
+            else if (target === 'settings') handleSelectPillar('system_admin');
+            else handleSelectPillar('business_space', target);
+          }}
           notificationCount={pendingReviewsCount + dueSoonChecksCount + syncConflicts.length}
           syncConflictCount={syncConflicts.length}
           onOpenNotifications={() => setNotifOpen(true)}
           onOpenSyncConflicts={() => setConflictModalOpen(true)}
-          onToggleLanguage={() =>
-            apiMutate('/api/settings', 'POST', { language: i18n.lang === 'fa' ? 'en' : 'fa' }, 'تغییر زبان')
-          }
+          onToggleLanguage={() => {
+            if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
+              void apiMutate('/api/settings', 'POST', { language: i18n.lang === 'fa' ? 'en' : 'fa' }, 'تغییر زبان').catch(
+                (err) => showToast(err instanceof Error ? err.message : 'خطا در تغییر زبان')
+              );
+            }
+          }}
         />
 
           {/* SLIDE-OVER NOTIFICATION DRAWER */}
@@ -2358,7 +2670,18 @@ export default function App() {
                   <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)]">
                     <div className="flex items-center gap-2 font-bold text-sm">
                       <Bell className="w-4 h-4 text-[var(--brand-primary)]" />
-                      <span>{i18n.t('یادآوری‌ها و کارهای باز', 'Notifications & Open Items')}</span>
+                      <span>{i18n.t('اعلان‌های شخصی', 'Your Notifications')}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {unreadNotificationCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void markUserNotificationRead()}
+                          className="text-[11px] font-medium text-[var(--brand-primary)] hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          {i18n.t('خواندن همه', 'Mark all read')}
+                        </button>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -2370,7 +2693,44 @@ export default function App() {
                     </button>
                   </div>
 
-                  <div className="space-y-2.5 text-xs">
+                  <div className="space-y-3 text-xs">
+                    {notificationError && (
+                      <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-[var(--status-danger)]">
+                        {notificationError}
+                      </p>
+                    )}
+                    {workNotifications.length === 0 ? (
+                      <p className="rounded-xl bg-[var(--bg-canvas)] p-4 text-[var(--text-secondary)] text-center">
+                        {i18n.t('اعلان مستقیمی برای حساب شما ثبت نشده است.', 'There are no notifications for your account.')}
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {workNotifications.map((notification) => (
+                          <button
+                            key={notification.id}
+                            type="button"
+                            disabled={notification.isRead}
+                            onClick={() => void markUserNotificationRead(notification.id)}
+                            className="w-full text-start p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] disabled:opacity-70 disabled:cursor-default transition-colors"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="font-semibold text-[var(--text-primary)]">{notification.title}</span>
+                              {!notification.isRead && (
+                                <span className="w-2 h-2 rounded-full bg-[var(--brand-primary)] shrink-0 mt-1.5" />
+                              )}
+                            </div>
+                            <p className="mt-1 leading-relaxed text-[var(--text-secondary)]">{notification.body}</p>
+                            <span className="block mt-2 text-[10px] text-[var(--text-tertiary)] tabular-nums">
+                              {new Date(notification.createdAtIso).toLocaleString(i18n.lang === 'fa' ? 'fa-IR' : 'en-US')}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="pt-2 border-t border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--text-secondary)]">
+                      {i18n.t('دسترسی سریع به صف‌های کاری', 'Quick access to work queues')}
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
@@ -2507,14 +2867,16 @@ export default function App() {
               workspace={workspace}
               onClose={() => setAdvisorOpen(false)}
               onAskAdvisor={handleAskAdvisor}
+              onLoadLatestConversation={handleLoadLatestAdvisorConversation}
+              onLoadPersonalMemories={handleLoadPersonalMemories}
+              onDeletePersonalMemory={handleDeletePersonalMemory}
               onRunCommand={handleRunCommand}
-              onNavigate={(legacy) => {
-                if (legacy === 'checks') navigateTo('finance', 'checks');
-                else if (legacy === 'parties') navigateTo('business', 'parties');
-                else if (legacy === 'inventory') navigateTo('business', 'inventory');
-                else if (legacy === 'review') navigateTo('business', 'review');
-                else if (legacy === 'reports') navigateTo('analytics', 'reports');
-                else if (legacy === 'accountant') navigateTo('finance', 'accountant');
+              onNavigate={(targetSection, targetSubTab) => {
+                if (targetSection === 'business') navigateTo('business', targetSubTab ?? 'sales');
+                else if (targetSection === 'finance') navigateTo('finance', targetSubTab ?? 'checks');
+                else if (targetSection === 'analytics') navigateTo('analytics', targetSubTab ?? 'overview');
+                else if (targetSection === 'assistant') navigateTo('assistant');
+                else if (targetSection === 'settings') navigateTo('settings', targetSubTab);
                 else navigateTo('home');
               }}
               onOpenQuickAction={(type) => {
@@ -2747,10 +3109,100 @@ export default function App() {
               existingParties={workspace.parties}
               existingProducts={workspace.products}
               onClose={() => setImportWizardOpen(false)}
-              onImportRows={async (kind, rows) => {
-                await apiMutate('/api/onboarding/import', 'POST', { kind, rows }, 'ورود هوشمند فایل اکسل/CSV');
-                showToast(i18n.t(`${i18n.formatNum(rows.length)} ردیف با موفقیت وارد شد ✓`, `${rows.length} rows imported ✓`));
+              onOpenHistoricalDocument={
+                currentUser?.role === 'owner' || currentUser?.role === 'accountant'
+                  ? () => {
+                      setImportWizardOpen(false);
+                      setHistoricalDocumentOpen(true);
+                    }
+                  : undefined
+              }
+              onOpenWorkbookIntelligence={
+                currentUser?.role === 'owner' || currentUser?.role === 'accountant'
+                  ? () => {
+                      setImportWizardOpen(false);
+                      setWorkbookIntelligenceOpen(true);
+                    }
+                  : undefined
+              }
+              onImportRows={async (kind, rows, sourceName) => {
+                if (isOffline) {
+                  throw new Error('برای اعتبارسنجی نهایی و ثبت قطعی ورود فایل باید آنلاین باشید.');
+                }
+                const staged = await apiMutate(
+                  '/api/onboarding/import/prepare',
+                  'POST',
+                  {
+                    kind,
+                    rows,
+                    sourceName,
+                    sourceFormat: sourceName.split('.').pop()?.toLowerCase() || 'csv',
+                  },
+                  'آماده‌سازی بسته ورود فایل'
+                ) as ImportStageResult | null;
+                if (!staged?.batchId) {
+                  throw new Error('بسته ورود داده در سرور ساخته نشد.');
+                }
+                return staged;
               }}
+              onCommitImport={async (batchId) => {
+                if (isOffline) {
+                  throw new Error('برای ثبت قطعی بسته ورود باید آنلاین باشید.');
+                }
+                const committed = await apiMutate(
+                  `/api/onboarding/import/${encodeURIComponent(batchId)}/commit`,
+                  'POST',
+                  {},
+                  'ثبت قطعی بسته ورود فایل'
+                ) as ImportCommitResult | null;
+                if (!committed) throw new Error('پاسخی برای ثبت قطعی بسته دریافت نشد.');
+                const review = committed.reviewRequiredCount ?? 0;
+                showToast(
+                  `${i18n.formatNum(committed.importedCount)} ردیف ثبت شد؛ ${i18n.formatNum(committed.duplicatesSkipped)} تکراری و ${i18n.formatNum(committed.invalidSkipped)} نامعتبر رد شد${review ? `؛ ${i18n.formatNum(review)} کالا نیازمند بررسی موجودی/بهای اولیه است` : ''} ✓`
+                );
+                return committed;
+              }}
+              onListBatches={async () => {
+                if (isOffline || !token) throw new Error('برای مشاهده تاریخچه ورود داده باید آنلاین و وارد حساب باشید.');
+                const response = await fetch('/api/onboarding/import/batches', {
+                  headers: { Authorization: `Bearer ${token}` },
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'دریافت تاریخچه ورود ناموفق بود.');
+                return (Array.isArray(data.batches) ? data.batches : []) as ImportBatchHistoryItem[];
+              }}
+              onGetBatch={async (batchId) => {
+                if (isOffline || !token) throw new Error('برای بازیابی بسته ورود باید آنلاین و وارد حساب باشید.');
+                const response = await fetch(`/api/onboarding/import/batches/${encodeURIComponent(batchId)}`, {
+                  headers: { Authorization: `Bearer ${token}` },
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'بازیابی بسته ورود ناموفق بود.');
+                return data as ImportStageResult;
+              }}
+            />
+          </Suspense>
+
+          <Suspense fallback={null}>
+            <HistoricalDocumentIntakeModal
+              open={historicalDocumentOpen}
+              token={token}
+              isOffline={isOffline}
+              onClose={() => setHistoricalDocumentOpen(false)}
+              onSuccess={async (message) => {
+                showToast(message);
+                await fetchWorkspace(token ?? '');
+              }}
+              onError={(message) => showToast(message)}
+              onQueueInvoiceReview={handlePhotoUploadDirect}
+            />
+          </Suspense>
+          <Suspense fallback={null}>
+            <WorkbookIntelligenceModal
+              open={workbookIntelligenceOpen}
+              token={token}
+              isOffline={isOffline}
+              onClose={() => setWorkbookIntelligenceOpen(false)}
             />
           </Suspense>
 

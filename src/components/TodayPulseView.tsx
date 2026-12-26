@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -39,14 +39,20 @@ import { useI18n } from '../i18n/index.tsx';
 import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
 import {
   buildHomeDataBundle,
+  buildPersonalWorkspaceBundle,
   getQuickActionsForRole,
 } from '../services/homeAggregation.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { AiBriefingCard } from './home/AiBriefingCard.tsx';
 import { type HomeInspectorPayload, KpiDetailPanel } from './home/KpiDetailPanel.tsx';
+import {
+  resolveWorkspaceArchetype,
+  WorkspaceDashboardView,
+} from './home/WorkspaceDashboardView.tsx';
 import { OnboardingGuideCard } from './experience/OnboardingGuideCard.tsx';
 import { GlassCard, GlassSheet, InlineDecisionTwin } from './os/GlassPrimitives.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
+import { AdaptiveMissionControl } from './home/AdaptiveMissionControl.tsx';
 
 export type QuickActionKind =
   | 'sale'
@@ -60,6 +66,7 @@ export type QuickActionKind =
 
 interface TodayPulseViewProps {
   workspace: WorkspaceSnapshot;
+  currentUserId?: string;
   userName: string;
   activeRoleId: RoleId;
   onOpenPillar: (pillar: 'workflow' | 'finance_people' | 'command', subTarget?: string) => void;
@@ -110,6 +117,7 @@ const QUICK_ACTION_ICONS: Record<QuickActionKind, typeof FileText> = {
 
 export function TodayPulseView({
   workspace,
+  currentUserId,
   userName,
   activeRoleId,
   onOpenPillar,
@@ -134,9 +142,38 @@ export function TodayPulseView({
   const { t, lang, formatMoney, formatDate } = useI18n();
   const isEn = lang === 'en';
   const ArrowIcon = isEn ? ArrowRight : ArrowLeft;
-  const { activeWarehouseId, uiPrefs, setUiModeOverride } = useWorkspaceContext();
+  const {
+    activeWarehouseId,
+    activeWorkspaceId,
+    activeWorkspaceDef,
+    activeOrganization,
+    permissions,
+    uiPrefs,
+    setUiModeOverride,
+  } = useWorkspaceContext();
   const effectiveUiMode = uiPrefs.uiModeOverride ?? uiModeProp ?? workspace.business.settings.uiMode ?? 'pro';
   const isSimple = effectiveUiMode === 'simple';
+
+  // Mobile always uses the field workflow, independently of the desktop preference.
+  const [isMobileViewport, setIsMobileViewport] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 767px)').matches
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(max-width: 767px)');
+    const syncViewport = () => setIsMobileViewport(media.matches);
+    syncViewport();
+    media.addEventListener?.('change', syncViewport);
+    return () => media.removeEventListener?.('change', syncViewport);
+  }, []);
+  const isFieldMode = isSimple || isMobileViewport;
+  const archetype = useMemo(
+    () => resolveWorkspaceArchetype(activeRoleId, activeWorkspaceId),
+    [activeRoleId, activeWorkspaceId]
+  );
 
   const today = todayIsoDate();
   const [confirmingInvoice, setConfirmingInvoice] = useState<InvoiceRecord | null>(null);
@@ -153,6 +190,26 @@ export function TodayPulseView({
   const bundle = useMemo(
     () => buildHomeDataBundle(workspace, activeRoleId, activeWarehouseId, today),
     [workspace, activeRoleId, activeWarehouseId, today]
+  );
+  const personalBundle = useMemo(
+    () =>
+      currentUserId
+        ? buildPersonalWorkspaceBundle({
+            workspace,
+            currentUserId,
+            currentUserName: userName,
+            activeRoleId,
+            asOfIso: today,
+          })
+        : null,
+    [workspace, currentUserId, userName, activeRoleId, today]
+  );
+  const personalTodayItems = useMemo(
+    () =>
+      (personalBundle?.myDay ?? [])
+        .filter((item) => item.source === 'work_task' || item.source === 'pod_handoff' || item.source === 'draft_invoice')
+        .slice(0, 4),
+    [personalBundle]
   );
 
   const liquidity = useMemo(
@@ -175,27 +232,69 @@ export function TodayPulseView({
     [workspace.invoices, workspace.products]
   );
 
-  const bouncedChecks = workspace.checks.filter((c) => c.status === 'bounced');
-  const overdueParties = partyBalances.filter((p) => p.maxOverdueDays > 0);
-  const draftInvoices = workspace.invoices.filter((i) => i.status === 'draft');
-  const recentConfirmed = workspace.invoices.filter((i) => i.status === 'confirmed').slice(0, 3);
+  const bouncedChecks = useMemo(
+    () => workspace.checks.filter((c) => c.status === 'bounced'),
+    [workspace.checks]
+  );
+  const overdueParties = useMemo(
+    () => partyBalances.filter((p) => p.maxOverdueDays > 0),
+    [partyBalances]
+  );
+  const draftInvoices = useMemo(
+    () => workspace.invoices.filter((i) => i.status === 'draft'),
+    [workspace.invoices]
+  );
+  const recentConfirmed = useMemo(
+    () => workspace.invoices.filter((i) => i.status === 'confirmed').slice(0, 3),
+    [workspace.invoices]
+  );
 
-  const activePolicy =
-    workspace.activeUserPolicy ??
-    workspace.userPolicies?.find((p) => p.role === activeRoleId);
+  const activePolicy = useMemo(
+    () =>
+      currentUserId
+        ? (workspace.activeUserPolicy?.userId === currentUserId ? workspace.activeUserPolicy : undefined) ??
+          workspace.userPolicies?.find((p) => p.userId === currentUserId)
+        : undefined,
+    [currentUserId, workspace.activeUserPolicy, workspace.userPolicies]
+  );
   const inShift = activePolicy ? isWithinShiftWindow(activePolicy.shift) : true;
   const roleTitle = ROLE_WORKSPACES[activeRoleId]?.titleFa ?? 'میز کار';
 
   const myTargetRial = activePolicy?.monthlyTargetRial ?? 0;
   const myCommissionPct = activePolicy?.commissionRatePct ?? 0;
-  const totalConfirmedSalesRial = workspace.invoices
-    .filter((i) => i.status === 'confirmed' && i.type === 'sale')
-    .reduce((s, i) => s + i.grandTotalRial, 0);
+  const totalConfirmedSalesRial = useMemo(
+    () =>
+      currentUserId
+        ? workspace.invoices.reduce(
+            (sum, invoice) =>
+              invoice.status === 'confirmed' &&
+              invoice.type === 'sale' &&
+              invoice.createdBy === currentUserId
+                ? sum + invoice.grandTotalRial
+                : sum,
+            0
+          )
+        : 0,
+    [currentUserId, workspace.invoices]
+  );
   const targetPct =
     myTargetRial > 0 ? Math.min(100, Math.round((totalConfirmedSalesRial / myTargetRial) * 100)) : 0;
 
-  const majorDraft = [...draftInvoices].sort((a, b) => b.grandTotalRial - a.grandTotalRial)[0] ?? null;
-  const quickActions = useMemo(() => getQuickActionsForRole(activeRoleId), [activeRoleId]);
+  const majorDraft = useMemo(
+    () =>
+      draftInvoices.reduce<InvoiceRecord | null>(
+        (highest, invoice) =>
+          !highest || invoice.grandTotalRial > highest.grandTotalRial ? invoice : highest,
+        null
+      ),
+    [draftInvoices]
+  );
+  const quickActions = useMemo(() => {
+    const actions = getQuickActionsForRole(activeRoleId);
+    // Authenticated workspaces must use server-derived permissions, not role defaults.
+    if (!activeOrganization) return actions;
+    return actions.filter((action) => !action.permission || permissions.has(action.permission));
+  }, [activeRoleId, activeOrganization, permissions]);
 
   const handleTriggerQuickAction = (kind: QuickActionKind) => {
     if (onQuickAction) {
@@ -230,6 +329,182 @@ export function TodayPulseView({
     return 'text-[var(--text-secondary)]';
   };
 
+  if (isFieldMode) {
+    return (
+      <div
+        data-testid="beris-field-mode-home"
+        data-experience-mode={isMobileViewport ? 'mobile-field' : 'simple-desktop'}
+        className="field-mode-home space-y-4 pb-4"
+      >
+        <GlassCard as="section" className="girih-subtle-bg p-4 sm:p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                <span>{isEn ? formatDate(today) : jalaliDateLabel(today)}</span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {activeWorkspaceDef
+                    ? isEn
+                      ? activeWorkspaceDef.labelEn
+                      : activeWorkspaceDef.labelFa
+                    : roleTitle}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="h-3.5 w-3.5" />
+                  {inShift ? t('در شیفت کاری', 'On shift') : t('خارج از شیفت', 'Off shift')}
+                </span>
+              </div>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
+                {isEn ? 'Welcome back' : getPersianGreeting()}، {userName}
+              </h1>
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+                {isMobileViewport
+                  ? t('عملیات اصلی نقش شما، بدون منوها و گزارش‌های اضافی.', 'Your essential role-based actions, without extra menus or reports.')
+                  : t('نمای ساده برای انجام سریع کارهای روزمره.', 'A focused view for completing everyday work quickly.')}
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenAdvisor}
+                className="min-h-[40px] px-3.5 rounded-full bg-[var(--bg-surface-muted)] hover:bg-[var(--brand-primary-soft)] text-[var(--text-primary)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="h-4 w-4 text-[var(--brand-primary)]" />
+                {t('دستیار', 'Assistant')}
+              </button>
+              {isSimple && !isMobileViewport && (
+                <button
+                  type="button"
+                  onClick={() => handleModeSwitch('pro')}
+                  className="min-h-[40px] px-3.5 rounded-full border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  {t('نمای حرفه‌ای', 'Professional')}
+                </button>
+              )}
+            </div>
+          </div>
+        </GlassCard>
+
+        <section aria-label={t('عملیات سریع', 'Quick actions')} className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <h2 className="text-sm font-bold">{t('عملیات سریع', 'Quick actions')}</h2>
+            <span className="text-[10px] text-[var(--text-secondary)]">
+              {t('ویژه نقش شما', 'For your role')}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+            {quickActions.slice(0, 4).map((act) => {
+              const Icon = QUICK_ACTION_ICONS[act.id];
+              return (
+                <button
+                  key={act.id}
+                  type="button"
+                  onClick={() => handleTriggerQuickAction(act.id)}
+                  className="field-mode-action min-h-[76px] px-3 py-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)]/45 hover:bg-[var(--brand-primary-soft)]/35 text-start flex items-center gap-3 cursor-pointer transition-colors"
+                >
+                  <span className="w-10 h-10 rounded-xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] flex items-center justify-center shrink-0">
+                    <Icon className="w-5 h-5" />
+                  </span>
+                  <span className="min-w-0 text-xs sm:text-sm font-semibold leading-snug">
+                    {isEn ? act.labelEn : act.labelFa}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        <WorkspaceDashboardView
+          workspace={workspace}
+          archetype={archetype}
+          activeWarehouseId={activeWarehouseId}
+          isSimple={true}
+          isEn={isEn}
+          onOpenPillar={onOpenPillar}
+          onOpenQuickScan={onOpenQuickScan}
+          onOpenNewSale={onOpenNewSale}
+          onShowAdvanced={isMobileViewport ? undefined : () => handleModeSwitch('pro')}
+        />
+
+        <GlassCard as="section" className="space-y-2.5" aria-label={t('کارهای مستقیم شما', 'Your assigned work')}>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold">{t('کارهای من', 'My work')}</h2>
+            <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+              {isEn ? personalTodayItems.length : toPersianDigits(personalTodayItems.length)}
+            </span>
+          </div>
+          {personalTodayItems.length === 0 ? (
+            <p className="py-1 text-xs text-[var(--text-secondary)]">
+              {t('فعلاً کاری مستقیماً به شما واگذار نشده است.', 'No work is assigned to you right now.')}
+            </p>
+          ) : (
+            <div className="divide-y divide-[var(--border-hairline)]">
+              {personalTodayItems.slice(0, 3).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (item.source === 'pod_handoff') onOpenPillar('workflow', 'pods');
+                    else if (item.source === 'draft_invoice') onOpenPillar('workflow', 'approvals');
+                    else onOpenPillar('workflow', 'inbox');
+                  }}
+                  className="w-full min-h-[54px] py-2.5 flex items-center justify-between gap-3 text-start cursor-pointer"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold truncate">{item.titleFa}</span>
+                    <span className="block text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{item.metaFa}</span>
+                  </span>
+                  <span className="shrink-0 text-[11px] font-semibold text-[var(--brand-primary)]">
+                    {t('بازکردن', 'Open')}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          {onOpenPersonalWorkspace && (
+            <button
+              type="button"
+              onClick={onOpenPersonalWorkspace}
+              className="min-h-[40px] text-xs font-semibold text-[var(--brand-primary)] cursor-pointer"
+            >
+              {t('مشاهده همه کارهای من', 'View all my work')}
+            </button>
+          )}
+        </GlassCard>
+
+        {bundle.alerts.length > 0 && (
+          <GlassCard as="section" className="space-y-2.5 border-[var(--status-danger)]/20" aria-label={t('هشدارهای فوری', 'Urgent alerts')}>
+            <div className="flex items-center gap-2 text-sm font-bold text-[var(--status-danger)]">
+              <AlertTriangle className="h-4 w-4" />
+              {t('نیازمند توجه', 'Needs attention')}
+            </div>
+            <div className="space-y-1">
+              {bundle.alerts.slice(0, 2).map((alert) => (
+                <button
+                  key={alert.id}
+                  type="button"
+                  onClick={() => onOpenPillar(alert.target.pillar, alert.target.subTarget)}
+                  className="w-full min-h-[52px] rounded-xl px-2 py-2 flex items-start justify-between gap-3 text-start hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+                >
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold">{isEn ? alert.titleEn : alert.titleFa}</span>
+                    <span className="block mt-0.5 text-[11px] text-[var(--text-secondary)] line-clamp-2">
+                      {isEn ? alert.reasonEn : alert.reasonFa}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-[10px] font-semibold text-[var(--brand-primary)]">
+                    {t('بررسی', 'Review')}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </GlassCard>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       {/* Pulse Hero */}
@@ -239,7 +514,13 @@ export function TodayPulseView({
             <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2 tabular-nums">
               <span>{isEn ? formatDate(today) : jalaliDateLabel(today)}</span>
               <span aria-hidden="true">·</span>
-              <span>{roleTitle}</span>
+              <span>
+                {activeWorkspaceDef
+                  ? isEn
+                    ? activeWorkspaceDef.labelEn
+                    : activeWorkspaceDef.labelFa
+                  : roleTitle}
+              </span>
               <span aria-hidden="true">·</span>
               <span>{isEn ? bundle.warehouseLabelEn : bundle.warehouseLabelFa}</span>
               <span aria-hidden="true">·</span>
@@ -338,6 +619,16 @@ export function TodayPulseView({
         </div>
       </GlassCard>
 
+      <AdaptiveMissionControl
+        priorities={bundle.priorities}
+        alerts={bundle.alerts}
+        insights={bundle.insights}
+        activities={bundle.activities}
+        isEn={isEn}
+        onOpenTarget={onOpenPillar}
+        onInspectTrace={onInspectTrace}
+      />
+
       {/* Business Pulse: Role-Scoped KPIs (Click opens ContextualPanel with full Source Trace) */}
       <section aria-label={t('نبض کسب‌وکار', 'Business Pulse')} className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -349,7 +640,11 @@ export function TodayPulseView({
           </span>
         </div>
 
-        <div className={`grid grid-cols-1 sm:grid-cols-2 ${bundle.kpis.length >= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-4`}>
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 ${
+            bundle.kpis.length >= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
+          } gap-4`}
+        >
           {bundle.kpis.map((kpi) => {
             const displayValue =
               kpi.value === null
@@ -430,6 +725,64 @@ export function TodayPulseView({
           );
         })}
       </section>
+
+      {/* Tasks explicitly assigned to or created by this person. Team-wide tasks stay in Work Center. */}
+      <GlassCard as="section" className="space-y-3" aria-label={t('کارهای مستقیم شما', 'Your assigned work')}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold">{t('کارهای مستقیم شما', 'Your work today')}</h2>
+          <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+            {toPersianDigits(personalTodayItems.length)}
+          </span>
+        </div>
+        {personalTodayItems.length === 0 ? (
+          <p className="text-xs text-[var(--text-secondary)] py-1">
+            {t('فعلاً کاری مستقیماً به شما واگذار نشده است.', 'No work is directly assigned to you right now.')}
+          </p>
+        ) : (
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {personalTodayItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  if (item.source === 'pod_handoff') onOpenPillar('workflow', 'pods');
+                  else if (item.source === 'draft_invoice') onOpenPillar('workflow', 'approvals');
+                  else onOpenPillar('workflow', 'inbox');
+                }}
+                className="w-full flex items-center justify-between gap-3 py-2.5 text-start hover:text-[var(--brand-primary)] transition-colors"
+              >
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold truncate">{item.titleFa}</span>
+                  <span className="block text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{item.metaFa}</span>
+                </span>
+                <span className="text-[11px] text-[var(--brand-primary)] shrink-0">{t('بازکردن', 'Open')}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {onOpenPersonalWorkspace && (
+          <button
+            type="button"
+            onClick={onOpenPersonalWorkspace}
+            className="text-xs font-medium text-[var(--brand-primary)] hover:underline"
+          >
+            {t('مشاهده میز کار کامل من', 'Open full personal workspace')}
+          </button>
+        )}
+      </GlassCard>
+
+      {/* Distinct Workspace-Specific Operational Deck & Tailored Simple Mode */}
+      <WorkspaceDashboardView
+        workspace={workspace}
+        archetype={archetype}
+        activeWarehouseId={activeWarehouseId}
+        isSimple={isSimple}
+        isEn={isEn}
+        onOpenPillar={onOpenPillar}
+        onOpenQuickScan={onOpenQuickScan}
+        onOpenNewSale={onOpenNewSale}
+        onShowAdvanced={() => handleModeSwitch('pro')}
+      />
 
       {/* Dedicated Critical Alerts (strictly separated from normal tasks, deduplicated) */}
       {bundle.alerts.length > 0 && (
@@ -577,10 +930,11 @@ export function TodayPulseView({
         </GlassCard>
       )}
 
-      {/* Main Split: Today Priorities + Dual Reasoning (Opportunity / Risk) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Today Priorities */}
-        <GlassCard as="section" className="lg:col-span-7 space-y-3">
+      {/* Main Split: Today Priorities + Dual Reasoning (Opportunity / Risk) — hidden in Simple Mode for clarity */}
+      {!isSimple && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Today Priorities */}
+          <GlassCard as="section" className="lg:col-span-7 2xl:col-span-8 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-bold">
               {t('اقدام‌های اولویت‌دار امروز', "Today's Priorities")}
@@ -652,7 +1006,7 @@ export function TodayPulseView({
         </GlassCard>
 
         {/* Dual-Reasoning Card (Opportunity vs Risk) for Major Decision */}
-        <GlassCard as="section" className="lg:col-span-5 space-y-4">
+        <GlassCard as="section" className="lg:col-span-5 2xl:col-span-4 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-bold">
               {t('استدلال دوگانه تصمیم کلیدی', 'Key Decision Reasoning')}
@@ -727,7 +1081,8 @@ export function TodayPulseView({
             </div>
           )}
         </GlassCard>
-      </div>
+        </div>
+      )}
 
       {/* Non-blocking Daily Briefing from real /api/ai/briefing */}
       {showBriefing && !isNewBusiness && (
@@ -787,7 +1142,7 @@ export function TodayPulseView({
 
           {/* Business Activity Timeline (reading directly from Audit Log) */}
           {!isSimple && (
-            <GlassCard as="section" className="lg:col-span-5 space-y-3">
+            <GlassCard as="section" className="lg:col-span-5 space-y-3 beris-deferred-content">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-bold flex items-center gap-2">
                   <Activity className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />

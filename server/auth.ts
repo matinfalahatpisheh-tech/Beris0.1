@@ -26,6 +26,34 @@ export function assertProductionAuthConfig(): void {
   }
 }
 
+/**
+ * Ensures a strong session signing secret exists at server boot without
+ * crashing managed single-container deployments (e.g. Cloud Run) that do not
+ * pre-populate SESSION_SECRET. Weak explicitly configured secrets are rejected,
+ * and STRICT_PRODUCTION_AUTH=true enforces explicit SESSION_SECRET presence.
+ */
+export function ensureServerSessionSecret(): void {
+  if (
+    process.env.NODE_ENV === 'production' &&
+    (process.env.SESSION_SECRET !== undefined || process.env.STRICT_PRODUCTION_AUTH === 'true')
+  ) {
+    assertProductionAuthConfig();
+    return;
+  }
+  getSessionSecret();
+}
+
+/**
+ * Demo fixtures are useful in development, but must never authenticate in production.
+ * Real businesses are created with demo_unlocked = 0.
+ */
+export function isPasswordLoginAllowedForBusiness(params: {
+  isProduction: boolean;
+  demoUnlocked: boolean | number;
+}): boolean {
+  return !(params.isProduction && Number(params.demoUnlocked) === 1);
+}
+
 function getOrCreateFallbackSecret(): string {
   if (persistedFallbackSecret) return persistedFallbackSecret;
   try {

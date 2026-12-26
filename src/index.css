@@ -230,9 +230,10 @@ body {
 .spatial-backdrop {
   background-color: var(--bg-canvas);
   background-image:
-    radial-gradient(64rem 34rem at 85% -8%, var(--backdrop-glow-a), transparent 62%),
-    radial-gradient(48rem 30rem at 12% 10%, var(--backdrop-glow-b), transparent 64%);
-  transition: background-image 300ms ease, background-color 240ms ease;
+    radial-gradient(58rem 32rem at 82% -10%, var(--backdrop-glow-a), transparent 60%),
+    radial-gradient(46rem 28rem at 8% 4%, var(--backdrop-glow-b), transparent 62%),
+    radial-gradient(40rem 26rem at 52% 108%, color-mix(in srgb, var(--brand-primary) 7%, transparent), transparent 64%);
+  transition: background-image 360ms ease, background-color 260ms ease;
 }
 
 .tabular-nums {
@@ -240,24 +241,127 @@ body {
 }
 
 .header-frosted {
-  background-color: var(--bg-canvas);
-  box-shadow: 0 10px 26px -14px rgba(15, 23, 42, 0.16);
+  background-color: transparent;
 }
 
-.dark .header-frosted {
-  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.65);
-}
-
-@supports (backdrop-filter: blur(28px)) {
+@supports (backdrop-filter: blur(24px)) {
   .header-frosted {
-    background-color: var(--header-frost);
-    backdrop-filter: blur(30px) saturate(185%);
-    -webkit-backdrop-filter: blur(30px) saturate(185%);
+    background: linear-gradient(
+      to bottom,
+      var(--header-frost) 0%,
+      color-mix(in srgb, var(--header-frost) 82%, transparent) 72%,
+      transparent 100%
+    );
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
   }
 }
 
 .header-soft-fade {
-  background: linear-gradient(to bottom, var(--header-fade) 0%, transparent 100%);
+  background: linear-gradient(to bottom, color-mix(in srgb, var(--header-fade) 45%, transparent) 0%, transparent 100%);
+}
+
+/* Smart Dynamic Island-inspired top header island */
+.header-island-wrap {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--bg-canvas) 82%, transparent) 0%,
+    color-mix(in srgb, var(--bg-canvas) 44%, transparent) 68%,
+    transparent 100%
+  );
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+}
+
+.beris-top-island {
+  position: relative;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--bg-surface-solid) 92%, transparent);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 10px 30px -12px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.04);
+  backdrop-filter: blur(26px) saturate(175%);
+  -webkit-backdrop-filter: blur(26px) saturate(175%);
+  transition:
+    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms ease,
+    max-width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dark .beris-top-island {
+  background: rgba(14, 16, 22, 0.90);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.10),
+    0 14px 36px -12px rgba(0, 0, 0, 0.62);
+}
+
+.beris-top-island:focus-within {
+  border-color: color-mix(in srgb, var(--text-primary) 18%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 16px 40px -12px rgba(15, 23, 42, 0.18),
+    0 0 0 3px rgba(15, 23, 42, 0.05);
+}
+
+.dark .beris-top-island:focus-within {
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 18px 44px -10px rgba(0, 0, 0, 0.72),
+    0 0 0 3px rgba(255, 255, 255, 0.06);
+}
+
+.beris-top-island[data-island-state="busy"],
+.beris-top-island[data-island-state="listening"] {
+  background: #101217;
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 14px 36px -10px rgba(0, 0, 0, 0.42);
+}
+
+.beris-top-island[data-island-state="busy"] input,
+.beris-top-island[data-island-state="listening"] input {
+  color: #f8fafc;
+}
+
+.beris-top-island[data-island-state="busy"] input::placeholder,
+.beris-top-island[data-island-state="listening"] input::placeholder {
+  color: rgba(248, 250, 252, 0.50);
+}
+
+.beris-top-island[data-island-state="busy"] svg,
+.beris-top-island[data-island-state="listening"] svg {
+  color: rgba(248, 250, 252, 0.70);
+}
+
+.beris-top-island[data-island-state="busy"] kbd,
+.beris-top-island[data-island-state="listening"] kbd {
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(248, 250, 252, 0.75);
+}
+
+/* Modern Vision-minimal frosted sidebar rail */
+.sidebar-rail {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-surface-solid) 76%, transparent) 0%,
+    color-mix(in srgb, var(--bg-glass) 86%, transparent) 100%
+  );
+  border-inline-end: 1px solid var(--border-hairline);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--border-specular) 30%, transparent) inset;
+}
+
+@supports (backdrop-filter: blur(32px)) {
+  .sidebar-rail {
+    backdrop-filter: blur(36px) saturate(185%);
+    -webkit-backdrop-filter: blur(36px) saturate(185%);
+  }
 }
 
 .frosted-surface {
@@ -268,40 +372,221 @@ body {
 @supports (backdrop-filter: blur(30px)) {
   .frosted-surface {
     background-color: var(--bg-glass);
-    backdrop-filter: blur(32px) saturate(190%);
-    -webkit-backdrop-filter: blur(32px) saturate(190%);
+    backdrop-filter: blur(22px) saturate(170%);
+    -webkit-backdrop-filter: blur(22px) saturate(170%);
   }
 }
 
 .glass-pill {
-  background-color: var(--bg-glass-strong);
+  background-color: color-mix(in srgb, var(--bg-glass-strong) 92%, transparent);
   border: 1px solid var(--border-hairline);
-  box-shadow: var(--shadow-float);
-  backdrop-filter: blur(34px) saturate(195%);
-  -webkit-backdrop-filter: blur(34px) saturate(195%);
+  box-shadow:
+    inset 0 1px 0 var(--border-specular),
+    0 6px 24px rgba(15, 23, 42, 0.06),
+    0 1px 2px rgba(15, 23, 42, 0.04);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+}
+
+.dark .glass-pill {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 10px 30px rgba(0, 0, 0, 0.45);
 }
 
 .soft-card,
 .glass-card {
   background-color: var(--bg-surface);
-  border-radius: 24px;
+  border-radius: 22px;
   border: 1px solid var(--border-hairline);
-  box-shadow: var(--shadow-glass);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--border-specular) 60%, transparent),
+    var(--shadow-glass);
 }
 
-@supports (backdrop-filter: blur(26px)) {
-  .soft-card,
-  .glass-card {
-    backdrop-filter: blur(28px) saturate(180%);
-    -webkit-backdrop-filter: blur(28px) saturate(180%);
-  }
-}
+/* Content cards stay opaque and cheap to paint. Blur is reserved for floating chrome and windows. */
 
 .girih-subtle-bg {
   background-image:
-    radial-gradient(circle at 20% 20%, rgba(11, 135, 122, 0.055) 0%, transparent 62%),
-    repeating-linear-gradient(60deg, rgba(11, 135, 122, 0.018) 0 1px, transparent 1px 24px),
-    repeating-linear-gradient(-60deg, rgba(185, 130, 30, 0.014) 0 1px, transparent 1px 24px);
+    radial-gradient(circle at 20% 20%, rgba(11, 135, 122, 0.045) 0%, transparent 62%),
+    repeating-linear-gradient(60deg, rgba(11, 135, 122, 0.012) 0 1px, transparent 1px 28px),
+    repeating-linear-gradient(-60deg, rgba(185, 130, 30, 0.01) 0 1px, transparent 1px 28px);
+}
+
+/* Bottom AI Command Console — Pure Monochrome Obsidian Dynamic Island */
+.ai-console-pill {
+  position: relative;
+  background: rgba(15, 17, 22, 0.93);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 18px 46px -12px rgba(15, 23, 42, 0.34),
+    0 4px 14px -2px rgba(15, 23, 42, 0.18);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  transition:
+    box-shadow 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms ease,
+    background-color 240ms ease,
+    max-width 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dark .ai-console-pill {
+  background: rgba(10, 11, 16, 0.94);
+  border-color: rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 22px 54px -10px rgba(0, 0, 0, 0.78),
+    0 4px 16px -2px rgba(0, 0, 0, 0.45);
+}
+
+.ai-console-pill:focus-within {
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 22px 56px -10px rgba(15, 23, 42, 0.42),
+    0 0 0 4px rgba(15, 23, 42, 0.08);
+}
+
+.dark .ai-console-pill:focus-within {
+  border-color: rgba(255, 255, 255, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 26px 64px -10px rgba(0, 0, 0, 0.84),
+    0 0 0 4px rgba(255, 255, 255, 0.06);
+}
+
+.ai-console-busy {
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 22px 56px -10px rgba(15, 23, 42, 0.44);
+}
+
+.ai-console-recording {
+  border-color: rgba(255, 255, 255, 0.26) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 22px 56px -10px rgba(15, 23, 42, 0.44),
+    0 0 0 4px rgba(244, 63, 94, 0.14);
+}
+
+/* Tactile circular send button (iOS / Dynamic Island style) */
+.ai-send-btn {
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    color 180ms ease,
+    opacity 180ms ease;
+}
+
+.ai-send-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+/* Subtle monochrome light sweep while thinking */
+@keyframes aiSpecSweep {
+  0% {
+    transform: translateX(-110%);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(240%);
+    opacity: 0;
+  }
+}
+
+.ai-glass-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.ai-glass-sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 34%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 50%,
+    transparent 100%
+  );
+  animation: aiSpecSweep 2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+}
+
+/* Crisp monochrome acoustic voice waveform bars */
+@keyframes aiWaveBar {
+  0%, 100% {
+    transform: scaleY(0.26);
+    opacity: 0.48;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.ai-wave-bar {
+  transform-origin: center;
+  animation: aiWaveBar 1.05s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes aiOrbPulse {
+  0%, 100% {
+    transform: scale(0.9);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+}
+
+.ai-orb-pulse {
+  animation: aiOrbPulse 1.6s ease-in-out infinite;
+}
+
+.ai-progress-track {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.82),
+    transparent
+  );
+  animation: aiSpecSweep 1.5s ease-in-out infinite;
+}
+
+/* Subtle monochrome silver shimmer for active status text */
+@keyframes aiTextShimmer {
+  0% { background-position: 120% 50%; }
+  100% { background-position: -120% 50%; }
+}
+
+.ai-text-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    rgba(248, 250, 252, 0.56) 0%,
+    rgba(248, 250, 252, 0.56) 34%,
+    #ffffff 50%,
+    rgba(248, 250, 252, 0.56) 66%,
+    rgba(248, 250, 252, 0.56) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: aiTextShimmer 2.4s linear infinite;
 }
 
 .pb-safe {
@@ -332,3 +617,295 @@ body {
     break-inside: avoid;
   }
 }
+
+
+/* Adaptive Mission Control: quiet surfaces with a visible source hierarchy. */
+.mission-control {
+  border-radius: 26px;
+  padding: 2px;
+  background: radial-gradient(48rem 14rem at 86% 0%, color-mix(in srgb, var(--brand-primary) 8%, transparent), transparent 72%);
+}
+.mission-control-mark {
+  width: 30px; height: 30px; border-radius: 11px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--brand-primary);
+  background: color-mix(in srgb, var(--brand-primary) 11%, var(--bg-surface-solid));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 65%, transparent);
+}
+.mission-control-panel {
+  min-width: 0; padding: 17px 18px; border-radius: 22px;
+  border: 1px solid var(--border-hairline);
+  background: color-mix(in srgb, var(--bg-surface-solid) 94%, var(--bg-canvas));
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025), 0 8px 22px rgba(15, 23, 42, 0.035);
+}
+.dark .mission-control-panel {
+  background: color-mix(in srgb, var(--bg-surface-solid) 94%, transparent);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.18);
+}
+.mission-control-empty {
+  display: flex; align-items: flex-start; gap: 12px; padding: 18px 20px;
+  border: 1px solid var(--border-hairline); border-radius: 20px;
+  background: color-mix(in srgb, var(--bg-surface-solid) 94%, transparent);
+}
+.mission-severity-dot {
+  width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; flex: 0 0 auto;
+  box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 9%, transparent);
+}
+.mission-severity-critical { color: var(--status-danger); background: var(--status-danger); }
+.mission-severity-high { color: var(--status-warning); background: var(--status-warning); }
+.mission-severity-medium { color: var(--brand-primary); background: var(--brand-primary); }
+.mission-severity-low { color: var(--text-secondary); background: var(--text-secondary); }
+.mission-priority-row, .mission-alert-row { border-radius: 14px; transition: background-color 160ms ease, transform 160ms ease; }
+.mission-priority-row:hover, .mission-alert-row:hover { background: color-mix(in srgb, var(--brand-primary) 5%, transparent); }
+.mission-priority-row:active, .mission-alert-row:active { transform: scale(0.995); }
+.mission-action-link {
+  display: inline-flex; align-items: center; gap: 5px; color: var(--brand-primary);
+  font-size: 10.5px; font-weight: 650; white-space: nowrap;
+}
+.mission-confidence {
+  margin-inline-start: auto; padding: 3px 8px; border-radius: 999px;
+  color: var(--brand-primary); background: var(--brand-primary-soft);
+  font-size: 9.5px; font-weight: 650;
+}
+
+/* Mac-like window material: layered translucency is reserved for floating windows. */
+.mac-glass-window {
+  position: relative; isolation: isolate;
+  background:
+    radial-gradient(36rem 18rem at 90% -8%, color-mix(in srgb, var(--brand-primary) 9%, transparent), transparent 72%),
+    linear-gradient(145deg, color-mix(in srgb, var(--bg-surface-solid) 82%, transparent), color-mix(in srgb, var(--bg-glass) 88%, transparent));
+  border-color: color-mix(in srgb, var(--border-hairline) 76%, var(--border-specular));
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, white 60%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--border-hairline) 45%, transparent),
+    0 26px 76px -22px rgba(10, 16, 30, 0.30),
+    0 5px 18px rgba(10, 16, 30, 0.08);
+  backdrop-filter: blur(28px) saturate(175%);
+  -webkit-backdrop-filter: blur(28px) saturate(175%);
+  will-change: transform, opacity;
+}
+.mac-glass-window::before {
+  content: ''; position: absolute; inset: 0 18px auto; height: 1px; pointer-events: none;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, white 72%, transparent), transparent);
+}
+.dark .mac-glass-window {
+  background:
+    radial-gradient(34rem 16rem at 90% -8%, color-mix(in srgb, var(--brand-primary) 13%, transparent), transparent 72%),
+    linear-gradient(145deg, rgba(36, 42, 57, 0.92), rgba(15, 19, 30, 0.94));
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 28px 82px -20px rgba(0, 0, 0, 0.72);
+}
+
+/* Floating AI capsule shell */
+.ai-dock-shell {
+  isolation: isolate;
+  contain: layout style;
+  transition: max-width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ai-console-pill {
+  border-radius: 999px;
+}
+.ai-console-minimized {
+  background: rgba(15, 17, 22, 0.94) !important;
+  color: #f8fafc !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 12px 30px -10px rgba(15, 23, 42, 0.36) !important;
+}
+.ai-console-minimized:hover {
+  transform: translateY(-1px) scale(1.02);
+  background: rgba(22, 25, 32, 0.96) !important;
+}
+.ai-dock-orb {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; border-radius: 50%; color: var(--brand-primary);
+  background: radial-gradient(circle at 32% 28%, rgba(255,255,255,0.96), color-mix(in srgb, var(--brand-primary) 24%, var(--bg-surface-solid)) 72%);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand-primary) 18%, transparent), 0 4px 14px color-mix(in srgb, var(--brand-primary) 18%, transparent);
+}
+.ai-dock-orb::after {
+  content: ''; position: absolute; inset: -4px; border-radius: inherit;
+  border: 1px solid color-mix(in srgb, var(--brand-primary) 28%, transparent);
+  opacity: 0.55; animation: aiOrbRing 3.8s ease-out infinite;
+}
+.ai-dock-shell[data-ai-state="thinking"] .ai-dock-orb::after,
+.ai-dock-shell[data-ai-state="listening"] .ai-dock-orb::after { animation-duration: 1.5s; opacity: 0.9; }
+@keyframes aiOrbRing {
+  0% { transform: scale(0.88); opacity: 0.6; }
+  75%, 100% { transform: scale(1.5); opacity: 0; }
+}
+.ai-dock-orb-icon { position: relative; z-index: 1; }
+.ai-dock-shell .ai-console-pill button { -webkit-tap-highlight-color: transparent; }
+.ai-dock-shell button:active { transform: scale(0.95); }
+
+/* Defer secondary long feeds until the user approaches them. */
+.beris-deferred-content { content-visibility: auto; contain-intrinsic-size: auto 380px; }
+@media (prefers-reduced-motion: reduce) { .ai-dock-orb::after { animation: none !important; } }
+
+
+
+/* Field Mode: high-clarity, touch-first workflows shared by mobile and desktop Simple mode. */
+.field-mode-home {
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+}
+.field-mode-action {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.field-mode-action:active {
+  transform: translateY(1px) scale(0.99);
+}
+.field-mode-step {
+  min-width: 0;
+}
+.field-mode-step button {
+  touch-action: manipulation;
+}
+@media (max-width: 767px) {
+  .field-mode-home {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+  .field-mode-home .field-mode-action {
+    min-height: 82px;
+    padding: 12px;
+  }
+  .field-mode-guide {
+    border-radius: 20px;
+  }
+  .field-mode-guide .field-mode-step {
+    min-height: 118px;
+  }
+}
+
+
+/* Dynamic Island active status chip (monochrome obsidian, pops softly above the dock) */
+.ai-dynamic-island {
+  position: relative;
+  min-height: 32px;
+  color: #f8fafc;
+  background: rgba(15, 17, 22, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 12px 30px -8px rgba(15, 23, 42, 0.42);
+  animation: aiIslandPop 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: 50% 100%;
+}
+@keyframes aiIslandPop {
+  from { opacity: 0; transform: translateY(8px) scale(0.88); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.ai-dynamic-island-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 9999px;
+  background: #f8fafc;
+  animation: aiIslandPulse 1.5s ease-in-out infinite;
+}
+.ai-dynamic-island-dot-live {
+  background: #fb7185;
+}
+.ai-dynamic-island-loader {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  border-top-color: #f8fafc;
+  border-radius: 50%;
+  animation: aiIslandSpin 0.8s linear infinite;
+}
+@keyframes aiIslandPulse {
+  50% { opacity: 0.42; transform: scale(0.8); }
+}
+@keyframes aiIslandSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* Unified Obsidian Siri Answer Card & Expandable Chatbot Sheet */
+.ai-inline-panel {
+  background: rgba(15, 17, 23, 0.94);
+  color: #f8fafc;
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 28px 72px -18px rgba(10, 12, 18, 0.56),
+    0 8px 24px -8px rgba(10, 12, 18, 0.28);
+  -webkit-backdrop-filter: blur(32px) saturate(165%);
+  backdrop-filter: blur(32px) saturate(165%);
+  isolation: isolate;
+  transform-origin: 50% 100%;
+  animation: aiPopoverEnter 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+  transition:
+    box-shadow 320ms ease,
+    border-color 260ms ease,
+    max-width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    max-height 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dark .ai-inline-panel {
+  background: rgba(11, 13, 18, 0.95);
+  border-color: rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 34px 86px -18px rgba(0, 0, 0, 0.82);
+}
+.ai-inline-panel[data-busy="true"] {
+  border-color: rgba(255, 255, 255, 0.20);
+}
+.ai-sheet-grabber {
+  width: 34px;
+  height: 3.5px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.20);
+}
+
+/* Clean subtle monochrome bubbles for expanded chatbot mode */
+.ai-bubble-user {
+  border-radius: 18px;
+  border-end-end-radius: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+}
+.ai-bubble-assistant {
+  border-radius: 18px;
+  border-end-start-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: rgba(248, 250, 252, 0.94);
+}
+
+.ai-inline-thread,
+.ai-inline-history {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+.ai-inline-panel-compact {
+  max-height: min(44dvh, 340px);
+}
+.ai-inline-panel-expanded {
+  max-height: min(74dvh, 680px);
+}
+@keyframes aiPopoverEnter {
+  from { opacity: 0; transform: translateY(14px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-dynamic-island,
+  .ai-dynamic-island-dot,
+  .ai-dynamic-island-loader,
+  .ai-inline-panel,
+  .ai-text-shimmer {
+    animation: none !important;
+    will-change: auto;
+  }
+  .ai-text-shimmer {
+    color: #f8fafc;
+    background-image: none;
+  }
+}
+

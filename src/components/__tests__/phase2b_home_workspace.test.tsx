@@ -308,6 +308,67 @@ describe('Phase 2B: Intelligent Home & Role-Aware Personal Workspace', () => {
     expect(buyerBundle.kpis.some((k) => k.id === 'kpi_match_issues')).toBe(true);
   });
 
+  it('uses the compact role-based field home on mobile even when desktop mode is Pro', async () => {
+    const ws = createFixture();
+    window.localStorage.clear();
+    const previousDescriptor = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(max-width: 767px)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      render(
+        <WorkspaceProvider
+          activeUser={{ id: 'u_owner', name: 'مدیر آریا', role: 'owner' }}
+          activeRoleId="admin"
+          canSwitchDemoRole={false}
+          activeOrganization={{ id: 'biz_2b', name: ws.business.name }}
+          warehouses={ws.warehouses}
+          enabledModules={['medical_supplies']}
+        >
+          <TodayPulseView
+            workspace={ws}
+            userName="مدیر آریا"
+            activeRoleId="admin"
+            uiMode="pro"
+            onOpenPillar={vi.fn()}
+            onOpenQuickScan={vi.fn()}
+            onOpenNewSale={vi.fn()}
+            onOpenAdvisor={vi.fn()}
+            onConfirmDraft={vi.fn()}
+            onDiscardDraft={vi.fn()}
+            onReverseInvoice={vi.fn()}
+            onInspectTrace={vi.fn()}
+            onSelectInvoice={vi.fn()}
+            showBriefing={false}
+          />
+        </WorkspaceProvider>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('beris-field-mode-home').getAttribute('data-experience-mode')).toBe('mobile-field');
+      });
+      expect(screen.getByTestId('simple-workspace-guide-ceo')).toBeTruthy();
+      expect(screen.getByRole('region', { name: 'عملیات سریع' })).toBeTruthy();
+      expect(screen.queryByLabelText('نبض کسب‌وکار')).toBeNull();
+      expect(screen.queryByText('نمای حرفه‌ای')).toBeNull();
+    } finally {
+      if (previousDescriptor) Object.defineProperty(window, 'matchMedia', previousDescriptor);
+      else Reflect.deleteProperty(window, 'matchMedia');
+    }
+  });
+
   it('opens ContextualPanel with formula and source trace when clicking a Home KPI', () => {
     const ws = createFixture();
     render(
@@ -429,8 +490,67 @@ describe('Phase 2B: Intelligent Home & Role-Aware Personal Workspace', () => {
     expect(onToggleUiMode).toHaveBeenCalledWith('simple');
 
     fireEvent.click(screen.getByRole('button', { name: 'فشرده' }));
-    const saved = JSON.parse(window.localStorage.getItem('beris.shell.prefs.biz_2b.u_owner') ?? '{}');
+    const saved = JSON.parse(window.localStorage.getItem('beris.shell.prefs.biz_2b.u_owner.admin') ?? '{}');
     expect(saved.uiModeOverride).toBe('simple');
     expect(saved.workspaceDensity).toBe('compact');
+  });
+
+  it('keeps the personal work feed and policy tied to the exact user, not merely their role', () => {
+    const ws = createFixture();
+    ws.activeUserPolicy = undefined;
+    const task = (id: string, creatorId: string, assigneeId: string) => ({
+      id,
+      businessId: ws.business.id,
+      title: id,
+      description: '',
+      creatorId,
+      creatorName: creatorId,
+      assigneeId,
+      assigneeName: assigneeId,
+      priority: 'high' as const,
+      sensitive: false,
+      status: 'open' as const,
+      dependencyIds: [],
+      attachmentRefs: [],
+      comments: [],
+      history: [],
+      createdAtIso: '2026-12-19T08:00:00.000Z',
+      updatedAtIso: '2026-12-19T08:00:00.000Z',
+    });
+    ws.workTasks = [
+      task('assigned_to_sales', 'u_buyer', 'u_sales'),
+      task('created_by_sales', 'u_sales', 'u_owner'),
+      task('assigned_to_warehouse', 'u_buyer', 'u_wh'),
+    ];
+
+    const salesDesk = buildPersonalWorkspaceBundle({
+      workspace: ws,
+      currentUserId: 'u_sales',
+      currentUserName: 'فروشنده سارا',
+      activeRoleId: 'sales',
+      asOfIso: '2026-12-19',
+    });
+    expect(salesDesk.tasks.filter((item) => item.source === 'work_task').map((item) => item.id).sort())
+      .toEqual(['assigned_to_sales', 'created_by_sales']);
+
+    const ownerDesk = buildPersonalWorkspaceBundle({
+      workspace: ws,
+      currentUserId: 'u_owner',
+      currentUserName: 'مدیر آریا',
+      activeRoleId: 'admin',
+      asOfIso: '2026-12-19',
+    });
+    expect(ownerDesk.tasks.filter((item) => item.source === 'work_task').map((item) => item.id))
+      .toEqual(['created_by_sales']);
+
+    const unassignedSameRoleDesk = buildPersonalWorkspaceBundle({
+      workspace: ws,
+      currentUserId: 'u_sales_without_policy',
+      currentUserName: 'فروشنده جدید',
+      activeRoleId: 'sales',
+      asOfIso: '2026-12-19',
+    });
+    expect(unassignedSameRoleDesk.approvalLimitRial).toBe(0);
+    expect(unassignedSameRoleDesk.tasks.filter((item) => item.source === 'work_task')).toHaveLength(0);
   });
 });

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { ensureAiAssistantConversationSchema } from './services/aiConversationService.ts';
 
 interface Migration {
   id: number;
@@ -1273,6 +1274,170 @@ const MIGRATIONS: Migration[] = [
           ON enterprise_documents(business_id, category, status);
       `);
     },
+  },
+  {
+    id: 16,
+    name: '016_universal_import_staging_and_provenance',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS data_import_batches (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          created_by_user_id TEXT NOT NULL,
+          source_name TEXT NOT NULL DEFAULT '',
+          source_format TEXT NOT NULL DEFAULT 'normalized-json',
+          source_hash TEXT NOT NULL,
+          entity_kind TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'staged',
+          total_rows INTEGER NOT NULL DEFAULT 0,
+          ready_rows INTEGER NOT NULL DEFAULT 0,
+          duplicate_rows INTEGER NOT NULL DEFAULT 0,
+          invalid_rows INTEGER NOT NULL DEFAULT 0,
+          imported_rows INTEGER NOT NULL DEFAULT 0,
+          review_required_rows INTEGER NOT NULL DEFAULT 0,
+          schema_version INTEGER NOT NULL DEFAULT 1,
+          committed_by_user_id TEXT,
+          committed_at_iso TEXT,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_import_batches_business_status
+          ON data_import_batches(business_id, status, created_at_iso DESC);
+
+        CREATE TABLE IF NOT EXISTS data_import_rows (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          batch_id TEXT NOT NULL,
+          row_index INTEGER NOT NULL,
+          source_locator TEXT NOT NULL DEFAULT '',
+          raw_json TEXT NOT NULL,
+          normalized_json TEXT NOT NULL,
+          status TEXT NOT NULL,
+          warnings_json TEXT NOT NULL DEFAULT '[]',
+          errors_json TEXT NOT NULL DEFAULT '[]',
+          matched_entity_id TEXT,
+          target_entity_id TEXT,
+          confidence_json TEXT,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(batch_id, row_index)
+        );
+        CREATE INDEX IF NOT EXISTS idx_import_rows_business_batch
+          ON data_import_rows(business_id, batch_id, status, row_index);
+      `);
+    },
+  },
+  {
+    id: 17,
+    name: '017_per_user_notification_receipts',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS work_notification_reads (
+          notification_id TEXT NOT NULL,
+          business_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          is_read INTEGER NOT NULL DEFAULT 0,
+          read_at_iso TEXT,
+          created_at_iso TEXT NOT NULL,
+          PRIMARY KEY(notification_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_notification_reads_business_user
+          ON work_notification_reads(business_id, user_id, is_read, read_at_iso);
+        -- Previous broadcast read state was shared and cannot be attributed safely.
+        UPDATE work_notifications
+          SET is_read = 0, read_at_iso = NULL
+          WHERE user_id IS NULL;
+      `);
+    },
+  },
+  {
+    id: 18,
+    name: '018_sales_order_invoice_link',
+    run: (db) => {
+      addColumnIfMissing(db, 'invoices', 'sales_order_id', 'TEXT');
+      addColumnIfMissing(db, 'delivery_orders', 'customer_return_id', 'TEXT');
+      db.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_unique_sales_order
+          ON invoices(business_id, sales_order_id)
+          WHERE sales_order_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_delivery_sales_order_status
+          ON delivery_orders(business_id, sales_order_id, status);
+      `);
+    },
+  },
+  {
+    id: 19,
+    name: '019_ai_historical_document_intakes',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ai_historical_document_intakes (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          created_by_user_id TEXT NOT NULL,
+          source_name TEXT NOT NULL,
+          source_mime_type TEXT NOT NULL,
+          source_sha256 TEXT NOT NULL,
+          document_kind TEXT NOT NULL,
+          overall_confidence REAL NOT NULL DEFAULT 0,
+          analysis_json TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_historical_intakes_business_created
+          ON ai_historical_document_intakes(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_ai_historical_intakes_user_created
+          ON ai_historical_document_intakes(business_id, created_by_user_id, created_at_iso DESC);
+      `);
+    },
+  },
+
+  {
+    id: 20,
+    name: '020_ai_workbook_analyses',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ai_workbook_analyses (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          created_by_user_id TEXT NOT NULL,
+          source_name TEXT NOT NULL,
+          source_sha256 TEXT NOT NULL,
+          evidence_json TEXT NOT NULL,
+          interpretation_json TEXT NOT NULL,
+          provider_name TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, created_by_user_id, source_sha256)
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_workbooks_user_created
+          ON ai_workbook_analyses(business_id, created_by_user_id, created_at_iso DESC);
+      `);
+    },
+  },
+  {
+    id: 21,
+    name: '021_ai_user_private_memories',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ai_user_memories (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          memory_type TEXT NOT NULL DEFAULT 'preference',
+          title TEXT NOT NULL,
+          content TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'explicit_user_request',
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_user_memories_scope
+          ON ai_user_memories(business_id, user_id, updated_at_iso DESC);
+      `);
+    },
+  },
+  {
+    id: 22,
+    name: '022_ai_assistant_persistent_conversations',
+    run: (db) => ensureAiAssistantConversationSchema(db),
   },
 ];
 
