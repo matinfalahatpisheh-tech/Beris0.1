@@ -125,9 +125,9 @@ describe('Block B1: Phone photo compression, 10MB 413 JSON handling & safeReadJs
     }
   });
 
-  it('Express returns JSON 413 (never HTML) for >10MB JSON payload and JSON 404 for unknown /api/* routes', async () => {
+  it('Express returns JSON 413 (never HTML) for >16MB JSON payload and JSON 404 for unknown /api/* routes', async () => {
     const app = express();
-    app.use(express.json({ limit: '10mb' }));
+    app.use(express.json({ limit: '16mb' }));
     app.post('/api/ai/ocr-invoice', (_req, res) => {
       res.json({ ok: true });
     });
@@ -144,7 +144,7 @@ describe('Block B1: Phone photo compression, 10MB 413 JSON handling & safeReadJs
       const addr = server.address() as { port: number };
       const baseUrl = `http://127.0.0.1:${addr.port}`;
 
-      const oversizePayload = JSON.stringify({ imageDataUrl: 'A'.repeat(10.5 * 1024 * 1024) });
+      const oversizePayload = JSON.stringify({ imageDataUrl: 'A'.repeat(16.5 * 1024 * 1024) });
       const res413 = await fetch(`${baseUrl}/api/ai/ocr-invoice`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -153,7 +153,7 @@ describe('Block B1: Phone photo compression, 10MB 413 JSON handling & safeReadJs
       expect(res413.status).toBe(413);
       expect(res413.headers.get('content-type')).toContain('application/json');
       const body413 = (await res413.json()) as { error: string };
-      expect(body413.error).toContain('۱۰ مگابایت');
+      expect(body413.error).toContain('۱۶ مگابایت');
 
       const res404 = await fetch(`${baseUrl}/api/nonexistent-endpoint`);
       expect(res404.status).toBe(404);
