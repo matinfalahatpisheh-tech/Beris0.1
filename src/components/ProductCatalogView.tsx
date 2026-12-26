@@ -17,6 +17,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { computeProductCatalogMetrics } from '../engine/catalog.ts';
+import { compareSupplierQuotes } from '../engine/supplierQuotes.ts';
 import { computeWarehouseStockMap } from '../engine/inventory.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
@@ -124,6 +125,32 @@ export function ProductCatalogView({
     const productSuppliers = (workspace.productSuppliers ?? []).filter(
       (ps) => ps.productId === selectedProduct.id
     );
+
+    const quoteComparison = compareSupplierQuotes(productSuppliers, todayIsoDate());
+    const supplierHighlights = [
+      {
+        key: 'price',
+        title: 'کمترین قیمت به‌روز',
+        quote: quoteComparison.lowestPrice,
+        value: quoteComparison.lowestPrice ? formatToman(quoteComparison.lowestPrice.lastQuotedPriceRial) : null,
+      },
+      {
+        key: 'delivery',
+        title: 'سریع‌ترین زمان تأمین',
+        quote: quoteComparison.fastestDelivery,
+        value: quoteComparison.fastestDelivery
+          ? `${toPersianDigits(quoteComparison.fastestDelivery.leadTimeDays)} روز`
+          : null,
+      },
+      {
+        key: 'terms',
+        title: 'بیشترین مهلت تسویه',
+        quote: quoteComparison.longestPaymentTerms,
+        value: quoteComparison.longestPaymentTerms
+          ? `${toPersianDigits(quoteComparison.longestPaymentTerms.paymentTermsDays)} روز`
+          : null,
+      },
+    ];
     const productBatches = workspace.batches.filter((b) => b.productId === selectedProduct.id);
     const productMovements = workspace.inventoryMovements
       .filter((m) => m.productId === selectedProduct.id)
@@ -525,6 +552,67 @@ export function ProductCatalogView({
               </table>
             </div>
           )}
+
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-sm">مقایسه سریع استعلام‌های ثبت‌شده</div>
+              <span className="text-[10px] text-[var(--text-secondary)]">
+                اعتبار استعلام: حداکثر ۳۰ روز · {toPersianDigits(quoteComparison.currentQuotes.length)} معتبر
+              </span>
+            </div>
+
+            {quoteComparison.currentQuotes.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {supplierHighlights.map((item) => {
+                  const age = item.quote
+                    ? quoteComparison.assessments.find((assessment) => assessment.quote.id === item.quote?.id)?.ageDays
+                    : null;
+                  return (
+                    <div key={item.key} className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3 min-w-0">
+                      <div className="text-[10px] text-[var(--text-secondary)]">{item.title}</div>
+                      {item.quote ? (
+                        <>
+                          <div className="font-bold mt-1 truncate">{item.quote.supplierName}</div>
+                          <div className="text-sm font-bold text-[var(--brand-primary)] mt-1 tabular-nums">{item.value}</div>
+                          <div className="text-[10px] text-[var(--text-secondary)] mt-1">
+                            استعلام {toPersianDigits(age ?? 0)} روز قبل
+                          </div>
+                        </>
+                      ) : (
+                        <div className="text-xs text-[var(--text-secondary)] mt-2">اطلاعات کافی نیست</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="text-xs text-[var(--text-secondary)]">
+                هنوز استعلام معتبر و به‌روزی برای مقایسه ثبت نشده است. قیمت قدیمی یا ناقص به‌عنوان پیشنهاد خرید انتخاب نمی‌شود.
+              </p>
+            )}
+
+            {(quoteComparison.staleQuotes.length > 0 || quoteComparison.invalidQuotes.length > 0) && (
+              <div className="space-y-1.5 border-t border-[var(--border-hairline)] pt-3">
+                <div className="text-[11px] font-semibold text-[var(--status-warning)]">
+                  نیازمند بازبینی یا استعلام مجدد ({toPersianDigits(quoteComparison.staleQuotes.length + quoteComparison.invalidQuotes.length)})
+                </div>
+                {quoteComparison.assessments
+                  .filter((assessment) => assessment.status !== 'current')
+                  .map((assessment) => (
+                    <div key={assessment.quote.id} className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                      <span className="font-medium">{assessment.quote.supplierName}</span>
+                      <span className="text-[var(--text-secondary)]">
+                        {assessment.status === 'stale' ? 'استعلام قدیمی' : 'اطلاعات نامعتبر'} · {assessment.reasonFa}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            <p className="text-[10px] leading-5 text-[var(--text-secondary)]">
+              مقایسه فقط بر اساس قیمت، زمان تأمین و مهلت تسویه ثبت‌شده است؛ هزینه حمل، کیفیت، موجودی قطعی و اعتبار تأمین‌کننده در این رتبه‌بندی محاسبه نمی‌شود. این پیشنهاد جایگزین تأیید سفارش خرید نیست.
+            </p>
+          </div>
 
           {suppliers.length > 0 && (
             <form
