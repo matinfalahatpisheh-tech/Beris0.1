@@ -35,7 +35,7 @@ export function apiErrorHandler(
   if (errObj.type === 'entity.too.large' || errObj.status === 413 || errObj.statusCode === 413) {
     res.status(413).json({
       error:
-        'حجم عکس یا فایل ارسالی بیش از حد مجاز سرور (۱۶ مگابایت) است. لطفاً تصویر را دوباره انتخاب کنید تا به‌صورت خودکار فشرده شود.',
+        'حجم عکس یا فایل ارسالی بیش از حد مجاز سرور (۱۶ مگابایت) است. لطفاً یک فایل کوچک‌تر انتخاب کنید.',
       code: 'PAYLOAD_TOO_LARGE',
       requestId,
     });
