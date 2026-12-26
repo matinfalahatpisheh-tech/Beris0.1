@@ -197,7 +197,7 @@ export async function prepareUploadDocumentDataUrl(
 ): Promise<string> {
   if (isPdfFile(file)) {
     if (file.size > 6 * 1024 * 1024) {
-      throw new Error('حجم فایل PDF باید کمتر از ۶ مگابایت باشد.');
+      throw new Error('حجم فایل PDF باید حداکثر ۶ مگابایت باشد.');
     }
     const dataUrl = await readFileAsDataUrl(file, file.name);
     if (!dataUrl.startsWith('data:application/pdf;base64,')) {
