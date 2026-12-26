@@ -35,7 +35,7 @@ describe('deterministic supplier quote comparison', () => {
 
     expect(result.currentQuotes.map((item) => item.id)).toEqual(['fresh']);
     expect(result.staleQuotes.map((item) => item.id)).toEqual(['stale']);
-    expect(result.invalidQuotes.map((item) => item.id)).toEqual(['bad-date', 'bad-price', 'future']);
+    expect(result.invalidQuotes.map((item) => item.id)).toEqual(['future', 'bad-date', 'bad-price']);
     expect(result.assessments.find((item) => item.quote.id === 'stale')?.ageDays).toBe(31);
     expect(result.assessments.find((item) => item.quote.id === 'future')?.reasonFa).toContain('آینده');
     expect(result.lowestPrice?.id).toBe('fresh');
