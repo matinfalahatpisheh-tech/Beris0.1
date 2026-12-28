@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { toPersianDigits } from '../../engine/persian.ts';
+import { useI18n } from '../../i18n/index.tsx';
 import {
   CAPSULE_CONTENT_EASE,
   CAPSULE_SPRING,
@@ -244,12 +245,6 @@ function triggerHaptic(kind: 'tap' | 'success' = 'tap') {
   }
 }
 
-function formatToman(amountRial: number, isEn: boolean): string {
-  const toman = Math.round(amountRial / 10);
-  const formatted = toman.toLocaleString(isEn ? 'en-US' : 'fa-IR');
-  return isEn ? `${formatted} Toman` : `${formatted} تومان`;
-}
-
 /** Detect weak/reduced-transparency environments so the capsule degrades cleanly to solid glass. */
 function useCapsuleNoBlur(): boolean {
   const [noBlur, setNoBlur] = useState(false);
@@ -318,13 +313,13 @@ export function AiDock({
 }: AiDockProps) {
   const tr = (fa: string, en: string) => (isEn ? en : fa);
   const fmtNum = (n: number) => (isEn ? String(n) : toPersianDigits(n));
+  const { formatMoney } = useI18n();
   const prefersReducedMotion = useReducedMotion();
   const noBlur = useCapsuleNoBlur();
 
   const [minimized, setMinimized] = useState(false);
   const [trayOpen, setTrayOpen] = useState(false);
   const [sourceOpen, setSourceOpen] = useState(false);
-  const [pointerX, setPointerX] = useState<number | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -376,17 +371,26 @@ export function AiDock({
   );
 
   // Close capabilities tray or capsule draft on outside click / Escape
+  // Listeners are registered once; the changing values are read through a ref.
+  const dismissStateRef = useRef({ trayOpen, hasCapsuleEvent: Boolean(capsuleEvent), onDismissCapsuleEvent });
   useEffect(() => {
-    if (!trayOpen && !capsuleEvent) return;
+    dismissStateRef.current = { trayOpen, hasCapsuleEvent: Boolean(capsuleEvent), onDismissCapsuleEvent };
+  });
+  useEffect(() => {
     const onMouseDown = (e: MouseEvent) => {
-      if (trayOpen && containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      if (
+        dismissStateRef.current.trayOpen &&
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node)
+      ) {
         setTrayOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (trayOpen) setTrayOpen(false);
-        else if (capsuleEvent) onDismissCapsuleEvent?.();
+        const state = dismissStateRef.current;
+        if (state.trayOpen) setTrayOpen(false);
+        else if (state.hasCapsuleEvent) state.onDismissCapsuleEvent?.();
       }
     };
     document.addEventListener('mousedown', onMouseDown);
@@ -395,7 +399,7 @@ export function AiDock({
       document.removeEventListener('mousedown', onMouseDown);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [trayOpen, capsuleEvent, onDismissCapsuleEvent]);
+  }, []);
 
   // Ctrl+J focuses the Live Capsule; Alt+A expands the connected capabilities deck
   useEffect(() => {
@@ -413,29 +417,65 @@ export function AiDock({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Desktop Gaussian icon magnification (σ ≈ 58px, peak ×1.38) per Spec §2
+  // Desktop Gaussian icon magnification (σ ≈ 58px, peak ×1.38) per Spec §2.
+  // Icon centers are measured once per hover (and after resize) and the scale update is
+  // throttled to one per animation frame, so mouse moves never read layout.
+  const iconCentersRef = useRef<Array<number | null> | null>(null);
+  const pendingPointerXRef = useRef<number | null>(null);
+  const magnifyFrameRef = useRef<number | null>(null);
+
+  const measureIconCenters = useCallback(() => {
+    iconCentersRef.current = iconRefs.current.map((el) => {
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      return rect.left + rect.width / 2;
+    });
+  }, []);
+
+  useEffect(() => {
+    const invalidate = () => {
+      iconCentersRef.current = null;
+    };
+    window.addEventListener('resize', invalidate);
+    return () => {
+      window.removeEventListener('resize', invalidate);
+      if (magnifyFrameRef.current !== null) window.cancelAnimationFrame(magnifyFrameRef.current);
+    };
+  }, []);
+
   const handleIconPointerMove = useCallback(
     (clientX: number) => {
       if (prefersReducedMotion) return;
-      setPointerX(clientX);
-      const next = iconRefs.current.map((el) => {
-        if (!el) return 1;
-        const rect = el.getBoundingClientRect();
-        const center = rect.left + rect.width / 2;
-        const dist = clientX - center;
+      pendingPointerXRef.current = clientX;
+      if (magnifyFrameRef.current !== null) return;
+      magnifyFrameRef.current = window.requestAnimationFrame(() => {
+        magnifyFrameRef.current = null;
+        const pointer = pendingPointerXRef.current;
+        if (pointer === null) return;
+        if (!iconCentersRef.current) measureIconCenters();
         const sigma = 58;
-        const gain = Math.exp(-(dist * dist) / (2 * sigma * sigma));
-        return Number((1 + 0.34 * gain).toFixed(3));
+        const next = (iconCentersRef.current ?? []).map((center) => {
+          if (center === null) return 1;
+          const dist = pointer - center;
+          const gain = Math.exp(-(dist * dist) / (2 * sigma * sigma));
+          return Number((1 + 0.34 * gain).toFixed(3));
+        });
+        while (next.length < 5) next.push(1);
+        setIconScales((prev) => (prev.length === next.length && prev.every((v, i) => v === next[i]) ? prev : next));
       });
-      setIconScales(next);
     },
-    [prefersReducedMotion]
+    [prefersReducedMotion, measureIconCenters]
   );
 
   const resetIconMagnification = useCallback(() => {
-    if (pointerX !== null) setPointerX(null);
-    setIconScales([1, 1, 1, 1, 1]);
-  }, [pointerX]);
+    pendingPointerXRef.current = null;
+    if (magnifyFrameRef.current !== null) {
+      window.cancelAnimationFrame(magnifyFrameRef.current);
+      magnifyFrameRef.current = null;
+    }
+    iconCentersRef.current = null;
+    setIconScales((prev) => (prev.every((v) => v === 1) ? prev : [1, 1, 1, 1, 1]));
+  }, []);
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -543,7 +583,24 @@ export function AiDock({
             ? 'w-full max-w-[min(calc(100vw-24px),620px)]'
             : 'w-full max-w-[min(calc(100vw-24px),540px)]';
 
-  const capsuleBaseClass = `beris-live-capsule ${noBlur ? 'capsule-no-blur' : ''}`;
+  // The shell only needs layout measurement when something that can change its size changes,
+  // not on every keystroke re-render.
+  const shellLayoutKey = [
+    shellWidthClass,
+    trayOpen,
+    Boolean(capsuleEvent),
+    showWorkingIsland,
+    showLiveActivityPill,
+    showSplitBubble,
+    hasText,
+    isRecordingVoice,
+    commandBusy,
+    Boolean(resolvedIntentChip),
+    sourceOpen,
+    capsuleEvent?.id ?? '',
+  ].join('|');
+
+  const capsuleBaseClass =`beris-live-capsule ${noBlur ? 'capsule-no-blur' : ''}`;
 
   const primaryBgTask = synthesizedBgTasks[0] ?? null;
 
@@ -564,6 +621,7 @@ export function AiDock({
       <motion.div
         ref={containerRef}
         layout={!prefersReducedMotion}
+        layoutDependency={shellLayoutKey}
         transition={springTransition}
         data-ai-state={aiState}
         data-capsule-state={capsuleState}
@@ -573,6 +631,7 @@ export function AiDock({
           <motion.button
             type="button"
             layout={!prefersReducedMotion}
+            layoutDependency={shellLayoutKey}
             transition={springTransition}
             onClick={() => setMinimized(false)}
             aria-label={tr('باز کردن نوار هوشمند', 'Expand AI dock')}
@@ -893,7 +952,7 @@ export function AiDock({
                             {tr('منبع', 'Source')}
                           </button>
                           <div className="text-[20px] font-bold text-white tabular-nums">
-                            {formatToman(capsuleEvent.draft.total.amountRial, isEn)}
+                            {formatMoney(capsuleEvent.draft.total.amountRial)}
                           </div>
                         </div>
                       )}
@@ -1110,6 +1169,7 @@ export function AiDock({
             <div className="w-full flex items-center justify-center gap-2">
               <form
                 onSubmit={handleSubmit}
+                onMouseEnter={measureIconCenters}
                 onMouseMove={(e) => handleIconPointerMove(e.clientX)}
                 onMouseLeave={resetIconMagnification}
                 className={`${capsuleBaseClass} flex-1 min-w-0 rounded-full px-1.5 sm:px-2 flex items-center gap-1 sm:gap-1.5 transition-[border-color] duration-200 ${

@@ -22,27 +22,79 @@ export class ConflictHttpError extends Error {
 
 export const createIdempotencyKey = createClientIdempotencyKey;
 
+/** Default network timeout for JSON API calls (ms). */
+export const DEFAULT_API_TIMEOUT_MS = 30_000;
+
+export class ApiTimeoutError extends Error {
+  constructor(message = 'پاسخی از سرور در زمان مقرر دریافت نشد؛ اتصال را بررسی و دوباره تلاش کنید.') {
+    super(message);
+    this.name = 'ApiTimeoutError';
+  }
+}
+
+/**
+ * Combine an optional caller signal with a timeout. A caller abort is propagated
+ * unchanged (callers can keep ignoring their own AbortError); a timeout surfaces
+ * as ApiTimeoutError.
+ */
+async function runWithTimeout<T>(
+  callerSignal: AbortSignal | undefined,
+  timeoutMs: number,
+  run: (signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort(callerSignal.reason);
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : undefined;
+  try {
+    return await run(controller.signal);
+  } catch (err) {
+    if (timedOut && !callerSignal?.aborted) {
+      throw new ApiTimeoutError();
+    }
+    throw err;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
+  }
+}
+
 export interface FetchApiJsonOptions {
   url: string;
   token: string | null;
   signal?: AbortSignal;
+  /** Overrides DEFAULT_API_TIMEOUT_MS; 0 disables the timeout. */
+  timeoutMs?: number;
 }
 
 export async function fetchApiJson<T = Record<string, unknown>>({
   url,
   token,
   signal,
+  timeoutMs = DEFAULT_API_TIMEOUT_MS,
 }: FetchApiJsonOptions): Promise<T> {
   const headers: Record<string, string> = {};
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const res = await fetch(url, {
-    method: 'GET',
-    headers,
-    signal,
+  return runWithTimeout(signal, timeoutMs, async (combinedSignal) => {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers,
+      signal: combinedSignal,
+    });
+    return safeReadJson<T>(res, 'دریافت اطلاعات انجام نشد');
   });
-  return safeReadJson<T>(res, 'دریافت اطلاعات انجام نشد');
 }
 
 export interface MutateApiJsonOptions {
@@ -52,6 +104,9 @@ export interface MutateApiJsonOptions {
   body?: unknown;
   expectedVersion?: number;
   idempotencyKey?: string;
+  signal?: AbortSignal;
+  /** Overrides DEFAULT_API_TIMEOUT_MS; 0 disables the timeout. */
+  timeoutMs?: number;
 }
 
 export async function mutateApiJson<T = Record<string, unknown>>({
@@ -61,6 +116,8 @@ export async function mutateApiJson<T = Record<string, unknown>>({
   body,
   expectedVersion,
   idempotencyKey,
+  signal,
+  timeoutMs = DEFAULT_API_TIMEOUT_MS,
 }: MutateApiJsonOptions): Promise<T> {
   const payload =
     body && typeof body === 'object' && expectedVersion !== undefined
@@ -77,22 +134,45 @@ export async function mutateApiJson<T = Record<string, unknown>>({
     headers['Idempotency-Key'] = idempotencyKey;
   }
 
-  const res = await fetch(url, {
-    method,
-    headers,
-    body: payload !== undefined ? JSON.stringify(payload) : undefined,
+  return runWithTimeout(signal, timeoutMs, async (combinedSignal) => {
+    const res = await fetch(url, {
+      method,
+      headers,
+      body: payload !== undefined ? JSON.stringify(payload) : undefined,
+      signal: combinedSignal,
+    });
+
+    if (res.status === 409) {
+      const data = await res.json().catch(() => ({}));
+      throw new ConflictHttpError(
+        data.error || 'تضاد نسخه (Sync Conflict)',
+        data.serverVersion,
+        data.serverRecord
+      );
+    }
+
+    return safeReadJson<T>(res, 'عملیات انجام نشد');
   });
+}
 
-  if (res.status === 409) {
-    const data = await res.json().catch(() => ({}));
-    throw new ConflictHttpError(
-      data.error || 'تضاد نسخه (Sync Conflict)',
-      data.serverVersion,
-      data.serverRecord
-    );
+/** Max transient replay failures before a queued mutation is moved to the failed list. */
+export const MAX_OFFLINE_REPLAY_RETRIES = 5;
+
+/**
+ * 4xx responses (except 401 session expiry, 408 timeout, 409 conflict, 429 rate limit)
+ * will never succeed on replay.
+ */
+function isPermanentReplayFailure(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 401 && status !== 408 && status !== 409 && status !== 429;
+}
+
+async function readReplayErrorMessage(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = (await res.json()) as { error?: unknown };
+    return typeof data?.error === 'string' && data.error ? data.error : fallback;
+  } catch {
+    return fallback;
   }
-
-  return safeReadJson<T>(res, 'عملیات انجام نشد');
 }
 
 export interface FlushOfflineQueueOptions {
@@ -152,8 +232,46 @@ export async function flushOfflineMutationQueue({
         );
         const remaining = clearOfflineQueueItem(item.id, scope);
         onConflictItem?.(conflicts, remaining.length);
+      } else if (isPermanentReplayFailure(res.status)) {
+        // Never retried: surface it to the user in the conflicts/failed list.
+        const errorMessage = await readReplayErrorMessage(
+          res,
+          `ارسال تغییر آفلاین توسط سرور رد شد (کد ${res.status}).`
+        );
+        const conflicts = recordSyncConflict(
+          {
+            mutation: item,
+            errorMessage,
+            kind: 'failed',
+            httpStatus: res.status,
+            detectedAt: new Date().toISOString(),
+          },
+          scope
+        );
+        const remaining = clearOfflineQueueItem(item.id, scope);
+        onConflictItem?.(conflicts, remaining.length);
       } else {
-        incrementOfflineRetry(item.id, scope);
+        // Transient failure (5xx/408/429/401): keep order by stopping here.
+        const updated = incrementOfflineRetry(item.id, scope).find((q) => q.id === item.id);
+        if ((updated?.retries ?? 0) >= MAX_OFFLINE_REPLAY_RETRIES) {
+          const errorMessage = await readReplayErrorMessage(
+            res,
+            `ارسال تغییر آفلاین پس از ${MAX_OFFLINE_REPLAY_RETRIES} تلاش ناموفق ماند (کد ${res.status}).`
+          );
+          const conflicts = recordSyncConflict(
+            {
+              mutation: updated ?? item,
+              errorMessage,
+              kind: 'failed',
+              httpStatus: res.status,
+              detectedAt: new Date().toISOString(),
+            },
+            scope
+          );
+          const remaining = clearOfflineQueueItem(item.id, scope);
+          onConflictItem?.(conflicts, remaining.length);
+        }
+        break;
       }
     } catch {
       break;

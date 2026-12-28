@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   BarChart3,
@@ -43,7 +43,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { computeLiquiditySummary, computePartyBalances } from './engine/accounting.ts';
+import { buildLedgerAggregate, computeLiquiditySummary, computePartyBalance } from './engine/accounting.ts';
 import { todayIsoDate } from './engine/jalali.ts';
 import { formatToman } from './engine/money.ts';
 import {
@@ -76,12 +76,6 @@ import {
   QuickActionModal,
   type QuickModalKind,
 } from './components/ModalsAndPanels.tsx';
-import type {
-  AdvisorConversationTurn,
-  AdvisorPersonalMemory,
-  AdvisorSuggestedAction,
-  PersistedAdvisorConversation,
-} from './components/AiAdvisorDrawer.tsx';
 import type { AgentDraftPreview } from './components/AssistantWorkspaceView.tsx';
 import { OsShellLayout, type OsPillarId } from './components/OsShellLayout.tsx';
 import { QuickCreateMenu } from './components/QuickCreateMenu.tsx';
@@ -100,9 +94,6 @@ const AccountantView = lazy(() =>
 );
 const ApprovalInboxView = lazy(() =>
   import('./components/ApprovalInboxView.tsx').then((m) => ({ default: m.ApprovalInboxView }))
-);
-const AiAdvisorDrawer = lazy(() =>
-  import('./components/AiAdvisorDrawer.tsx').then((m) => ({ default: m.AiAdvisorDrawer }))
 );
 const AnalyticsCenterView = lazy(() =>
   import('./components/AnalyticsCenterView.tsx').then((m) => ({ default: m.AnalyticsCenterView }))
@@ -196,6 +187,59 @@ function ViewFallbackSkeleton() {
     </div>
   );
 }
+
+type HandoffOperation = 'accept' | 'complete' | 'reject' | 'return' | 'cancel' | 'start';
+
+/** Work-center handoff lifecycle: target stage -> server operation endpoint. */
+function handoffOperationForStage(nextStage: string): HandoffOperation {
+  return nextStage === 'approved'
+    ? 'accept'
+    : nextStage === 'posted'
+      ? 'complete'
+      : nextStage === 'disputed'
+        ? 'reject'
+        : nextStage === 'needs_review'
+          ? 'return'
+          : nextStage === 'reversed'
+            ? 'cancel'
+            : 'start';
+}
+
+function handoffPayloadForOperation(
+  op: HandoffOperation,
+  reasons: { reject: string; return: string }
+): Record<string, string> {
+  return op === 'reject'
+    ? { reason: reasons.reject }
+    : op === 'return'
+      ? { reason: reasons.return }
+      : op === 'cancel'
+        ? { reason: 'لغو تحویل کار' }
+        : {};
+}
+
+/**
+ * Keeps a lazily loaded overlay mounted after its first opening (so internal state
+ * and exit animations survive) without downloading/rendering it before first use.
+ */
+function useMountAfterFirstOpen(open: boolean): boolean {
+  const [everOpened, setEverOpened] = useState(open);
+  if (open && !everOpened) setEverOpened(true);
+  return open || everOpened;
+}
+
+const EMPTY_ENABLED_MODULES: EnabledModule[] = [];
+const EMPTY_PERMISSIONS: string[] = [];
+
+function scheduleIdle(callback: () => void): void {
+  const w = typeof window !== 'undefined' ? (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }) : undefined;
+  if (w?.requestIdleCallback) {
+    w.requestIdleCallback(callback, { timeout: 2000 });
+  } else {
+    setTimeout(callback, 200);
+  }
+}
+
 import { HttpJsonError, safeReadJson } from './lib/http.ts';
 import {
   createIdempotencyKey,
@@ -204,6 +248,7 @@ import {
 } from './lib/apiClient.ts';
 import { prepareUploadDocumentDataUrl } from './lib/imageUpload.ts';
 import {
+  clearWorkspaceCache,
   dismissSyncConflict,
   enqueueOfflineMutation,
   getOfflineQueue,
@@ -312,7 +357,6 @@ export default function App() {
     reason?: string;
   }>({ mode: 'online', model: 'gemini-helium', fallbackUsed: false });
   const [assistantBusy, setAssistantBusy] = useState(false);
-  const [advisorOpen, setAdvisorOpen] = useState(false);
   const [draftSheetOpen, setDraftSheetOpen] = useState(false);
   const [draftPreview, setDraftPreview] = useState<AssistantDraftPreview | null>(null);
   const [clarifyingQ, setClarifyingQ] = useState<string | null>(null);
@@ -353,6 +397,8 @@ export default function App() {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const speechHandleRef = useRef<BrowserSpeechHandle | null>(null);
   const recentRiskyApprovalsRef = useRef<number[]>([]);
+  // Mirror of the ref for rendering: children (ApprovalInboxView) must see updates.
+  const [recentRiskyApprovals, setRecentRiskyApprovals] = useState<number[]>([]);
 
   const activeLang = workspace?.business.settings.language ?? 'fa';
   const activeCurrency = workspace?.business.settings.currencyDisplay ?? 'toman';
@@ -407,22 +453,118 @@ export default function App() {
     };
   }, []);
 
-  const showToast = useCallback((message: string, undoInvoiceId?: string) => {
-    setToast({ message, undoInvoiceId });
-    setTimeout(() => {
-      setToast((prev) => (prev?.message === message ? null : prev));
-    }, 6000);
+  const toastTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
   }, []);
 
-  const fetchWorkspace = useCallback(async (authToken: string) => {
-    const res = await fetch('/api/workspace', {
-      headers: { Authorization: `Bearer ${authToken}` },
-    });
-    const snap = await safeReadJson<WorkspaceSnapshot>(res, 'خطا در بارگذاری اطلاعات کسب‌وکار');
-    setWorkspace(snap);
-    saveWorkspaceCache(snap.business.id, snap);
-    return snap;
+  const showToast = useCallback((message: string, undoInvoiceId?: string) => {
+    setToast({ message, undoInvoiceId });
+    const timer = setTimeout(() => {
+      toastTimersRef.current.delete(timer);
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 6000);
+    toastTimersRef.current.add(timer);
   }, []);
+
+  // Authenticated session mirrored in a ref so async callbacks always see the live
+  // session (token + user) rather than a stale closure.
+  const sessionRef = useRef<{ token: string; user: UserAccount } | null>(null);
+
+  // Workspace refresh sequencing: only the most recently issued request may apply
+  // its snapshot; refreshes requested while one is in flight are coalesced into a
+  // single follow-up request (so a mutation's effect is never missed).
+  const workspaceSyncRef = useRef<{
+    seq: number;
+    token: string | null;
+    inFlight: Promise<WorkspaceSnapshot> | null;
+    queued: { token: string; promise: Promise<WorkspaceSnapshot> } | null;
+  }>({ seq: 0, token: null, inFlight: null, queued: null });
+
+  // Cache writes run off the critical path (idle time); last write wins.
+  const pendingCacheWriteRef = useRef<{ scope: OfflineScope; snapshot: WorkspaceSnapshot } | null>(null);
+  const cacheWriteScheduledRef = useRef(false);
+  const scheduleWorkspaceCacheWrite = useCallback((scope: OfflineScope, snapshot: WorkspaceSnapshot) => {
+    pendingCacheWriteRef.current = { scope, snapshot };
+    if (cacheWriteScheduledRef.current) return;
+    cacheWriteScheduledRef.current = true;
+    scheduleIdle(() => {
+      cacheWriteScheduledRef.current = false;
+      const pending = pendingCacheWriteRef.current;
+      pendingCacheWriteRef.current = null;
+      const session = sessionRef.current;
+      // Drop writes for a session that ended/switched in the meantime.
+      if (!pending || !session || session.user.id !== pending.scope.userId) return;
+      saveWorkspaceCache(pending.scope, pending.snapshot);
+    });
+  }, []);
+
+  const applySession = useCallback((nextToken: string, nextUser: UserAccount) => {
+    const previous = sessionRef.current?.user;
+    if (previous && (previous.id !== nextUser.id || previous.businessId !== nextUser.businessId)) {
+      // User switch: never leave the previous user's snapshot on the device.
+      clearWorkspaceCache({ businessId: previous.businessId, userId: previous.id });
+      pendingCacheWriteRef.current = null;
+    }
+    sessionRef.current = { token: nextToken, user: nextUser };
+    setToken(nextToken);
+    setCurrentUser(nextUser);
+  }, []);
+
+  const fetchWorkspace = useCallback(
+    (authToken: string): Promise<WorkspaceSnapshot> => {
+      const sync = workspaceSyncRef.current;
+      const start = (): Promise<WorkspaceSnapshot> => {
+        // Requests for a token that is no longer the live session never take a
+        // sequence number, so they can neither apply nor supersede live requests.
+        const requestId = sessionRef.current?.token === authToken ? ++sync.seq : -1;
+        const request = (async () => {
+          const res = await fetch('/api/workspace', {
+            headers: { Authorization: `Bearer ${authToken}` },
+          });
+          const snap = await safeReadJson<WorkspaceSnapshot>(res, 'خطا در بارگذاری اطلاعات کسب‌وکار');
+          // Apply only the latest response for the live session token.
+          if (requestId === sync.seq && sessionRef.current?.token === authToken) {
+            setWorkspace(snap);
+            const user = sessionRef.current.user;
+            scheduleWorkspaceCacheWrite({ businessId: snap.business.id, userId: user.id }, snap);
+          }
+          return snap;
+        })();
+        sync.token = authToken;
+        sync.inFlight = request;
+        const clear = () => {
+          if (sync.inFlight === request) sync.inFlight = null;
+        };
+        request.then(clear, clear);
+        return request;
+      };
+
+      if (sync.queued?.token === authToken) {
+        // A follow-up refresh is already scheduled after the in-flight one.
+        return sync.queued.promise;
+      }
+      if (sync.inFlight && sync.token === authToken) {
+        const queued = {
+          token: authToken,
+          promise: sync.inFlight
+            .catch(() => undefined)
+            .then(() => {
+              if (sync.queued === queued) sync.queued = null;
+              return start();
+            }),
+        };
+        sync.queued = queued;
+        return queued.promise;
+      }
+      return start();
+    },
+    [scheduleWorkspaceCacheWrite]
+  );
 
   const fetchUserNotifications = useCallback(async (authToken: string): Promise<WorkNotification[]> => {
     const res = await fetch('/api/work-center/notifications', {
@@ -527,22 +669,33 @@ export default function App() {
           return;
         }
         const data = await safeReadJson<{ token: string; user: UserAccount }>(res, 'ورود ناموفق');
-        setToken(data.token);
-        setCurrentUser(data.user);
+        applySession(data.token, data.user);
         setLoginRequiredBiz(null);
         await fetchWorkspace(data.token);
       } catch (err) {
-        const cached = loadWorkspaceCache<WorkspaceSnapshot>(businessId);
-        if (cached) {
-          setWorkspace(cached);
+        const message = err instanceof Error ? err.message : 'خطا در اتصال';
+        // The offline cache may only back the CURRENT authenticated session. Never
+        // show another business/user's cached snapshot while token/user still
+        // belong to the previous session (mutations would go to the wrong tenant).
+        const session = sessionRef.current;
+        if (session) {
+          setWorkspace((current) => {
+            if (current && current.business.id === session.user.businessId) return current;
+            return loadWorkspaceCache<WorkspaceSnapshot>({
+              businessId: session.user.businessId,
+              userId: session.user.id,
+            });
+          });
+          setLoginError(message);
+          showToast(message);
         } else {
-          setLoginError(err instanceof Error ? err.message : 'خطا در اتصال');
+          setLoginError(message);
         }
       } finally {
         setLoading(false);
       }
     },
-    [fetchWorkspace]
+    [applySession, fetchWorkspace, showToast]
   );
 
   useEffect(() => {
@@ -727,6 +880,7 @@ export default function App() {
         messageFa: check.reasonFa,
         onProceed: async () => {
           recentRiskyApprovalsRef.current = [...recentRiskyApprovalsRef.current.slice(-10), Date.now()];
+          setRecentRiskyApprovals(recentRiskyApprovalsRef.current);
           await onProceed();
         },
       });
@@ -734,6 +888,7 @@ export default function App() {
     }
     if (isHighRisk) {
       recentRiskyApprovalsRef.current = [...recentRiskyApprovalsRef.current.slice(-10), Date.now()];
+      setRecentRiskyApprovals(recentRiskyApprovalsRef.current);
     }
     await onProceed();
   };
@@ -841,14 +996,17 @@ export default function App() {
       setQueryMsg(parsed.reply);
       setDraftSheetOpen(true);
     } else if (parsed.action === 'query_customer' && parsed.partyId) {
-      const balances = computePartyBalances(
-        workspace.parties,
-        workspace.invoices,
-        workspace.checks,
-        workspace.journalEntries,
-        todayIsoDate()
-      );
-      const target = balances.find((b) => b.partyId === parsed.partyId);
+      const party = workspace.parties.find((p) => p.id === parsed.partyId);
+      const target = party
+        ? computePartyBalance(
+            party,
+            workspace.invoices,
+            workspace.checks,
+            workspace.journalEntries,
+            todayIsoDate(),
+            ledgerAggregate ?? undefined
+          )
+        : undefined;
       setQueryMsg(
         target
           ? `تراز حساب «${target.partyName}»: ${formatToman(Math.abs(target.netReceivableRial))} (${
@@ -1008,39 +1166,6 @@ export default function App() {
     }
   };
 
-  const handleLoadLatestAdvisorConversation = async (): Promise<PersistedAdvisorConversation | null> => {
-    if (!token) return null;
-    const res = await fetch('/api/ai/advisor/conversation/latest', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const data = await safeReadJson<{ conversation: PersistedAdvisorConversation | null }>(
-      res,
-      'بازیابی گفتگوی قبلی ناموفق بود'
-    );
-    return data.conversation;
-  };
-
-  const handleLoadPersonalMemories = async (): Promise<AdvisorPersonalMemory[]> => {
-    if (!token) return [];
-    const res = await fetch('/api/ai/advisor/memories', {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const data = await safeReadJson<{ memories: AdvisorPersonalMemory[] }>(
-      res,
-      'بارگذاری حافظه شخصی ناموفق بود'
-    );
-    return data.memories ?? [];
-  };
-
-  const handleDeletePersonalMemory = async (memoryId: string): Promise<void> => {
-    if (!token) throw new Error('لطفاً ابتدا وارد شوید.');
-    const res = await fetch(`/api/ai/advisor/memories/${encodeURIComponent(memoryId)}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    await safeReadJson<{ deleted: boolean }>(res, 'حذف حافظه ناموفق بود');
-  };
-
   const handleSaveDraftFromAgent = async (draft: AgentDraftPreview, confirmNow: boolean) => {
     const res = await apiMutate(
       '/api/invoices',
@@ -1064,47 +1189,6 @@ export default function App() {
         : i18n.t('پیش‌نویس ذخیره شد ✓', 'Draft saved ✓'),
       confirmNow && draft.docKind === 'invoice' ? res?.invoice?.id : undefined
     );
-  };
-
-  const handleAskAdvisor = async (
-    question: string,
-    history: AdvisorConversationTurn[] = [],
-    request: { conversationId?: string; requestId: string } = { requestId: `req_${Date.now()}` }
-  ) => {
-    if (!token) {
-      throw new Error('لطفاً ابتدا وارد شوید.');
-    }
-    const res = await fetch('/api/ai/advisor', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        question,
-        history: history.slice(-8),
-        conversationId: request.conversationId,
-        requestId: request.requestId,
-        uiContext: {
-          activeWorkspace: activePillar,
-          activeSubTab: activeSubTarget,
-        },
-        providerMode: aiProviderMode,
-      }),
-    });
-    const data = await safeReadJson<{
-      conversationId: string;
-      answer: {
-        providerName: string;
-        reply: string;
-        suggestedActions: AdvisorSuggestedAction[];
-      };
-      aiStatus?: typeof aiStatus;
-    }>(res, 'خطا در دریافت پاسخ دستیار');
-    if (data.aiStatus) {
-      setAiStatus(data.aiStatus);
-    }
-    return { ...data.answer, conversationId: data.conversationId };
   };
 
   const startBrowserSpeechFallback = () => {
@@ -1235,6 +1319,99 @@ export default function App() {
     startBrowserSpeechFallback();
   };
 
+  // ---- Derived values (memoised; hooks must stay above the early returns) ----
+  // Typing in the command/search box re-renders App; none of the work below may
+  // depend on that, so each value is keyed only on the snapshot arrays it reads.
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const prefersReducedMotion = useReducedMotion();
+  const wsJournalEntries = workspace?.journalEntries;
+  const wsInvoices = workspace?.invoices;
+  const wsChecks = workspace?.checks;
+  const wsReviewQueue = workspace?.reviewQueue;
+  const wsWorkPods = workspace?.workPods;
+
+  const ledgerAggregate = useMemo(
+    () => (wsJournalEntries ? buildLedgerAggregate(wsJournalEntries) : null),
+    [wsJournalEntries]
+  );
+
+  const currentLiquidRial = useMemo(
+    () =>
+      wsJournalEntries && wsInvoices && wsChecks && ledgerAggregate
+        ? computeLiquiditySummary(wsJournalEntries, wsInvoices, wsChecks, todayIsoDate(), ledgerAggregate)
+            .totalLiquidRial
+        : 0,
+    [wsJournalEntries, wsInvoices, wsChecks, ledgerAggregate]
+  );
+
+  const workQueueCounts = useMemo(() => {
+    let pendingReviews = 0;
+    for (const r of wsReviewQueue ?? []) if (r.status === 'pending') pendingReviews++;
+    let dueSoonChecks = 0;
+    let bouncedChecks = 0;
+    for (const c of wsChecks ?? []) {
+      if (c.status === 'in_flow' || c.status === 'deposited') dueSoonChecks++;
+      else if (c.status === 'bounced') bouncedChecks++;
+    }
+    let draftInvoices = 0;
+    for (const i of wsInvoices ?? []) if (i.status === 'draft') draftInvoices++;
+    let openApprovalHandoffs = 0;
+    for (const pod of wsWorkPods ?? []) {
+      for (const item of pod.items) {
+        if (
+          item.stage === 'needs_review' ||
+          item.stage === 'handed_off' ||
+          item.stage === 'approved' ||
+          item.stage === 'disputed'
+        ) {
+          openApprovalHandoffs++;
+        }
+      }
+    }
+    return { pendingReviews, dueSoonChecks, bouncedChecks, draftInvoices, openApprovalHandoffs };
+  }, [wsReviewQueue, wsChecks, wsInvoices, wsWorkPods]);
+
+  const unreadNotificationCount = useMemo(
+    () => workNotifications.filter((notification) => !notification.isRead).length,
+    [workNotifications]
+  );
+
+  // Stable provider inputs: WorkspaceProvider memoises its context value on these,
+  // so fresh object literals here would re-render every context consumer.
+  const activeUserId = currentUser?.id;
+  const activeUserName = currentUser?.name;
+  const activeUserRole = currentUser?.role;
+  const activeUserValue = useMemo(
+    () =>
+      activeUserId && activeUserRole
+        ? { id: activeUserId, name: activeUserName ?? '', role: activeUserRole }
+        : null,
+    [activeUserId, activeUserName, activeUserRole]
+  );
+  const orgId = workspace?.business.id;
+  const orgName = workspace?.business.name;
+  const orgTradeSegment = workspace?.business.tradeSegment;
+  const orgDemoUnlocked = workspace?.business.demoUnlocked;
+  const activeOrganizationValue = useMemo(
+    () =>
+      orgId
+        ? { id: orgId, name: orgName ?? '', tradeSegment: orgTradeSegment, demoUnlocked: orgDemoUnlocked }
+        : null,
+    [orgId, orgName, orgTradeSegment, orgDemoUnlocked]
+  );
+  const enabledModules = workspace?.business.settings.enabledModules ?? EMPTY_ENABLED_MODULES;
+  const grantedPermissionList = workspace?.authContext?.permissions ?? EMPTY_PERMISSIONS;
+  const grantedPermissions = useMemo(() => new Set<string>(grantedPermissionList), [grantedPermissionList]);
+
+  // Lazy overlays: mounted on first open only. These keep internal state between
+  // openings (chat history, staged import batch, selected document) and/or play a
+  // GlassSheet exit animation, so they stay mounted once opened.
+  const inlineAiMounted = useMountAfterFirstOpen(inlineAiOpen);
+  const importWizardMounted = useMountAfterFirstOpen(importWizardOpen);
+  const historicalDocumentMounted = useMountAfterFirstOpen(historicalDocumentOpen);
+  const workbookIntelligenceMounted = useMountAfterFirstOpen(workbookIntelligenceOpen);
+  const dailyClosingMounted = useMountAfterFirstOpen(dailyClosingOpen);
+
   // External Read-Only Accountant Share Link view
   if (shareToken) {
     return (
@@ -1289,8 +1466,7 @@ export default function App() {
                     }),
                   });
                   const d = await safeReadJson<{ token: string; user: UserAccount }>(res, 'ورود ناموفق');
-                  setToken(d.token);
-                  setCurrentUser(d.user);
+                  applySession(d.token, d.user);
                   setLoginRequiredBiz(null);
                   await fetchWorkspace(d.token);
                 } catch (err) {
@@ -1314,6 +1490,31 @@ export default function App() {
     );
   }
 
+  // Session could not be established (and no cache belongs to a live session):
+  // show the error with a retry instead of an endless loading skeleton.
+  if (!loading && loginError && (!workspace || !currentUser || !token)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--bg-canvas)]">
+        <div role="alert" className="soft-card w-full max-w-md p-6 space-y-4 text-center">
+          <AlertTriangle className="w-8 h-8 mx-auto text-[var(--status-danger)]" />
+          <h1 className="text-lg font-bold">{i18n.t('ورود به کسب‌وکار انجام نشد', 'Could not open the business')}</h1>
+          <p className="text-sm text-[var(--text-secondary)]">{loginError}</p>
+          <button
+            type="button"
+            onClick={() =>
+              currentUser
+                ? enterDemoSession(currentUser.businessId, currentUser.role)
+                : enterDemoSession('biz_bahar', 'owner')
+            }
+            className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer"
+          >
+            {i18n.t('تلاش دوباره', 'Try again')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (loading || !workspace || !currentUser || !token) {
     return (
       <div className="min-h-screen p-6 max-w-6xl mx-auto space-y-4">
@@ -1327,10 +1528,8 @@ export default function App() {
     );
   }
 
-  const pendingReviewsCount = workspace.reviewQueue.filter((r) => r.status === 'pending').length;
-  const dueSoonChecksCount = workspace.checks.filter(
-    (c) => c.status === 'in_flow' || c.status === 'deposited'
-  ).length;
+  const pendingReviewsCount = workQueueCounts.pendingReviews;
+  const dueSoonChecksCount = workQueueCounts.dueSoonChecks;
 
   const isLtr = i18n.dir === 'ltr';
 
@@ -1338,15 +1537,7 @@ export default function App() {
     activeRoleView ?? workspace.activeUserPolicy?.role ?? userRoleToRoleId(currentUser.role);
   const roleWorkspace = ROLE_WORKSPACES[effectiveRoleId];
   const primaryActionLabel = roleWorkspace.navItems[0]?.primaryActionLabelFa ?? i18n.t('جدید', 'New');
-  const currentLiquidRial = computeLiquiditySummary(
-    workspace.journalEntries,
-    workspace.invoices,
-    workspace.checks,
-    todayIsoDate()
-  ).totalLiquidRial;
-
   const uiMode: UiExperienceMode = workspace.business.settings.uiMode ?? 'pro';
-  const enabledModules = workspace.business.settings.enabledModules ?? [];
   const hrOrAssetsEnabled =
     enabledModules.includes('hr_payroll') || enabledModules.includes('fixed_assets') || effectiveRoleId === 'hr';
 
@@ -1357,23 +1548,11 @@ export default function App() {
     ? `${activePolicyForShift.shift.startTime} تا ${activePolicyForShift.shift.endTime} · ${isInShift ? 'در شیفت' : 'خارج از شیفت'}`
     : 'شیفت آزاد';
 
-  const draftInvoicesCount = workspace.invoices.filter((i) => i.status === 'draft').length;
-  const openApprovalHandoffsCount = (workspace.workPods ?? []).reduce(
-    (sum, pod) =>
-      sum +
-      pod.items.filter(
-        (item) =>
-          item.stage === 'needs_review' ||
-          item.stage === 'handed_off' ||
-          item.stage === 'approved' ||
-          item.stage === 'disputed'
-      ).length,
-    0
-  );
-  const bouncedChecksCount = workspace.checks.filter((c) => c.status === 'bounced').length;
   const approvalBadgeCount =
-    draftInvoicesCount + pendingReviewsCount + openApprovalHandoffsCount + bouncedChecksCount;
-  const unreadNotificationCount = workNotifications.filter((notification) => !notification.isRead).length;
+    workQueueCounts.draftInvoices +
+    pendingReviewsCount +
+    workQueueCounts.openApprovalHandoffs +
+    workQueueCounts.bouncedChecks;
 
   const activePillar: OsPillarId =
     section === 'home'
@@ -1523,19 +1702,81 @@ export default function App() {
     setInlineAiOpen(true);
   };
 
+  // Shared handoff transition for My Desk, Approvals and Work Pods (only the
+  // human-readable reasons and toast differ per surface).
+  const transitionHandoff = async (
+    itemId: string,
+    nextStage: string,
+    reasons: { reject: string; return: string },
+    toastMessage: string
+  ) => {
+    const op = handoffOperationForStage(nextStage);
+    await apiMutate(
+      `/api/work-center/handoffs/${itemId}/${op}`,
+      'POST',
+      handoffPayloadForOperation(op, reasons),
+      'اجرای دستور تحویل کار'
+    );
+    showToast(toastMessage);
+  };
+
+  // Shared by Business > Parties and Finance > Receivables (identical props).
+  const renderPartiesView = (reminderToast: string) => (
+    <PartiesView
+      parties={workspace.parties}
+      invoices={workspace.invoices}
+      checks={workspace.checks}
+      journalEntries={workspace.journalEntries}
+      messages={workspace.messages}
+      paymentPromises={workspace.paymentPromises}
+      products={workspace.products}
+      productSuppliers={workspace.productSuppliers}
+      partyActivities={workspace.partyActivities}
+      initialSelectedPartyId={selectedPartyIdForParties}
+      onClearInitialParty={() => setSelectedPartyIdForParties(null)}
+      searchQuery={deferredSearchQuery}
+      onInspectTrace={(trace) => setDetailItem({ kind: 'trace', trace })}
+      onOpenNewParty={() => setPartyModalState({ open: true, party: null })}
+      onEditParty={(party) => setPartyModalState({ open: true, party })}
+      onOpenProductDetail={(productId) => {
+        setSelectedProductIdForCatalog(productId);
+        navigateTo('business', 'inventory');
+      }}
+      onOpenSettlement={(pid) => {
+        setInitialModalPartyId(pid);
+        setQuickModal('settlement');
+      }}
+      onSendMessage={async (partyId, channel, tone, body) => {
+        await apiMutate('/api/messages', 'POST', { partyId, channel, tone, body }, 'ارسال یادآوری');
+        showToast(reminderToast);
+      }}
+      onMergeDuplicate={async (primaryId, duplicateId) => {
+        await apiMutate('/api/parties/merge', 'POST', { primaryId, duplicateId }, 'ادغام طرف‌حساب تکراری');
+        showToast(i18n.t('پرونده‌های تکراری ادغام شدند ✓', 'Duplicate party merged ✓'));
+      }}
+      onCreatePromise={async (payload) => {
+        await apiMutate('/api/checks/promises', 'POST', payload, 'ثبت قول پرداخت');
+        showToast(i18n.t('قول پرداخت ثبت شد ✓', 'Payment promise recorded ✓'));
+      }}
+      onUpdatePromiseStatus={async (id, status) => {
+        await apiMutate(`/api/checks/promises/${id}/status`, 'POST', { status }, 'تغییر وضعیت قول پرداخت');
+        showToast(i18n.t('وضعیت قول پرداخت به‌روز شد ✓', 'Promise updated ✓'));
+      }}
+      onLogActivity={async (partyId, payload) => {
+        await apiMutate(`/api/parties/${partyId}/activities`, 'POST', payload, 'ثبت تعامل پرونده');
+        showToast(i18n.t('تعامل در پرونده طرف‌حساب ثبت شد ✓', 'Activity logged ✓'));
+      }}
+    />
+  );
+
   return (
     <I18nContext.Provider value={i18n}>
       <MotionConfig reducedMotion="user">
         <WorkspaceProvider
-          activeUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+          activeUser={activeUserValue!}
           activeRoleId={effectiveRoleId}
           canSwitchDemoRole={Boolean(workspace.business.demoUnlocked)}
-          activeOrganization={{
-            id: workspace.business.id,
-            name: workspace.business.name,
-            tradeSegment: workspace.business.tradeSegment,
-            demoUnlocked: workspace.business.demoUnlocked,
-          }}
+          activeOrganization={activeOrganizationValue!}
           warehouses={workspace.warehouses}
           enabledModules={enabledModules}
           authContext={workspace.authContext}
@@ -1594,7 +1835,7 @@ export default function App() {
           }}
           liveActivity={toast}
           capsuleEvent={capsuleEvent}
-          grantedPermissions={new Set(workspace.authContext?.permissions ?? [])}
+          grantedPermissions={grantedPermissions}
           onCapsuleAction={(event, actionId) => {
             setCapsuleEvent(null);
             if (actionId === 'open_review') {
@@ -1661,10 +1902,14 @@ export default function App() {
             <AnimatePresence mode="wait">
               <motion.div
                 key={`${activePillar}-${workflowTab}-${commandTab}-${financeSubTab}`}
-                initial={{ opacity: 0, y: 8 }}
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.2 }}
+                exit={
+                  prefersReducedMotion
+                    ? { opacity: 0, transition: { duration: 0 } }
+                    : { opacity: 0, y: -6, transition: { duration: 0.12, ease: 'easeIn' } }
+                }
+                transition={{ duration: prefersReducedMotion ? 0 : 0.2, ease: 'easeOut' }}
               >
                 {/* 1. HUB: HOME (Today Pulse) */}
                 {activePillar === 'home' && (
@@ -1791,35 +2036,14 @@ export default function App() {
                         currentUserName={currentUser.name}
                         activeRoleId={effectiveRoleId}
                         onOpenDailyClosing={() => setDailyClosingOpen(true)}
-                        onTransitionHandoff={async (itemId, nextStage) => {
-                          const op =
-                            nextStage === 'approved'
-                              ? 'accept'
-                              : nextStage === 'posted'
-                                ? 'complete'
-                                : nextStage === 'disputed'
-                                  ? 'reject'
-                                  : nextStage === 'needs_review'
-                                    ? 'return'
-                                    : nextStage === 'reversed'
-                                      ? 'cancel'
-                                      : 'start';
-                          const payload =
-                            op === 'reject'
-                              ? { reason: 'اعلام مغایرت از میز کار' }
-                              : op === 'return'
-                                ? { reason: 'برگشت برای بازبینی مجدد' }
-                                : op === 'cancel'
-                                  ? { reason: 'لغو تحویل کار' }
-                                  : {};
-                          await apiMutate(
-                            `/api/work-center/handoffs/${itemId}/${op}`,
-                            'POST',
-                            payload,
-                            'اجرای دستور تحویل کار'
-                          );
-                          showToast(i18n.t('وضعیت ارجاع به‌روز شد ✓', 'Handoff updated ✓'));
-                        }}
+                        onTransitionHandoff={(itemId, nextStage) =>
+                          transitionHandoff(
+                            itemId,
+                            nextStage,
+                            { reject: 'اعلام مغایرت از میز کار', return: 'برگشت برای بازبینی مجدد' },
+                            i18n.t('وضعیت ارجاع به‌روز شد ✓', 'Handoff updated ✓')
+                          )
+                        }
                         onTransitionTask={async (taskId, nextStatus, reason) => {
                           await apiMutate(
                             `/api/work-center/tasks/${taskId}/status`,
@@ -1865,38 +2089,17 @@ export default function App() {
                       <ApprovalInboxView
                         workspace={workspace}
                         activeRoleId={effectiveRoleId}
-                        recentApprovalTimestampsMs={recentRiskyApprovalsRef.current}
+                        recentApprovalTimestampsMs={recentRiskyApprovals}
                         onConfirmDraft={handleConfirmDraft}
                         onDiscardDraft={handleDiscardDraft}
-                        onTransitionHandoff={async (itemId, nextStage) => {
-                          const op =
-                            nextStage === 'approved'
-                              ? 'accept'
-                              : nextStage === 'posted'
-                                ? 'complete'
-                                : nextStage === 'disputed'
-                                  ? 'reject'
-                                  : nextStage === 'needs_review'
-                                    ? 'return'
-                                    : nextStage === 'reversed'
-                                      ? 'cancel'
-                                      : 'start';
-                          const payload =
-                            op === 'reject'
-                              ? { reason: 'رد شده در صندوق تأییدها' }
-                              : op === 'return'
-                                ? { reason: 'برگشت برای اصلاح' }
-                                : op === 'cancel'
-                                  ? { reason: 'لغو تحویل کار' }
-                                  : {};
-                          await apiMutate(
-                            `/api/work-center/handoffs/${itemId}/${op}`,
-                            'POST',
-                            payload,
-                            'اجرای دستور تحویل کار'
-                          );
-                          showToast(i18n.t('وضعیت ارجاع به‌روز شد ✓', 'Handoff updated ✓'));
-                        }}
+                        onTransitionHandoff={(itemId, nextStage) =>
+                          transitionHandoff(
+                            itemId,
+                            nextStage,
+                            { reject: 'رد شده در صندوق تأییدها', return: 'برگشت برای اصلاح' },
+                            i18n.t('وضعیت ارجاع به‌روز شد ✓', 'Handoff updated ✓')
+                          )
+                        }
                         onOpenOcrReview={() => navigateTo('business', 'review')}
                         onOpenPods={() => navigateTo('business', 'pods')}
                         onOpenChecks={() => navigateTo('finance', 'checks')}
@@ -1927,35 +2130,14 @@ export default function App() {
                           await apiMutate(`/api/os/pods/${podId}/handoffs`, 'POST', payload, 'ثبت ارجاع غرفه همکاری');
                           showToast('ارجاع جدید در غرفه ثبت شد ✓');
                         }}
-                        onTransitionHandoff={async (itemId, nextStage) => {
-                          const op =
-                            nextStage === 'approved'
-                              ? 'accept'
-                              : nextStage === 'posted'
-                                ? 'complete'
-                                : nextStage === 'disputed'
-                                  ? 'reject'
-                                  : nextStage === 'needs_review'
-                                    ? 'return'
-                                    : nextStage === 'reversed'
-                                      ? 'cancel'
-                                      : 'start';
-                          const payload =
-                            op === 'reject'
-                              ? { reason: 'اعلام مغایرت در برد همکاری' }
-                              : op === 'return'
-                                ? { reason: 'برگشت برای بررسی مجدد' }
-                                : op === 'cancel'
-                                  ? { reason: 'لغو تحویل کار' }
-                                  : {};
-                          await apiMutate(
-                            `/api/work-center/handoffs/${itemId}/${op}`,
-                            'POST',
-                            payload,
-                            'اجرای دستور تحویل کار'
-                          );
-                          showToast('وضعیت ارجاع به‌روز شد ✓');
-                        }}
+                        onTransitionHandoff={(itemId, nextStage) =>
+                          transitionHandoff(
+                            itemId,
+                            nextStage,
+                            { reject: 'اعلام مغایرت در برد همکاری', return: 'برگشت برای بررسی مجدد' },
+                            'وضعیت ارجاع به‌روز شد ✓'
+                          )
+                        }
                         onAddPodNote={async (podId, noteFa) => {
                           await apiMutate(`/api/os/pods/${podId}/notes`, 'POST', { noteFa }, 'سنجاق یادداشت غرفه');
                           showToast('یادداشت در غرفه سنجاق شد ✓');
@@ -2095,7 +2277,7 @@ export default function App() {
                         <InvoicesListView
                           mode={workflowTab}
                           workspace={workspace}
-                          searchQuery={searchQuery}
+                          searchQuery={deferredSearchQuery}
                           onCreateInvoice={() => setQuickModal(workflowTab === 'sales' ? 'sale' : 'purchase')}
                           onCreateReturn={() => setQuickModal(workflowTab === 'sales' ? 'sale_return' : 'purchase_return')}
                           onCreateExpense={() => setQuickModal('expense')}
@@ -2119,7 +2301,7 @@ export default function App() {
                         workspace={workspace}
                         token={token}
                         activeRoleId={effectiveRoleId}
-                        searchQuery={searchQuery}
+                        searchQuery={deferredSearchQuery}
                         initialSelectedProductId={selectedProductIdForCatalog}
                         onClearInitialProduct={() => setSelectedProductIdForCatalog(null)}
                         onOrderRestock={() => setQuickModal('purchase')}
@@ -2188,51 +2370,7 @@ export default function App() {
                     )}
 
                     {section === 'business' && workflowTab === 'parties' && (
-                      <PartiesView
-                        parties={workspace.parties}
-                        invoices={workspace.invoices}
-                        checks={workspace.checks}
-                        journalEntries={workspace.journalEntries}
-                        messages={workspace.messages}
-                        paymentPromises={workspace.paymentPromises}
-                        products={workspace.products}
-                        productSuppliers={workspace.productSuppliers}
-                        partyActivities={workspace.partyActivities}
-                        initialSelectedPartyId={selectedPartyIdForParties}
-                        onClearInitialParty={() => setSelectedPartyIdForParties(null)}
-                        searchQuery={searchQuery}
-                        onInspectTrace={(trace) => setDetailItem({ kind: 'trace', trace })}
-                        onOpenNewParty={() => setPartyModalState({ open: true, party: null })}
-                        onEditParty={(party) => setPartyModalState({ open: true, party })}
-                        onOpenProductDetail={(productId) => {
-                          setSelectedProductIdForCatalog(productId);
-                          navigateTo('business', 'inventory');
-                        }}
-                        onOpenSettlement={(pid) => {
-                          setInitialModalPartyId(pid);
-                          setQuickModal('settlement');
-                        }}
-                        onSendMessage={async (partyId, channel, tone, body) => {
-                          await apiMutate('/api/messages', 'POST', { partyId, channel, tone, body }, 'ارسال یادآوری');
-                          showToast(i18n.t('پیام یادآوری با موفقیت ثبت شد ✓', 'Reminder logged ✓'));
-                        }}
-                        onMergeDuplicate={async (primaryId, duplicateId) => {
-                          await apiMutate('/api/parties/merge', 'POST', { primaryId, duplicateId }, 'ادغام طرف‌حساب تکراری');
-                          showToast(i18n.t('پرونده‌های تکراری ادغام شدند ✓', 'Duplicate party merged ✓'));
-                        }}
-                        onCreatePromise={async (payload) => {
-                          await apiMutate('/api/checks/promises', 'POST', payload, 'ثبت قول پرداخت');
-                          showToast(i18n.t('قول پرداخت ثبت شد ✓', 'Payment promise recorded ✓'));
-                        }}
-                        onUpdatePromiseStatus={async (id, status) => {
-                          await apiMutate(`/api/checks/promises/${id}/status`, 'POST', { status }, 'تغییر وضعیت قول پرداخت');
-                          showToast(i18n.t('وضعیت قول پرداخت به‌روز شد ✓', 'Promise updated ✓'));
-                        }}
-                        onLogActivity={async (partyId, payload) => {
-                          await apiMutate(`/api/parties/${partyId}/activities`, 'POST', payload, 'ثبت تعامل پرونده');
-                          showToast(i18n.t('تعامل در پرونده طرف‌حساب ثبت شد ✓', 'Activity logged ✓'));
-                        }}
-                      />
+                      renderPartiesView(i18n.t('پیام یادآوری با موفقیت ثبت شد ✓', 'Reminder logged ✓'))
                     )}
 
                     {section === 'finance' && (
@@ -2242,7 +2380,7 @@ export default function App() {
                       <ChecksView
                         checks={workspace.checks}
                         parties={workspace.parties}
-                        searchQuery={searchQuery}
+                        searchQuery={deferredSearchQuery}
                         onSelectCheck={(check) => setDetailItem({ kind: 'check', check })}
                         onChangeStatus={async (checkId, nextStatus, endorsedToPartyId) => {
                           const existing = workspace.checks.find((c) => c.id === checkId);
@@ -2269,51 +2407,7 @@ export default function App() {
                     )}
 
                     {financeSubTab === 'receivables' && (
-                      <PartiesView
-                        parties={workspace.parties}
-                        invoices={workspace.invoices}
-                        checks={workspace.checks}
-                        journalEntries={workspace.journalEntries}
-                        messages={workspace.messages}
-                        paymentPromises={workspace.paymentPromises}
-                        products={workspace.products}
-                        productSuppliers={workspace.productSuppliers}
-                        partyActivities={workspace.partyActivities}
-                        initialSelectedPartyId={selectedPartyIdForParties}
-                        onClearInitialParty={() => setSelectedPartyIdForParties(null)}
-                        searchQuery={searchQuery}
-                        onInspectTrace={(trace) => setDetailItem({ kind: 'trace', trace })}
-                        onOpenNewParty={() => setPartyModalState({ open: true, party: null })}
-                        onEditParty={(party) => setPartyModalState({ open: true, party })}
-                        onOpenProductDetail={(productId) => {
-                          setSelectedProductIdForCatalog(productId);
-                          navigateTo('business', 'inventory');
-                        }}
-                        onOpenSettlement={(pid) => {
-                          setInitialModalPartyId(pid);
-                          setQuickModal('settlement');
-                        }}
-                        onSendMessage={async (partyId, channel, tone, body) => {
-                          await apiMutate('/api/messages', 'POST', { partyId, channel, tone, body }, 'ارسال یادآوری');
-                          showToast('پیام یادآوری با موفقیت ثبت شد ✓');
-                        }}
-                        onMergeDuplicate={async (primaryId, duplicateId) => {
-                          await apiMutate('/api/parties/merge', 'POST', { primaryId, duplicateId }, 'ادغام طرف‌حساب تکراری');
-                          showToast(i18n.t('پرونده‌های تکراری ادغام شدند ✓', 'Duplicate party merged ✓'));
-                        }}
-                        onCreatePromise={async (payload) => {
-                          await apiMutate('/api/checks/promises', 'POST', payload, 'ثبت قول پرداخت');
-                          showToast(i18n.t('قول پرداخت ثبت شد ✓', 'Payment promise recorded ✓'));
-                        }}
-                        onUpdatePromiseStatus={async (id, status) => {
-                          await apiMutate(`/api/checks/promises/${id}/status`, 'POST', { status }, 'تغییر وضعیت قول پرداخت');
-                          showToast(i18n.t('وضعیت قول پرداخت به‌روز شد ✓', 'Promise updated ✓'));
-                        }}
-                        onLogActivity={async (partyId, payload) => {
-                          await apiMutate(`/api/parties/${partyId}/activities`, 'POST', payload, 'ثبت تعامل پرونده');
-                          showToast(i18n.t('تعامل در پرونده طرف‌حساب ثبت شد ✓', 'Activity logged ✓'));
-                        }}
-                      />
+                      renderPartiesView('پیام یادآوری با موفقیت ثبت شد ✓')
                     )}
 
                     {financeSubTab === 'accountant' && (
@@ -2534,8 +2628,7 @@ export default function App() {
                               body: JSON.stringify(payload),
                             });
                             const d = await safeReadJson<{ token: string; user: UserAccount }>(res, 'خطا در ایجاد کسب‌وکار');
-                            setToken(d.token);
-                            setCurrentUser(d.user);
+                            applySession(d.token, d.user);
                             await fetchWorkspace(d.token);
                             navigateTo('home');
                             showToast('کسب‌وکار جدید آماده است ✓');
@@ -2594,6 +2687,7 @@ export default function App() {
         </OsShellLayout>
 
         <Suspense fallback={null}>
+          {inlineAiMounted && (
           <AiInlineConversationPanel
             open={inlineAiOpen}
             queuedQuestion={pendingInlineQuestion}
@@ -2626,6 +2720,7 @@ export default function App() {
             }}
             onClose={() => setInlineAiOpen(false)}
           />
+          )}
         </Suspense>
 
                 {/* ONE-TAP VERTICAL SOURCE-TRACE TIMELINE SHEET */}
@@ -2911,40 +3006,6 @@ export default function App() {
             </div>
           )}
 
-          {/* Quick Advisor Drawer (legacy trigger compatibility) */}
-          <Suspense fallback={null}>
-            <AiAdvisorDrawer
-              open={advisorOpen}
-              workspace={workspace}
-              onClose={() => setAdvisorOpen(false)}
-              onAskAdvisor={handleAskAdvisor}
-              onLoadLatestConversation={handleLoadLatestAdvisorConversation}
-              onLoadPersonalMemories={handleLoadPersonalMemories}
-              onDeletePersonalMemory={handleDeletePersonalMemory}
-              onRunCommand={handleRunCommand}
-              onNavigate={(targetSection, targetSubTab) => {
-                if (targetSection === 'business') navigateTo('business', targetSubTab ?? 'sales');
-                else if (targetSection === 'finance') navigateTo('finance', targetSubTab ?? 'checks');
-                else if (targetSection === 'analytics') navigateTo('analytics', targetSubTab ?? 'overview');
-                else if (targetSection === 'assistant') navigateTo('assistant');
-                else if (targetSection === 'settings') navigateTo('settings', targetSubTab);
-                else navigateTo('home');
-              }}
-              onOpenQuickAction={(type) => {
-                if (type === 'party') {
-                  setPartyModalState({ open: true, party: null });
-                } else if (type === 'product') {
-                  setProductModalState({ open: true, product: null });
-                } else {
-                  setCheckPrefill(null);
-                  setInitialModalPartyId(undefined);
-                  setQuickModal(type);
-                }
-              }}
-              onApplyUserPolicy={handleApplyUserPolicy}
-            />
-          </Suspense>
-
           {/* AI Command Draft Bottom Sheet */}
           <CommandDraftSheet
             open={draftSheetOpen}
@@ -2986,6 +3047,7 @@ export default function App() {
 
           {/* Moment 7: Daily Closing Brief Sheet */}
           <Suspense fallback={null}>
+            {dailyClosingMounted && (
             <DailyClosingSheet
               open={dailyClosingOpen}
               onClose={() => setDailyClosingOpen(false)}
@@ -3000,6 +3062,7 @@ export default function App() {
               }}
               onToast={(msg) => showToast(msg)}
             />
+            )}
           </Suspense>
 
           {/* Quick Action Modals */}
@@ -3047,6 +3110,7 @@ export default function App() {
 
           {/* Global Command Palette (Ctrl+K) */}
           <Suspense fallback={null}>
+            {commandPaletteOpen && (
             <CommandPaletteModal
               open={commandPaletteOpen}
               workspace={workspace}
@@ -3068,6 +3132,7 @@ export default function App() {
               onFilterSearch={(q) => setSearchQuery(q)}
               onApplyUserPolicy={handleApplyUserPolicy}
             />
+            )}
           </Suspense>
 
           {/* Approval Fatigue Guardrail Confirmation Modal */}
@@ -3105,6 +3170,7 @@ export default function App() {
 
           {/* Full Product Catalog Modal (Create / Edit) */}
           <Suspense fallback={null}>
+            {productModalState.open && (
             <ProductFormModal
               open={productModalState.open}
               product={productModalState.product}
@@ -3126,10 +3192,12 @@ export default function App() {
                 }
               }}
             />
+            )}
           </Suspense>
 
           {/* Full Customer / Supplier Dossier Modal (Create / Edit) */}
           <Suspense fallback={null}>
+            {partyModalState.open && (
             <PartyFormModal
               open={partyModalState.open}
               party={partyModalState.party}
@@ -3151,10 +3219,12 @@ export default function App() {
                 }
               }}
             />
+            )}
           </Suspense>
 
           {/* Smart CSV / Excel Import Wizard */}
           <Suspense fallback={null}>
+            {importWizardMounted && (
             <ImportWizardModal
               open={importWizardOpen}
               existingParties={workspace.parties}
@@ -3232,9 +3302,11 @@ export default function App() {
                 return data as ImportStageResult;
               }}
             />
+            )}
           </Suspense>
 
           <Suspense fallback={null}>
+            {historicalDocumentMounted && (
             <HistoricalDocumentIntakeModal
               open={historicalDocumentOpen}
               token={token}
@@ -3247,14 +3319,17 @@ export default function App() {
               onError={(message) => showToast(message)}
               onQueueInvoiceReview={handlePhotoUploadDirect}
             />
+            )}
           </Suspense>
           <Suspense fallback={null}>
+            {workbookIntelligenceMounted && (
             <WorkbookIntelligenceModal
               open={workbookIntelligenceOpen}
               token={token}
               isOffline={isOffline}
               onClose={() => setWorkbookIntelligenceOpen(false)}
             />
+            )}
           </Suspense>
 
           {/* Live workspace notifications & undo actions flow through the bottom Dynamic Island. */}

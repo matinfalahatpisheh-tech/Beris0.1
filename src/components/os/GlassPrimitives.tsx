@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDownLeft,
@@ -16,6 +16,66 @@ import { formatToman } from '../../engine/money.ts';
 import { toPersianDigits } from '../../engine/persian.ts';
 import type { SourceTrace } from '../../engine/types.ts';
 import { useI18n } from '../../i18n/index.tsx';
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Keeps Tab / Shift+Tab inside `dialog`. Works with React and native keyboard events. */
+export function trapTabKey(
+  event: { key: string; shiftKey: boolean; preventDefault: () => void },
+  dialog: HTMLElement | null
+) {
+  if (event.key !== 'Tab' || !dialog) return;
+  const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (element) => element.getAttribute('aria-hidden') !== 'true'
+  );
+
+  if (focusable.length === 0) {
+    event.preventDefault();
+    dialog.focus();
+    return;
+  }
+
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+/**
+ * Focus trap for modal surfaces: while `active`, Tab cycles inside `containerRef`.
+ * Listens on the document so it also pulls focus back in when it has escaped.
+ */
+export function useFocusTrap(containerRef: { current: HTMLElement | null }, active: boolean) {
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => trapTabKey(event, containerRef.current);
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [active, containerRef]);
+}
+
+/**
+ * Keeps a sheet's body mounted for `exitMs` after `open` turns false, so exit animations
+ * still play, but renders nothing while it has been closed for a while.
+ */
+export function useMountWhileOpen(open: boolean, exitMs = 400) {
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setMounted(false), exitMs);
+    return () => window.clearTimeout(timer);
+  }, [open, exitMs]);
+  return open || mounted;
+}
 
 /**
  * Reusable Spatial Glass Card (24px radius, backdrop-blur-xl, single-level hairline border).
@@ -97,31 +157,7 @@ export function GlassSheet({
       onCloseRef.current();
       return;
     }
-    if (event.key !== 'Tab') return;
-
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const focusable = Array.from(
-      dialog.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      )
-    ).filter((element) => element.getAttribute('aria-hidden') !== 'true');
-
-    if (focusable.length === 0) {
-      event.preventDefault();
-      dialog.focus();
-      return;
-    }
-
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
-      event.preventDefault();
-      first.focus();
-    }
+    trapTabKey(event, dialogRef.current);
   };
 
   return (

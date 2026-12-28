@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AgentDraftPreview } from '../AssistantWorkspaceView.tsx';
+import { roundHalfUp } from '../../engine/money.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import { safeReadJson } from '../../lib/http.ts';
 import type { NavSection } from '../../types/workspace.ts';
@@ -88,6 +89,18 @@ interface AiInlineConversationPanelProps {
   onClose: () => void;
 }
 
+/**
+ * Integer-Rial line total for display. AI drafts may carry fractional quantities
+ * (up to 3 decimals), so the product is rounded half-up with the engine helper.
+ */
+function lineTotalRial(qty: number, unitPriceRial: number): number {
+  const scaledQty = Math.round(Number(qty) * 1000);
+  const unit = Math.round(Number(unitPriceRial));
+  const numerator = scaledQty * unit;
+  if (!Number.isSafeInteger(numerator)) return 0;
+  return roundHalfUp(numerator, 1000);
+}
+
 function mapConversationMessages(conversation: PersistedConversation): InlineMessage[] {
   return conversation.messages.map((message) => {
     const metadata = message.responseMetadata ?? {};
@@ -159,29 +172,68 @@ export function AiInlineConversationPanel({
     ),
   }), [t]);
 
+  // One controller per business/user scope: aborted on unmount and when the scope changes,
+  // so a late response can never be appended to another thread.
+  const scopeControllerRef = useRef<AbortController | null>(null);
+  const historyOpenRef = useRef(false);
+  const onAssistantBusyChangeRef = useRef(onAssistantBusyChange);
+  useEffect(() => {
+    historyOpenRef.current = historyOpen;
+    onAssistantBusyChangeRef.current = onAssistantBusyChange;
+  });
+  const getScopeSignal = useCallback((): AbortSignal => {
+    if (!scopeControllerRef.current || scopeControllerRef.current.signal.aborted) {
+      scopeControllerRef.current = new AbortController();
+    }
+    return scopeControllerRef.current.signal;
+  }, []);
+  useEffect(() => () => {
+    scopeControllerRef.current?.abort();
+    scopeControllerRef.current = null;
+    if (busyRef.current) {
+      busyRef.current = false;
+      setBusy(false);
+      onAssistantBusyChangeRef.current(false);
+    }
+  }, [businessId, token]);
+
   const loadHistory = useCallback(async () => {
     if (!token) return;
+    const signal = getScopeSignal();
     setLoadingHistory(true);
     try {
       const response = await fetch('/api/ai/advisor/conversations?limit=30', {
         headers: { Authorization: 'Bearer ' + token },
+        signal,
       });
       const data = await safeReadJson<{ conversations: ConversationSummary[] }>(
         response,
         t('تاریخچه گفتگو بارگذاری نشد.', 'Conversation history could not be loaded.')
       );
+      if (signal.aborted) return;
       setHistoryItems(data.conversations ?? []);
     } catch (err) {
+      if (signal.aborted || (err as { name?: string })?.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : t('خطا در بارگذاری تاریخچه.', 'Could not load history.'));
     } finally {
-      setLoadingHistory(false);
+      if (!signal.aborted) setLoadingHistory(false);
     }
-  }, [token, t]);
+  }, [token, t, getScopeSignal]);
+
+  const loadHistoryRef = useRef(loadHistory);
+  useEffect(() => {
+    loadHistoryRef.current = loadHistory;
+  });
+  // History is fetched only while its panel is open.
+  useEffect(() => {
+    if (open && historyOpen) void loadHistoryRef.current();
+  }, [open, historyOpen, businessId, token]);
 
   const sendQuestion = useCallback(async (rawQuestion: string) => {
     const question = rawQuestion.trim();
     if (!question || !token || busyRef.current) return;
 
+    const signal = getScopeSignal();
     busyRef.current = true;
     setBusy(true);
     onAssistantBusyChange(true);
@@ -198,6 +250,7 @@ export function AiInlineConversationPanel({
     try {
       const response = await fetch('/api/ai/advisor', {
         method: 'POST',
+        signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: 'Bearer ' + token,
@@ -228,6 +281,7 @@ export function AiInlineConversationPanel({
         processingMs?: number;
       }>(response, t('پاسخ دستیار دریافت نشد.', 'The assistant response could not be loaded.'));
 
+      if (signal.aborted) return;
       setConversationId(data.conversationId);
       // Keep the header calm and generic; the user's question already appears in the thread.
       if (data.aiStatus) onAiStatusChange(data.aiStatus);
@@ -242,8 +296,9 @@ export function AiInlineConversationPanel({
         processingMs: data.processingMs,
       }]));
       if (data.memorySaved) await onRefreshWorkspace();
-      void loadHistory();
+      if (historyOpenRef.current) void loadHistory();
     } catch (err) {
+      if (signal.aborted || (err as { name?: string })?.name === 'AbortError') return;
       const message = err instanceof Error ? err.message : t('ارتباط با دستیار ناموفق بود.', 'Could not contact the assistant.');
       setError(message);
       setMessages((current) => current.concat([{
@@ -252,9 +307,12 @@ export function AiInlineConversationPanel({
         text: message,
       }]));
     } finally {
-      busyRef.current = false;
-      setBusy(false);
-      onAssistantBusyChange(false);
+      // An aborted request belongs to a scope that was already torn down (busy was reset there).
+      if (!signal.aborted) {
+        busyRef.current = false;
+        setBusy(false);
+        onAssistantBusyChange(false);
+      }
     }
   }, [
     token,
@@ -267,56 +325,64 @@ export function AiInlineConversationPanel({
     onAssistantBusyChange,
     onRefreshWorkspace,
     loadHistory,
+    getScopeSignal,
     t,
   ]);
 
   const openConversation = useCallback(async (id: string) => {
     if (!token || busyRef.current) return;
+    const signal = getScopeSignal();
     setLoadingConversation(true);
     setError(null);
     try {
       const response = await fetch('/api/ai/advisor/conversations/' + encodeURIComponent(id), {
         headers: { Authorization: 'Bearer ' + token },
+        signal,
       });
       const data = await safeReadJson<{ conversation: PersistedConversation }>(
         response,
         t('بازیابی گفتگو ناموفق بود.', 'Could not open this conversation.')
       );
+      if (signal.aborted) return;
       setConversationId(data.conversation.id);
       setConversationTitle(data.conversation.title);
       setMessages(mapConversationMessages(data.conversation));
       setHistoryOpen(false);
     } catch (err) {
+      if (signal.aborted || (err as { name?: string })?.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : t('بازیابی گفتگو ناموفق بود.', 'Could not open this conversation.'));
     } finally {
-      setLoadingConversation(false);
+      if (!signal.aborted) setLoadingConversation(false);
     }
-  }, [token, t]);
+  }, [token, t, getScopeSignal]);
 
   const startNewConversation = useCallback(async () => {
     if (!token || busyRef.current) return;
+    const signal = getScopeSignal();
     setLoadingConversation(true);
     setError(null);
     try {
       const response = await fetch('/api/ai/advisor/conversation', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token },
+        signal,
       });
       const data = await safeReadJson<{ conversationId: string }>(
         response,
         t('ساخت گفتگوی تازه ناموفق بود.', 'Could not start a new conversation.')
       );
+      if (signal.aborted) return;
       setConversationId(data.conversationId);
       setConversationTitle('');
       setMessages([welcomeMessage()]);
       setHistoryOpen(false);
-      void loadHistory();
     } catch (err) {
+      if (signal.aborted || (err as { name?: string })?.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : t('ساخت گفتگوی تازه ناموفق بود.', 'Could not start a new conversation.'));
     } finally {
-      setLoadingConversation(false);
+      if (!signal.aborted) setLoadingConversation(false);
     }
-  }, [token, t, welcomeMessage, loadHistory]);
+  }, [token, t, welcomeMessage, getScopeSignal]);
 
   // Load the latest persistent conversation whenever the small surface is opened.
   useEffect(() => {
@@ -487,7 +553,6 @@ export function AiInlineConversationPanel({
             onClick={() => {
               setHistoryOpen((current) => !current);
               setExpanded(true);
-              if (!historyOpen) void loadHistory();
             }}
             aria-label={t('تاریخچه گفتگوها', 'Conversation history')}
             title={t('تاریخچه گفتگوها', 'Conversation history')}
@@ -784,7 +849,7 @@ export function AiInlineConversationPanel({
                       {message.preparedDraft.lines.slice(0, 4).map((line, index) => (
                         <div key={message.id + '_line_' + index} className="flex justify-between gap-2 text-[10px] text-white/55">
                           <span className="truncate">{line.description} × {formatNum(line.qty)}</span>
-                          <span className="shrink-0 tabular-nums">{formatMoney(line.qty * line.unitPriceRial)}</span>
+                          <span className="shrink-0 tabular-nums">{formatMoney(lineTotalRial(line.qty, line.unitPriceRial))}</span>
                         </div>
                       ))}
                     </div>

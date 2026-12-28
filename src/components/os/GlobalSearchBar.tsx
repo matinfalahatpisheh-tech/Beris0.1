@@ -66,6 +66,7 @@ export type CommandIntent = 'idle' | 'search' | 'transaction' | 'policy';
 interface GlobalSearchBarProps {
   value: string;
   onChange: (value: string) => void;
+  /** Accepted for API compatibility; not read by the search bar. */
   intent?: CommandIntent;
   intentLabel?: string | null;
   commandBusy?: boolean;
@@ -146,8 +147,34 @@ function categoryIcon(cat: GlobalSearchCategory) {
   }
 }
 
+const SEARCH_CACHE_MAX = 20;
+const SEARCH_CACHE_TTL_MS = 30_000;
+const NOTIFY_DEBOUNCE_MS = 220;
+const searchCache = new Map<string, { at: number; payload: GlobalSearchResponse }>();
+let searchCacheToken: string | null | undefined;
+
+function readSearchCache(key: string): GlobalSearchResponse | null {
+  const hit = searchCache.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > SEARCH_CACHE_TTL_MS) {
+    searchCache.delete(key);
+    return null;
+  }
+  return hit.payload;
+}
+
+function writeSearchCache(key: string, payload: GlobalSearchResponse) {
+  searchCache.delete(key);
+  searchCache.set(key, { at: Date.now(), payload });
+  while (searchCache.size > SEARCH_CACHE_MAX) {
+    const oldest = searchCache.keys().next().value;
+    if (oldest === undefined) break;
+    searchCache.delete(oldest);
+  }
+}
+
 export function GlobalSearchBar({
-  value,
+  value: valueProp,
   onChange,
   onOpenResult,
   onSearchQueryChange,
@@ -160,6 +187,55 @@ export function GlobalSearchBar({
   const tr = (fa: string, en: string) => (isEn ? en : fa);
   const fmtNum = (n: number) => (isEn ? String(n) : toPersianDigits(n));
   const scopeKey = `${businessId}.${userId}`;
+
+  // The input owns its text; the parent is told debounced (and immediately on submit/select/clear)
+  // so typing does not re-render the whole app per keystroke.
+  const [value, setValue] = useState(valueProp);
+  const lastSentRef = useRef(valueProp);
+  const notifyTimerRef = useRef<number | null>(null);
+  const onChangeRef = useRef(onChange);
+  const onSearchQueryChangeRef = useRef(onSearchQueryChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+    onSearchQueryChangeRef.current = onSearchQueryChange;
+  });
+
+  /** Immediately sync the parent's input value and report the committed query. */
+  const notifyParent = useCallback((rawValue: string, query: string) => {
+    if (notifyTimerRef.current !== null) {
+      window.clearTimeout(notifyTimerRef.current);
+      notifyTimerRef.current = null;
+    }
+    if (rawValue !== lastSentRef.current) {
+      lastSentRef.current = rawValue;
+      onChangeRef.current(rawValue);
+    }
+    onSearchQueryChangeRef.current?.(query);
+  }, []);
+
+  // Adopt external changes to the controlled value (e.g. parent reset).
+  useEffect(() => {
+    if (valueProp !== lastSentRef.current) {
+      lastSentRef.current = valueProp;
+      setValue(valueProp);
+    }
+  }, [valueProp]);
+
+  // Debounced parent notification for typing.
+  useEffect(() => {
+    if (value === lastSentRef.current) return;
+    const timer = window.setTimeout(() => {
+      notifyTimerRef.current = null;
+      lastSentRef.current = value;
+      onChangeRef.current(value);
+      onSearchQueryChangeRef.current?.(value);
+    }, NOTIFY_DEBOUNCE_MS);
+    notifyTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (notifyTimerRef.current === timer) notifyTimerRef.current = null;
+    };
+  }, [value]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -215,8 +291,23 @@ export function GlobalSearchBar({
       if (trimmed.length < 2) {
         setData(null);
         setError(null);
-        setLoading(false);
       }
+      // A request aborted by closing the dropdown must not leave the spinner on.
+      setLoading(false);
+      return;
+    }
+
+    if (searchCacheToken !== authToken) {
+      searchCache.clear();
+      searchCacheToken = authToken;
+    }
+    const cacheKey = `${scopeKey}|${trimmed}`;
+    const cached = readSearchCache(cacheKey);
+    if (cached) {
+      setData(cached);
+      setError(null);
+      setLoading(false);
+      setActiveIndex(-1);
       return;
     }
 
@@ -230,6 +321,7 @@ export function GlobalSearchBar({
           token: authToken,
           signal: controller.signal,
         });
+        writeSearchCache(cacheKey, payload);
         setData(payload);
         setActiveIndex(-1);
       } catch (err) {
@@ -251,7 +343,7 @@ export function GlobalSearchBar({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [value, open, authToken]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [value, open, authToken, scopeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const flatResults = useMemo(() => data?.results ?? [], [data]);
 
@@ -261,15 +353,15 @@ export function GlobalSearchBar({
         setRecent(saveRecentSearch(scopeKey, value));
       }
       setOpen(false);
-      onSearchQueryChange?.(value.trim());
+      notifyParent(value, value.trim());
       onOpenResult(item);
     },
-    [onOpenResult, onSearchQueryChange, scopeKey, value]
+    [notifyParent, onOpenResult, scopeKey, value]
   );
 
   const handleSelectRecent = (term: string) => {
-    onChange(term);
-    onSearchQueryChange?.(term);
+    setValue(term);
+    notifyParent(term, term);
     setOpen(true);
     inputRef.current?.focus();
   };
@@ -288,7 +380,7 @@ export function GlobalSearchBar({
             return;
           }
           setRecent(saveRecentSearch(scopeKey, trimmed));
-          onSearchQueryChange?.(trimmed);
+          notifyParent(value, trimmed);
           setOpen(true);
         }}
         className="flex items-center gap-2 min-w-0 w-full"
@@ -304,7 +396,7 @@ export function GlobalSearchBar({
           value={value}
           onFocus={() => setOpen(true)}
           onChange={(e) => {
-            onChange(e.target.value);
+            setValue(e.target.value);
             setOpen(true);
           }}
           onKeyDown={(e) => {
@@ -341,8 +433,8 @@ export function GlobalSearchBar({
           <button
             type="button"
             onClick={() => {
-              onChange('');
-              onSearchQueryChange?.('');
+              setValue('');
+              notifyParent('', '');
               setData(null);
               setError(null);
               inputRef.current?.focus();

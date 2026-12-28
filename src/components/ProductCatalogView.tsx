@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -16,14 +16,16 @@ import {
   Trash2,
   Truck,
 } from 'lucide-react';
-import { computeProductCatalogMetrics } from '../engine/catalog.ts';
+import { computeProductCatalogMetrics, computeProductCatalogMetricsMap } from '../engine/catalog.ts';
 import { compareSupplierQuotes } from '../engine/supplierQuotes.ts';
 import { computeWarehouseStockMap } from '../engine/inventory.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
-import { persianMatch, toPersianDigits } from '../engine/persian.ts';
+import { createPersianMatcher, toPersianDigits } from '../engine/persian.ts';
 import type { Product } from '../engine/types.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
+
+const CATALOG_PAGE_SIZE = 60;
 
 interface ProductCatalogViewProps {
   workspace: WorkspaceSnapshot;
@@ -62,7 +64,10 @@ export function ProductCatalogView({
   const [draftBusy, setDraftBusy] = useState(false);
 
   // Supplier link form state (inside Product Detail)
-  const suppliers = workspace.parties.filter((p) => p.type === 'supplier' || p.type === 'both');
+  const suppliers = useMemo(
+    () => workspace.parties.filter((p) => p.type === 'supplier' || p.type === 'both'),
+    [workspace.parties]
+  );
   const [linkSupplierId, setLinkSupplierId] = useState(suppliers[0]?.id ?? '');
   const [linkPriceToman, setLinkPriceToman] = useState('');
   const [linkMoq, setLinkMoq] = useState('1');
@@ -83,27 +88,64 @@ export function ProductCatalogView({
     }
   }, [linkSupplierId, suppliers]);
 
-  const categories = [
-    'همه',
-    ...Array.from(
-      new Set(workspace.products.map((p) => p.category?.trim() || 'عمومی').filter(Boolean))
-    ),
-  ];
-
-  const effectiveQuery = localFilter.trim() || searchQuery.trim();
-  const lowProducts = workspace.products.filter(
-    (p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)
+  const categories = useMemo(
+    () => [
+      'همه',
+      ...Array.from(new Set(workspace.products.map((p) => p.category?.trim() || 'عمومی').filter(Boolean))),
+    ],
+    [workspace.products]
   );
 
-  const filteredProducts = workspace.products.filter((p) => {
-    if (lowOnly && p.stockQty > (p.reorderPoint ?? p.minStockThreshold)) return false;
-    if (selectedCategory !== 'همه' && (p.category?.trim() || 'عمومی') !== selectedCategory) return false;
-    if (effectiveQuery) {
-      const hay = [p.name, p.sku, p.barcode ?? '', p.brand ?? '', p.model ?? '', p.category ?? ''].join(' ');
-      if (!persianMatch(hay, effectiveQuery)) return false;
+  const effectiveQuery = localFilter.trim() || searchQuery.trim();
+  const lowProducts = useMemo(
+    () => workspace.products.filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)),
+    [workspace.products]
+  );
+
+  const filteredProducts = useMemo(() => {
+    const matches = effectiveQuery ? createPersianMatcher(effectiveQuery) : null;
+    return workspace.products.filter((p) => {
+      if (lowOnly && p.stockQty > (p.reorderPoint ?? p.minStockThreshold)) return false;
+      if (selectedCategory !== 'همه' && (p.category?.trim() || 'عمومی') !== selectedCategory) return false;
+      if (matches) {
+        const hay = [p.name, p.sku, p.barcode ?? '', p.brand ?? '', p.model ?? '', p.category ?? ''].join(' ');
+        if (!matches(hay)) return false;
+      }
+      return true;
+    });
+  }, [workspace.products, lowOnly, selectedCategory, effectiveQuery]);
+
+  // Card/table metrics: one pass over invoices for the whole catalog.
+  const metricsMap = useMemo(
+    () => computeProductCatalogMetricsMap(workspace.products, workspace.invoices, workspace.batches),
+    [workspace.products, workspace.invoices, workspace.batches]
+  );
+  const primarySupplierByProduct = useMemo(() => {
+    const map = new Map<string, NonNullable<WorkspaceSnapshot['productSuppliers']>[number]>();
+    for (const ps of workspace.productSuppliers ?? []) {
+      if (ps.isPrimary && !map.has(ps.productId)) map.set(ps.productId, ps);
     }
-    return true;
-  });
+    return map;
+  }, [workspace.productSuppliers]);
+
+  // Pagination: show the first N matches, "show more" reveals the next page.
+  const [visibleCount, setVisibleCount] = useState(CATALOG_PAGE_SIZE);
+  useEffect(() => {
+    setVisibleCount(CATALOG_PAGE_SIZE);
+  }, [effectiveQuery, selectedCategory, lowOnly]);
+  const visibleProducts = filteredProducts.slice(0, visibleCount);
+  const showMoreButton =
+    filteredProducts.length > visibleProducts.length ? (
+      <div className="flex justify-center">
+        <button
+          type="button"
+          onClick={() => setVisibleCount((n) => n + CATALOG_PAGE_SIZE)}
+          className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
+        >
+          نمایش بیشتر ({toPersianDigits(filteredProducts.length - visibleProducts.length)})
+        </button>
+      </div>
+    ) : null;
 
   const selectedProduct = selectedProductId
     ? workspace.products.find((p) => p.id === selectedProductId) ?? null
@@ -529,7 +571,7 @@ export function ProductCatalogView({
                           {ps.supplierName}
                         </button>
                         {ps.isPrimary && (
-                          <span className="mr-2 text-[var(--status-success)] font-medium">· اصلی</span>
+                          <span className="me-2 text-[var(--status-success)] font-medium">· اصلی</span>
                         )}
                       </td>
                       <td className="py-2.5 font-bold">{formatToman(ps.lastQuotedPriceRial)}</td>
@@ -878,13 +920,13 @@ export function ProductCatalogView({
       {/* Search + Category Filters + Grid/Table Switch */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-[var(--text-secondary)] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-4 h-4 text-[var(--text-secondary)] absolute end-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={localFilter}
             onChange={(e) => setLocalFilter(e.target.value)}
             placeholder="جست‌وجوی نام کالا، کد SKU، بارکد، برند یا مدل..."
-            className="w-full pr-9 pl-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs sm:text-sm"
+            className="w-full pe-9 ps-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs sm:text-sm"
           />
         </div>
 
@@ -937,13 +979,12 @@ export function ProductCatalogView({
           کالایی با فیلتر انتخاب‌شده یافت نشد.
         </div>
       ) : viewMode === 'grid' ? (
+        <>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredProducts.map((pr) => {
+          {visibleProducts.map((pr) => {
             const isLow = pr.stockQty <= (pr.reorderPoint ?? pr.minStockThreshold);
-            const metrics = computeProductCatalogMetrics(pr, workspace.invoices, workspace.batches);
-            const primarySup = (workspace.productSuppliers ?? []).find(
-              (ps) => ps.productId === pr.id && ps.isPrimary
-            );
+            const metrics = metricsMap.get(pr.id) ?? computeProductCatalogMetrics(pr, workspace.invoices, workspace.batches);
+            const primarySup = primarySupplierByProduct.get(pr.id);
             return (
               <div key={pr.id} className="soft-card p-4 flex flex-col justify-between gap-3">
                 <div className="flex items-start gap-3">
@@ -1029,7 +1070,10 @@ export function ProductCatalogView({
             );
           })}
         </div>
+        {showMoreButton}
+        </>
       ) : (
+        <>
         <div className="soft-card p-4 overflow-x-auto">
           <table className="w-full text-xs sm:text-sm tabular-nums">
             <thead>
@@ -1043,7 +1087,7 @@ export function ProductCatalogView({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
-              {filteredProducts.map((pr) => {
+              {visibleProducts.map((pr) => {
                 const isLow = pr.stockQty <= (pr.reorderPoint ?? pr.minStockThreshold);
                 return (
                   <tr key={pr.id}>
@@ -1088,6 +1132,8 @@ export function ProductCatalogView({
             </tbody>
           </table>
         </div>
+        {showMoreButton}
+        </>
       )}
     </div>
   );

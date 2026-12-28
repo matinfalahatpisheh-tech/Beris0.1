@@ -1,7 +1,7 @@
 import {
+  buildLedgerAggregate,
   computeLiquiditySummary,
   computePartyBalances,
-  computeProfitAndLoss,
   getCheckReminderStage,
   performThreeWayMatch,
 } from '../engine/accounting.ts';
@@ -352,20 +352,29 @@ export function buildHomeDataBundle(
   const hasProducts = workspace.products.length > 0;
   const hasChecks = workspace.checks.length > 0;
 
-  const liquidity = computeLiquiditySummary(
-    workspace.journalEntries,
-    scopedInvoices,
-    workspace.checks,
-    asOfIso
-  );
-  const pnl = computeProfitAndLoss(workspace.journalEntries);
-  const partyBalances = computePartyBalances(
-    workspace.parties,
-    scopedInvoices,
-    workspace.checks,
-    workspace.journalEntries,
-    asOfIso
-  );
+  // Role branches decide which (expensive) engine results are actually read.
+  // Everything below is computed lazily per role so the output stays identical
+  // while roles that never display a figure no longer pay for it.
+  const isInventoryRole = activeRoleId === 'warehouse' || activeRoleId === 'medical_plugin';
+  const isFinanceKpiBranch = !isInventoryRole && activeRoleId !== 'sales' && activeRoleId !== 'buyer';
+  const needsMatchIssues =
+    activeRoleId === 'admin' || activeRoleId === 'accountant' || activeRoleId === 'buyer';
+  const needsPartyBalances =
+    isFinanceKpiBranch || (activeRoleId !== 'warehouse' && permissions.has('view_finance'));
+
+  // One ledger pass shared by the liquidity and party-balance engines.
+  const ledger =
+    isFinanceKpiBranch || needsPartyBalances ? buildLedgerAggregate(workspace.journalEntries) : undefined;
+  const partyBalances = needsPartyBalances
+    ? computePartyBalances(
+        workspace.parties,
+        scopedInvoices,
+        workspace.checks,
+        workspace.journalEntries,
+        asOfIso,
+        ledger
+      )
+    : [];
 
   const dueChecks = workspace.checks.filter((c) => {
     if (c.status !== 'in_flow' && c.status !== 'deposited') return false;
@@ -373,33 +382,37 @@ export function buildHomeDataBundle(
     return stage === 1 || stage === 0 || stage === 'overdue';
   });
   const bouncedChecks = workspace.checks.filter((c) => c.status === 'bounced');
-  const overdueParties = partyBalances.filter((p) => p.maxOverdueDays > 0 && p.netReceivableRial > 0);
+
+  // Single pass over party balances (previously filtered five times).
+  const overdueParties: typeof partyBalances = [];
+  const receivableParties: typeof partyBalances = [];
+  const payableParties: typeof partyBalances = [];
+  let receivablesSumRial = 0;
+  let payablesSumRial = 0;
+  for (const p of partyBalances) {
+    if (p.netReceivableRial > 0) {
+      receivableParties.push(p);
+      receivablesSumRial += p.netReceivableRial;
+      if (p.maxOverdueDays > 0) overdueParties.push(p);
+    } else if (p.netReceivableRial < 0) {
+      payableParties.push(p);
+      payablesSumRial += Math.abs(p.netReceivableRial);
+    }
+  }
+
   const pendingReviews = workspace.reviewQueue.filter((r) => r.status === 'pending');
   const draftInvoices = scopedInvoices.filter((i) => i.status === 'draft');
   const lowStockProducts = workspace.products.filter(
     (p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)
   );
-  const matchIssues = performThreeWayMatch(scopedInvoices, workspace.products);
-  const expiringBatches = findExpiringBatches(
-    activeWarehouseId !== 'all'
-      ? workspace.batches.filter((b) => b.warehouseId === activeWarehouseId)
-      : workspace.batches,
-    workspace.products,
-    workspace.warehouses,
-    asOfIso,
-    60
-  );
+  const matchIssues = needsMatchIssues ? performThreeWayMatch(scopedInvoices, workspace.products) : [];
   const scopedBatches =
     activeWarehouseId !== 'all'
       ? workspace.batches.filter((b) => b.warehouseId === activeWarehouseId)
       : workspace.batches;
-  const fourBucketStock = computeFourBucketStock(
-    workspace.products,
-    scopedInvoices,
-    scopedBatches
-  );
-  const totalAvailableToSell = hasProducts ? fourBucketStock.totalAvailableToSellQty : null;
-  const totalQuarantinedQty = hasProducts ? fourBucketStock.totalQuarantinedQty : null;
+  const expiringBatches = isInventoryRole
+    ? findExpiringBatches(scopedBatches, workspace.products, workspace.warehouses, asOfIso, 60)
+    : [];
 
   const openOrders = scopedInvoices.filter(
     (i) => i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma'
@@ -416,18 +429,8 @@ export function buildHomeDataBundle(
       .map((item) => ({ pod, item }))
   );
 
-  const totalReceivablesRial =
-    hasInvoices || hasLedgerData || hasChecks
-      ? partyBalances
-          .filter((p) => p.netReceivableRial > 0)
-          .reduce((s, p) => s + p.netReceivableRial, 0)
-      : null;
-  const totalPayablesRial =
-    hasInvoices || hasLedgerData || hasChecks
-      ? partyBalances
-          .filter((p) => p.netReceivableRial < 0)
-          .reduce((s, p) => s + Math.abs(p.netReceivableRial), 0)
-      : null;
+  const totalReceivablesRial = hasInvoices || hasLedgerData || hasChecks ? receivablesSumRial : null;
+  const totalPayablesRial = hasInvoices || hasLedgerData || hasChecks ? payablesSumRial : null;
 
   const filtersFa = [`انبار: ${warehouseLabelFa}`, `نقش: ${ROLE_WORKSPACES[activeRoleId].titleFa}`];
   const filtersEn = [`Warehouse: ${warehouseLabelEn}`, `Role: ${activeRoleId}`];
@@ -441,7 +444,10 @@ export function buildHomeDataBundle(
   };
 
   // --- ROLE-SCOPED KPI SELECTION (focused, never dump every KPI on one screen) ---
-  if (activeRoleId === 'warehouse' || activeRoleId === 'medical_plugin') {
+  if (isInventoryRole) {
+    const fourBucketStock = computeFourBucketStock(workspace.products, scopedInvoices, scopedBatches);
+    const totalAvailableToSell = hasProducts ? fourBucketStock.totalAvailableToSellQty : null;
+    const totalQuarantinedQty = hasProducts ? fourBucketStock.totalQuarantinedQty : null;
     pushKpi({
       id: 'kpi_available_stock',
       domain: 'inventory',
@@ -794,6 +800,13 @@ export function buildHomeDataBundle(
     });
   } else {
     // Owner / Admin / Accountant (Finance + Operations balance)
+    const liquidity = computeLiquiditySummary(
+      workspace.journalEntries,
+      scopedInvoices,
+      workspace.checks,
+      asOfIso,
+      ledger
+    );
     pushKpi({
       id: 'kpi_liquidity',
       domain: 'finance',
@@ -861,8 +874,7 @@ export function buildHomeDataBundle(
       sourceDependenciesFa: 'مانده مشتریان بر اساس هم‌بستگی فاکتور + تسویه + چک',
       permission: 'view_finance',
       lastUpdatedIso,
-      relatedRecords: partyBalances
-        .filter((p) => p.netReceivableRial > 0)
+      relatedRecords: [...receivableParties]
         .sort((a, b) => b.netReceivableRial - a.netReceivableRial)
         .slice(0, 5)
         .map((p) => ({
@@ -877,7 +889,7 @@ export function buildHomeDataBundle(
         formula: 'جمع مانده بدهکاری طرف‌حساب‌های مشتری پس از کسر تسویه‌ها و چک‌های وصول‌شده',
         documentIds: scopedInvoices.filter((i) => i.status === 'confirmed').slice(0, 5).map((i) => i.number),
         details: [
-          `تعداد مشتریان بدهکار: ${toPersianDigits(partyBalances.filter((p) => p.netReceivableRial > 0).length)}`,
+          `تعداد مشتریان بدهکار: ${toPersianDigits(receivableParties.length)}`,
           `سررسید ۷ روز آینده: ${formatToman(liquidity.receivablesDue7DaysRial)}`,
         ],
         timestampIso: lastUpdatedIso,
@@ -908,8 +920,7 @@ export function buildHomeDataBundle(
         dataSourcesEn: ['Purchase invoices', 'Payable checks', 'Ledger'],
         permission: 'view_finance',
         lastUpdatedIso,
-        relatedRecords: partyBalances
-          .filter((p) => p.netReceivableRial < 0)
+        relatedRecords: payableParties
           .slice(0, 5)
           .map((p) => ({
             id: p.partyId,

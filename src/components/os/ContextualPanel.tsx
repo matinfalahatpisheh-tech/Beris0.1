@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Maximize2, Minimize2, X } from 'lucide-react';
 import { useI18n } from '../../i18n/index.tsx';
+import { useFocusTrap } from './GlassPrimitives.tsx';
 
 export interface ContextualPanelProps {
   open: boolean;
@@ -55,6 +56,8 @@ export function ContextualPanel({
       previousFocusRef.current?.focus?.();
     };
   }, [open]);
+
+  useFocusTrap(panelRef, open && !suspended);
 
   useEffect(() => {
     if (!open || suspended) return;

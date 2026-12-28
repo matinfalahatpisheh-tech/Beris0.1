@@ -57,8 +57,9 @@ import {
 import { AiDock } from './os/AiDock.tsx';
 import type { CapsuleEvent } from './os/capsuleTypes.ts';
 import { UniversalContextInspector } from './os/UniversalContextInspector.tsx';
-import { GlassSheet } from './os/GlassPrimitives.tsx';
+import { GlassSheet, useMountWhileOpen } from './os/GlassPrimitives.tsx';
 import {
+  type CommandIntent,
   GlobalSearchBar,
   type GlobalSearchResultItem,
 } from './os/GlobalSearchBar.tsx';
@@ -67,7 +68,7 @@ import { WorkspaceSwitcher } from './os/WorkspaceSwitcher.tsx';
 import { PersonalizeSheet } from './PersonalizeSheet.tsx';
 
 export type OsPillarId = ShellPillarId;
-export type CommandIntent = 'idle' | 'search' | 'transaction' | 'policy';
+export type { CommandIntent };
 
 const ROLE_SELECTOR_GROUPS: Array<{
   id: string;
@@ -335,6 +336,9 @@ export function OsShellLayout({
   const [helpOpen, setHelpOpen] = useState(false);
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  // Sheet bodies render only while open (plus the exit-animation window).
+  const renderMobileDrawer = useMountWhileOpen(mobileDrawerOpen);
+  const renderMobileProfile = useMountWhileOpen(mobileProfileOpen);
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
   const [selectedSearchResult, setSelectedSearchResult] = useState<GlobalSearchResultItem | null>(null);
   const [searchInput, setSearchInput] = useState('');
@@ -487,8 +491,8 @@ export function OsShellLayout({
           : null;
 
   const handleSearchInputChange = (val: string) => {
+    // The search bar reports the (debounced) query to the parent via onSearchQueryChange itself.
     setSearchInput(val);
-    onSearchQueryChange?.(val);
   };
 
   const handleNavClick = (pillar: OsPillarId, subTarget?: string) => {
@@ -1226,6 +1230,7 @@ export function OsShellLayout({
       </nav>
 
       {/* Mobile Field Drawer: only the role's essential, permission-checked destinations. */}
+      {renderMobileDrawer && (
       <GlassSheet
         open={mobileDrawerOpen}
         title={isLtr ? 'Quick actions' : 'عملیات سریع'}
@@ -1262,8 +1267,10 @@ export function OsShellLayout({
           </div>
         </nav>
       </GlassSheet>
+      )}
 
       {/* Mobile Profile, Business & Role Context Sheet */}
+      {renderMobileProfile && (
       <GlassSheet
         open={mobileProfileOpen}
         title={userName}
@@ -1420,6 +1427,7 @@ export function OsShellLayout({
           </button>
         </div>
       </GlassSheet>
+      )}
 
       {/* Appearance & Navigation Personalization Sheet */}
       <PersonalizeSheet
@@ -1447,7 +1455,7 @@ export function OsShellLayout({
             `شناسه رکورد: ${item.recordId}`,
             `توضیح: ${item.subtitle}`,
             `اطلاعات تکمیلی: ${item.meta ?? 'در نتیجه جست‌وجو موجود نیست'}`,
-          ].join('\\n');
+          ].join('\n');
           setSelectedSearchResult(null);
           onSubmitCommand(prompt);
         }}

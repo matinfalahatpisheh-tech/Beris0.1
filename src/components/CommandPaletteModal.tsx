@@ -12,14 +12,26 @@ import {
 import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
 import { formatToman } from '../engine/money.ts';
 import type { UserPolicy } from '../engine/osContracts.ts';
-import { persianMatch, toPersianDigits } from '../engine/persian.ts';
+import { createPersianMatcher, toPersianDigits } from '../engine/persian.ts';
 import { useI18n } from '../i18n/index.tsx';
 import {
-  getQuickCreateActionsForRole,
-  getVisibleNavigationItems,
+  getAuthorizedQuickCreateActions,
+  getVisibleNavigationGroupsForContext,
 } from '../navigation/navigationRegistry.ts';
 import type { NavSection, WorkspaceSnapshot } from '../types/workspace.ts';
 import type { DetailPanelItem, QuickModalKind } from './ModalsAndPanels.tsx';
+import { useFocusTrap } from './os/GlassPrimitives.tsx';
+
+/** First `limit` items satisfying `predicate`; stops scanning once the limit is reached. */
+function takeMatching<T>(items: readonly T[], limit: number, predicate: (item: T) => boolean): T[] {
+  const out: T[] = [];
+  for (const item of items) {
+    if (!predicate(item)) continue;
+    out.push(item);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
 
 interface CommandPaletteModalProps {
   open: boolean;
@@ -65,10 +77,12 @@ export function CommandPaletteModal({
   onFilterSearch,
 }: CommandPaletteModalProps) {
   const { t, lang, formatNum } = useI18n();
-  const { activeRoleId, enabledModules } = useWorkspaceContext();
+  const { activeRoleId, enabledModules, permissions } = useWorkspaceContext();
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(dialogRef, open);
   const prevFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -89,19 +103,22 @@ export function CommandPaletteModal({
     const q = query.trim();
 
     // 1. Pages — strictly from single Navigation Registry, filtered by role & enabled modules
-    const visibleItems = getVisibleNavigationItems(activeRoleId, enabledModules);
-    const pagesList: PaletteResult[] = visibleItems
-      .filter((item) => {
-        if (!q) return true;
-        return (
-          persianMatch(item.labelFa, q) ||
-          persianMatch(item.labelEn, q) ||
-          persianMatch(item.descriptionFa ?? '', q) ||
-          persianMatch(item.descriptionEn ?? '', q) ||
-          persianMatch(item.route, q)
-        );
-      })
-      .slice(0, q ? 8 : 6)
+    // Same server-derived permissions the sidebar uses (WorkspaceContext), not role templates.
+    const matches = createPersianMatcher(q);
+    const visibleItems = getVisibleNavigationGroupsForContext(activeRoleId, permissions, enabledModules)
+      .flatMap((group) => group.items)
+      .sort((a, b) => a.order - b.order);
+    const pagesList: PaletteResult[] = takeMatching(
+      visibleItems,
+      q ? 8 : 6,
+      (item) =>
+        !q ||
+        matches(item.labelFa) ||
+        matches(item.labelEn) ||
+        matches(item.descriptionFa ?? '') ||
+        matches(item.descriptionEn ?? '') ||
+        matches(item.route)
+    )
       .map((item) => ({
         id: `page_${item.id}`,
         groupKey: 'pages' as const,
@@ -118,17 +135,16 @@ export function CommandPaletteModal({
       }));
 
     // 2. Available Actions — real Quick Create forms permitted for role (no direct ledger posting)
-    const actionsList: PaletteResult[] = getQuickCreateActionsForRole(activeRoleId)
-      .filter((act) => {
-        if (!q) return true;
-        return (
-          persianMatch(act.labelFa, q) ||
-          persianMatch(act.labelEn, q) ||
-          persianMatch(act.descFa, q) ||
-          persianMatch(act.descEn, q)
-        );
-      })
-      .slice(0, q ? 6 : 4)
+    const actionsList: PaletteResult[] = takeMatching(
+      getAuthorizedQuickCreateActions(permissions),
+      q ? 6 : 4,
+      (act) =>
+        !q ||
+        matches(act.labelFa) ||
+        matches(act.labelEn) ||
+        matches(act.descFa) ||
+        matches(act.descEn)
+    )
       .map((act) => ({
         id: `act_${act.id}`,
         groupKey: 'actions' as const,
@@ -166,9 +182,11 @@ export function CommandPaletteModal({
     // 3. Searchable Records — from real workspace snapshot only
     const recordsList: PaletteResult[] = [];
 
-    for (const p of workspace.parties
-      .filter((x) => !q || persianMatch(x.name, q) || persianMatch(x.phone, q))
-      .slice(0, q ? 5 : 2)) {
+    for (const p of takeMatching(
+      workspace.parties,
+      q ? 5 : 2,
+      (x) => !q || matches(x.name) || matches(x.phone)
+    )) {
       recordsList.push({
         id: `pty_${p.id}`,
         groupKey: 'records',
@@ -184,9 +202,11 @@ export function CommandPaletteModal({
       });
     }
 
-    for (const inv of workspace.invoices
-      .filter((x) => !q || persianMatch(x.number, q) || persianMatch(x.partyName, q))
-      .slice(0, q ? 5 : 2)) {
+    for (const inv of takeMatching(
+      workspace.invoices,
+      q ? 5 : 2,
+      (x) => !q || matches(x.number) || matches(x.partyName)
+    )) {
       recordsList.push({
         id: `inv_${inv.id}`,
         groupKey: 'records',
@@ -207,16 +227,16 @@ export function CommandPaletteModal({
       });
     }
 
-    for (const chk of workspace.checks
-      .filter(
-        (x) =>
-          !q ||
-          persianMatch(x.partyName, q) ||
-          persianMatch(x.serialNumber, q) ||
-          persianMatch(x.sayadId, q) ||
-          persianMatch(x.bankName, q)
-      )
-      .slice(0, q ? 4 : 1)) {
+    for (const chk of takeMatching(
+      workspace.checks,
+      q ? 4 : 1,
+      (x) =>
+        !q ||
+        matches(x.partyName) ||
+        matches(x.serialNumber) ||
+        matches(x.sayadId) ||
+        matches(x.bankName)
+    )) {
       recordsList.push({
         id: `chk_${chk.id}`,
         groupKey: 'records',
@@ -231,9 +251,11 @@ export function CommandPaletteModal({
       });
     }
 
-    for (const pr of workspace.products
-      .filter((x) => !q || persianMatch(x.name, q) || persianMatch(x.sku, q))
-      .slice(0, q ? 4 : 2)) {
+    for (const pr of takeMatching(
+      workspace.products,
+      q ? 4 : 2,
+      (x) => !q || matches(x.name) || matches(x.sku)
+    )) {
       recordsList.push({
         id: `prd_${pr.id}`,
         groupKey: 'records',
@@ -258,6 +280,7 @@ export function CommandPaletteModal({
   }, [
     query,
     activeRoleId,
+    permissions,
     enabledModules,
     workspace,
     onClose,
@@ -335,6 +358,8 @@ export function CommandPaletteModal({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={t('نوار فرمان سراسری بریس', 'Beris Global Command Palette')}

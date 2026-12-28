@@ -25,6 +25,7 @@ import {
   getQuickCreateActionsForRole,
   type QuickCreateActionDef,
 } from '../navigation/navigationRegistry.ts';
+import { useFocusTrap } from './os/GlassPrimitives.tsx';
 
 interface SessionTaskDef {
   id: string;
@@ -300,6 +301,8 @@ export function QuickCreateMenu({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const firstBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(dialogRef, open);
 
   const actions = useMemo(
     () => getQuickCreateActionsForRole(activeRoleId),
@@ -328,30 +331,40 @@ export function QuickCreateMenu({
     };
   }, [open]);
 
+  // The listener reads changing values through a ref, so it is registered once per open.
+  const keyStateRef = useRef({ actions, selectedIndex, onClose, onSelectAction });
+  useEffect(() => {
+    keyStateRef.current = { actions, selectedIndex, onClose, onSelectAction };
+  });
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      const { actions: currentActions, selectedIndex: currentIndex, onClose: close, onSelectAction: select } =
+        keyStateRef.current;
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        close();
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIndex((i) => (actions.length ? (i + 1) % actions.length : 0));
+        setSelectedIndex((i) => (currentActions.length ? (i + 1) % currentActions.length : 0));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSelectedIndex((i) => (actions.length ? (i - 1 + actions.length) % actions.length : 0));
-      } else if (e.key === 'Enter' && actions[selectedIndex]) {
+        setSelectedIndex((i) =>
+          currentActions.length ? (i - 1 + currentActions.length) % currentActions.length : 0
+        );
+      } else if (e.key === 'Enter' && currentActions[currentIndex]) {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'BUTTON') return;
         e.preventDefault();
-        const act = actions[selectedIndex];
-        onClose();
-        onSelectAction(act.kind);
+        const act = currentActions[currentIndex];
+        close();
+        select(act.kind);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, actions, selectedIndex, onClose, onSelectAction]);
+  }, [open]);
 
   const handleRunSessionTask = (task: SessionTaskDef) => {
     onClose();
@@ -382,6 +395,8 @@ export function QuickCreateMenu({
           />
 
           <motion.div
+            ref={dialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label={t('ایجاد سریع', 'Quick Create')}

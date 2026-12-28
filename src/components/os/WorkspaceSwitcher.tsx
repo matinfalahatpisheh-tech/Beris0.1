@@ -1,7 +1,7 @@
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Layers, Search, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkspaceContext } from '../../contexts/WorkspaceContext.tsx';
-import { persianMatch, toPersianDigits } from '../../engine/persian.ts';
+import { createPersianMatcher, toPersianDigits } from '../../engine/persian.ts';
 import { ROLE_WORKSPACES } from '../../engine/policies.ts';
 import { getAccentSwatch } from '../../lib/workspaceTheme.ts';
 import type { ShellPillarId } from '../../navigation/navigationRegistry.ts';
@@ -27,6 +27,7 @@ export function WorkspaceSwitcher({
 }: WorkspaceSwitcherProps) {
   const ctx = useWorkspaceContext();
   const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState('');
   const [collapsedDepts, setCollapsedDepts] = useState<Record<string, boolean>>({});
 
@@ -38,15 +39,35 @@ export function WorkspaceSwitcher({
   const filteredWorkspaces = useMemo(() => {
     const q = query.trim();
     if (!q) return authorized;
+    const matches = createPersianMatcher(q);
     return authorized.filter(
       (ws) =>
-        persianMatch(ws.labelFa, q) ||
-        persianMatch(ws.labelEn, q) ||
-        persianMatch(ws.departmentFa, q) ||
-        persianMatch(ws.departmentEn, q) ||
-        persianMatch(ws.descriptionFa, q)
+        matches(ws.labelFa) ||
+        matches(ws.labelEn) ||
+        matches(ws.departmentFa) ||
+        matches(ws.departmentEn) ||
+        matches(ws.descriptionFa)
     );
   }, [authorized, query]);
+
+  // Close the menu on outside click or Escape.
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, typeof authorized>();
@@ -191,7 +212,7 @@ export function WorkspaceSwitcher({
 
   if (collapsed) {
     return (
-      <div className="relative flex justify-center">
+      <div ref={containerRef} className="relative flex justify-center">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
@@ -218,7 +239,7 @@ export function WorkspaceSwitcher({
   }
 
   return (
-    <div className="relative shrink-0">
+    <div ref={containerRef} className="relative shrink-0">
       <button
         type="button"
         onClick={() => authorized.length > 1 && setOpen((v) => !v)}

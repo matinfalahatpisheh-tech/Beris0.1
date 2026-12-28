@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -22,6 +22,7 @@ import {
 } from '../engine/inventory.ts';
 import { addDaysIso, todayIsoDate } from '../engine/jalali.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { ApiTimeoutError, createIdempotencyKey, mutateApiJson } from '../lib/apiClient.ts';
 import type { RoleId } from '../engine/osContracts.ts';
 import type { Product } from '../engine/types.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
@@ -83,10 +84,9 @@ export function WarehouseAndMedicalView({
   const [trToWh, setTrToWh] = useState(workspace.warehouses[1]?.id ?? workspace.warehouses[0]?.id ?? '');
   const [trQty, setTrQty] = useState(5);
 
-  // Stocktake state (productId -> counted qty)
-  const [stocktakeCounts, setStocktakeCounts] = useState<Record<string, number>>(() =>
-    Object.fromEntries(workspace.products.map((p) => [p.id, p.stockQty]))
-  );
+  // Stocktake state: user-entered counts only (productId -> counted qty); untouched rows default to system stock.
+  const [stocktakeCounts, setStocktakeCounts] = useState<Record<string, number>>({});
+  const [stocktakeWhId, setStocktakeWhId] = useState('');
   const [stocktakeNotes, setStocktakeNotes] = useState('انبارگردانی دوره‌ای');
   const [stocktakeBusy, setStocktakeBusy] = useState(false);
 
@@ -107,78 +107,131 @@ export function WarehouseAndMedicalView({
   const [ctrTermsDays, setCtrTermsDays] = useState(30);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  const stockMap = computeWarehouseStockMap(
-    workspace.products,
-    workspace.warehouses,
-    workspace.inventoryMovements
+  const stockMap = useMemo(
+    () => computeWarehouseStockMap(workspace.products, workspace.warehouses, workspace.inventoryMovements),
+    [workspace.products, workspace.warehouses, workspace.inventoryMovements]
   );
-  const expiring = findExpiringBatches(workspace.batches, workspace.products, workspace.warehouses, today, 60);
-  const invAnalytics = computeInventoryAnalytics(workspace.products, workspace.invoices);
-  const abcItems = computeAbcInventoryAnalysis(workspace.products, workspace.invoices);
-  const priceDeltas = analyzeSupplierPriceHistory(workspace.invoices, workspace.products);
-  const threeWayIssues = performThreeWayMatch(workspace.invoices, workspace.products);
+  const expiring = useMemo(
+    () => findExpiringBatches(workspace.batches, workspace.products, workspace.warehouses, today, 60),
+    [workspace.batches, workspace.products, workspace.warehouses, today]
+  );
+  const invAnalytics = useMemo(
+    () => computeInventoryAnalytics(workspace.products, workspace.invoices),
+    [workspace.products, workspace.invoices]
+  );
+  const isAbcTab = tab === 'abc';
+  const abcItems = useMemo(
+    () => (isAbcTab ? computeAbcInventoryAnalysis(workspace.products, workspace.invoices) : []),
+    [isAbcTab, workspace.products, workspace.invoices]
+  );
+  const priceDeltas = useMemo(
+    () => (isAbcTab ? analyzeSupplierPriceHistory(workspace.invoices, workspace.products) : []),
+    [isAbcTab, workspace.invoices, workspace.products]
+  );
+  const threeWayIssues = useMemo(
+    () => (isAbcTab ? performThreeWayMatch(workspace.invoices, workspace.products) : []),
+    [isAbcTab, workspace.invoices, workspace.products]
+  );
+
+  // Stocktake warehouse: explicit selection, else the default warehouse.
+  const defaultWarehouseId = useMemo(
+    () => workspace.warehouses.find((w) => w.isDefault)?.id ?? workspace.warehouses[0]?.id ?? '',
+    [workspace.warehouses]
+  );
+  const effectiveStocktakeWhId = workspace.warehouses.some((w) => w.id === stocktakeWhId)
+    ? stocktakeWhId
+    : defaultWarehouseId;
+  const multiWarehouse = workspace.warehouses.length > 1;
+  /** System quantity for the stocktake: the chosen warehouse's stock (global stock when single-warehouse, like the server). */
+  const systemQtyFor = (p: Product): number =>
+    multiWarehouse ? (stockMap[p.id]?.[effectiveStocktakeWhId] ?? 0) : p.stockQty;
+
+  // One idempotency key per form attempt; cleared after the server has answered.
+  const idemKeysRef = useRef<Record<string, string>>({});
+  const busyRef = useRef(false);
+  const [busyForm, setBusyForm] = useState<string | null>(null);
+
+  const runMutation = async (
+    formId: string,
+    url: string,
+    body: unknown,
+    onSuccess: (data: Record<string, unknown>) => Promise<void> | void,
+    fallbackError: string
+  ) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusyForm(formId);
+    if (!idemKeysRef.current[formId]) idemKeysRef.current[formId] = createIdempotencyKey();
+    try {
+      const data = await mutateApiJson<Record<string, unknown>>({
+        url,
+        method: 'POST',
+        token,
+        body,
+        idempotencyKey: idemKeysRef.current[formId],
+      });
+      delete idemKeysRef.current[formId];
+      await onSuccess(data);
+    } catch (err) {
+      // Keep the key only when the outcome is unknown (timeout / network drop) so a retry is deduplicated.
+      if (!(err instanceof ApiTimeoutError) && !(err instanceof TypeError)) delete idemKeysRef.current[formId];
+      setStatusMsg(err instanceof Error && err.message ? err.message : fallbackError);
+    } finally {
+      busyRef.current = false;
+      setBusyForm(null);
+    }
+  };
 
   const handleAddWarehouse = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!whName.trim()) return;
-    const res = await fetch('/api/warehouses', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ name: whName.trim(), location: whLocation.trim() }),
-    });
-    if (res.ok) {
-      setWhName('');
-      setWhLocation('');
-      setStatusMsg(t('انبار جدید ثبت شد.', 'Warehouse created.'));
-      await onRefreshWorkspace();
-    }
+    await runMutation(
+      'warehouse',
+      '/api/warehouses',
+      { name: whName.trim(), location: whLocation.trim() },
+      async () => {
+        setWhName('');
+        setWhLocation('');
+        setStatusMsg(t('انبار جدید ثبت شد.', 'Warehouse created.'));
+        await onRefreshWorkspace();
+      },
+      'ثبت انبار انجام نشد.'
+    );
   };
 
   const handleTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/inventory/transfer', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
-        productId: trProductId,
-        fromWarehouseId: trFromWh,
-        toWarehouseId: trToWh,
-        qty: trQty,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setStatusMsg(data.error);
-      return;
-    }
-    setStatusMsg(t('انتقال بین انبارها در دفتر کل کالا ثبت شد.', 'Transfer recorded in inventory ledger.'));
-    await onRefreshWorkspace();
+    await runMutation(
+      'transfer',
+      '/api/inventory/transfer',
+      { productId: trProductId, fromWarehouseId: trFromWh, toWarehouseId: trToWh, qty: trQty },
+      async () => {
+        setStatusMsg(t('انتقال بین انبارها در دفتر کل کالا ثبت شد.', 'Transfer recorded in inventory ledger.'));
+        await onRefreshWorkspace();
+      },
+      'ثبت انتقال انجام نشد.'
+    );
   };
 
   const handleSubmitStocktake = async (e: React.FormEvent) => {
     e.preventDefault();
+    const counts = workspace.products.map((p) => ({
+      productId: p.id,
+      countedQty: stocktakeCounts[p.id] ?? systemQtyFor(p),
+    }));
     setStocktakeBusy(true);
     try {
-      const counts = workspace.products.map((p) => ({
-        productId: p.id,
-        countedQty: stocktakeCounts[p.id] ?? p.stockQty,
-      }));
-      const res = await fetch('/api/inventory/stocktake', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          warehouseId: workspace.warehouses[0]?.id,
-          counts,
-          notes: stocktakeNotes,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatusMsg(data.error || 'خطا در ثبت انبارگردانی');
-        return;
-      }
-      setStatusMsg(t('انبارگردانی ثبت و مغایرت‌ها در دفترچه گردش کالا درج شد ✓', 'Stocktake posted to movement ledger ✓'));
-      await onRefreshWorkspace();
+      await runMutation(
+        `stocktake:${effectiveStocktakeWhId}`,
+        '/api/inventory/stocktake',
+        { warehouseId: effectiveStocktakeWhId || undefined, counts, notes: stocktakeNotes },
+        async () => {
+          setStatusMsg(t('انبارگردانی ثبت و مغایرت‌ها در دفترچه گردش کالا درج شد ✓', 'Stocktake posted to movement ledger ✓'));
+          setStocktakeCounts({});
+          await onRefreshWorkspace();
+        },
+        'خطا در ثبت انبارگردانی'
+      );
     } finally {
       setStocktakeBusy(false);
     }
@@ -187,64 +240,63 @@ export function WarehouseAndMedicalView({
   const handleReceiveBatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!batLot.trim()) return;
-    const res = await fetch('/api/inventory/batches', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
+    await runMutation(
+      'batch',
+      '/api/inventory/batches',
+      {
         productId: batProductId,
         warehouseId: batWhId,
         lotNumber: batLot.trim(),
         mfgDateIso: today,
         expiryDateIso: batExpiry,
         qty: batQty,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setStatusMsg(data.error);
-      return;
-    }
-    setBatLot('');
-    setStatusMsg(t('بچ جدید با شماره لات و تاریخ انقضا ثبت شد.', 'Batch received and tracked.'));
-    await onRefreshWorkspace();
+      },
+      async () => {
+        setBatLot('');
+        setStatusMsg(t('بچ جدید با شماره لات و تاریخ انقضا ثبت شد.', 'Batch received and tracked.'));
+        await onRefreshWorkspace();
+      },
+      'ثبت بچ انجام نشد.'
+    );
   };
 
   const handleRecallBatch = async (batchId: string, nextStatus: 'recalled' | 'active') => {
-    const res = await fetch(`/api/inventory/batches/${batchId}/recall`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
+    await runMutation(
+      `recall:${batchId}:${nextStatus}`,
+      `/api/inventory/batches/${batchId}/recall`,
+      {
         status: nextStatus,
         reason: nextStatus === 'recalled' ? 'فراخوان کنترل کیفیت و ردیابی مشتریان' : 'رفع قرنطینه',
-      }),
-    });
-    const data = await res.json();
-    if (res.ok) {
-      setRecallTrace(data.trace);
-      await onRefreshWorkspace();
-    }
+      },
+      async (data) => {
+        setRecallTrace((data.trace as RecallTraceReport | undefined) ?? null);
+        await onRefreshWorkspace();
+      },
+      'تغییر وضعیت بچ انجام نشد.'
+    );
   };
 
   const handleCreateContract = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ctrTitle.trim() || !ctrPartyId) return;
-    const res = await fetch('/api/contracts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
+    await runMutation(
+      'contract',
+      '/api/contracts',
+      {
         partyId: ctrPartyId,
         title: ctrTitle.trim(),
         discountBps: Math.round(ctrDiscountPct * 100),
         paymentTermsDays: ctrTermsDays,
         startDateIso: today,
         endDateIso: addDaysIso(today, 365),
-      }),
-    });
-    if (res.ok) {
-      setCtrTitle('');
-      setStatusMsg(t('قرارداد سازمانی و تعرفه مشتری ثبت شد.', 'Institutional contract saved.'));
-      await onRefreshWorkspace();
-    }
+      },
+      async () => {
+        setCtrTitle('');
+        setStatusMsg(t('قرارداد سازمانی و تعرفه مشتری ثبت شد.', 'Institutional contract saved.'));
+        await onRefreshWorkspace();
+      },
+      'ثبت قرارداد انجام نشد.'
+    );
   };
 
   return (
@@ -304,7 +356,7 @@ export function WarehouseAndMedicalView({
           <button
             type="button"
             onClick={() => {
-              setStocktakeCounts(Object.fromEntries(workspace.products.map((p) => [p.id, p.stockQty])));
+              setStocktakeCounts({});
               setTab('stocktake');
             }}
             className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
@@ -485,13 +537,32 @@ export function WarehouseAndMedicalView({
                 موجودی شمارش‌شده واقعی را وارد کنید؛ اختلاف‌ها به‌صورت خودکار با برچسب stocktake در گردش کالا ثبت می‌شوند.
               </p>
             </div>
-            <input
-              type="text"
-              value={stocktakeNotes}
-              onChange={(e) => setStocktakeNotes(e.target.value)}
-              placeholder="شرح انبارگردانی"
-              className="px-3 py-1.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              {multiWarehouse && (
+                <select
+                  value={effectiveStocktakeWhId}
+                  onChange={(e) => {
+                    setStocktakeWhId(e.target.value);
+                    setStocktakeCounts({});
+                  }}
+                  aria-label="انبار شمارش‌شده"
+                  className="px-3 py-1.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+                >
+                  {workspace.warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <input
+                type="text"
+                value={stocktakeNotes}
+                onChange={(e) => setStocktakeNotes(e.target.value)}
+                placeholder="شرح انبارگردانی"
+                className="px-3 py-1.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+              />
+            </div>
           </div>
 
           <div className="overflow-x-auto">
@@ -506,12 +577,13 @@ export function WarehouseAndMedicalView({
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
                 {workspace.products.map((p) => {
-                  const counted = stocktakeCounts[p.id] ?? p.stockQty;
-                  const diff = counted - p.stockQty;
+                  const systemQty = systemQtyFor(p);
+                  const counted = stocktakeCounts[p.id] ?? systemQty;
+                  const diff = counted - systemQty;
                   return (
                     <tr key={p.id}>
                       <td className="py-2.5 font-medium">{p.name} ({p.unit})</td>
-                      <td className="py-2.5 text-[var(--text-secondary)]">{formatNum(p.stockQty)}</td>
+                      <td className="py-2.5 text-[var(--text-secondary)]">{formatNum(systemQty)}</td>
                       <td className="py-2.5">
                         <input
                           type="number"
@@ -608,7 +680,8 @@ export function WarehouseAndMedicalView({
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-medium cursor-pointer"
+                  disabled={busyForm !== null}
+                  className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-medium cursor-pointer disabled:opacity-60"
                 >
                   {t('ثبت انتقال', 'Record Transfer')}
                 </button>
@@ -639,7 +712,8 @@ export function WarehouseAndMedicalView({
               </div>
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-semibold cursor-pointer"
+                disabled={busyForm !== null}
+                className="px-4 py-2 rounded-xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-semibold cursor-pointer disabled:opacity-60"
               >
                 {t('ایجاد انبار', 'Create Warehouse')}
               </button>
@@ -764,7 +838,8 @@ export function WarehouseAndMedicalView({
                 />
                 <button
                   type="submit"
-                  className="flex-1 px-3 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-medium cursor-pointer"
+                  disabled={busyForm !== null}
+                  className="flex-1 px-3 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-medium cursor-pointer disabled:opacity-60"
                 >
                   {t('ثبت بچ', 'Receive')}
                 </button>
@@ -832,6 +907,7 @@ export function WarehouseAndMedicalView({
                           <button
                             type="button"
                             onClick={() => handleRecallBatch(b.id, 'recalled')}
+                            disabled={busyForm !== null}
                             className="px-2.5 py-1 rounded-lg bg-red-500/10 text-[var(--status-danger)] text-xs font-medium cursor-pointer"
                           >
                             {t('فراخوان و ردیابی', 'Recall & Trace')}
@@ -840,6 +916,7 @@ export function WarehouseAndMedicalView({
                           <button
                             type="button"
                             onClick={() => handleRecallBatch(b.id, 'active')}
+                            disabled={busyForm !== null}
                             className="px-2.5 py-1 rounded-lg bg-amber-500/10 text-[var(--status-warning)] text-xs font-medium cursor-pointer"
                           >
                             {t('قرنطینه (رفع)', 'Quarantined (Restore)')}
@@ -898,7 +975,8 @@ export function WarehouseAndMedicalView({
                 />
                 <button
                   type="submit"
-                  className="flex-1 px-3 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-medium cursor-pointer"
+                  disabled={busyForm !== null}
+                  className="flex-1 px-3 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-medium cursor-pointer disabled:opacity-60"
                 >
                   {t('ثبت قرارداد', 'Save')}
                 </button>

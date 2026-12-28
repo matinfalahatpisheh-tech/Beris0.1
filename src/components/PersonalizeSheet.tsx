@@ -9,7 +9,7 @@ import {
   WORKSPACE_ACCENT_META,
 } from '../lib/workspaceTheme.ts';
 import { getVisibleNavigationGroups } from '../navigation/navigationRegistry.ts';
-import { GlassSheet } from './os/GlassPrimitives.tsx';
+import { GlassSheet, useMountWhileOpen } from './os/GlassPrimitives.tsx';
 import { IdentityAvatar } from './os/IdentityAvatar.tsx';
 
 interface PersonalizeSheetProps {
@@ -21,7 +21,14 @@ interface PersonalizeSheetProps {
 
 const LOCKED_GROUPS = new Set(['home', 'system_admin']);
 
-export function PersonalizeSheet({
+/** Renders the sheet body only while open (plus a short exit window), so a closed sheet costs nothing per shell render. */
+export function PersonalizeSheet(props: PersonalizeSheetProps) {
+  const shouldRender = useMountWhileOpen(props.open);
+  if (!shouldRender) return null;
+  return <PersonalizeSheetBody {...props} />;
+}
+
+function PersonalizeSheetBody({
   open,
   onClose,
   darkMode,
