@@ -86,6 +86,7 @@ import type { AgentDraftPreview } from './components/AssistantWorkspaceView.tsx'
 import { OsShellLayout, type OsPillarId } from './components/OsShellLayout.tsx';
 import { QuickCreateMenu } from './components/QuickCreateMenu.tsx';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
+import type { CapsuleEvent } from './components/os/capsuleTypes.ts';
 import { WorkspaceProvider } from './contexts/WorkspaceContext.tsx';
 import { TodayPulseView } from './components/TodayPulseView.tsx';
 import type {
@@ -339,11 +340,12 @@ export default function App() {
     return new URLSearchParams(window.location.search).get('share');
   });
 
-  // Undo Toast
+  // Undo Toast & Structured Live Capsule Event
   const [toast, setToast] = useState<{
     message: string;
     undoInvoiceId?: string;
   } | null>(null);
+  const [capsuleEvent, setCapsuleEvent] = useState<CapsuleEvent | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const docUploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -947,6 +949,17 @@ export default function App() {
       }
       await fetchWorkspace(token);
       navigateTo('business', 'review');
+      setCapsuleEvent({
+        id: `ocr_${Date.now()}`,
+        kind: 'document',
+        priority: 'normal',
+        title: i18n.t('سند اسکن‌شده آماده بررسی است', 'Scanned document ready for review'),
+        items: [
+          { label: i18n.t('عنوان', 'Document'), value: title || i18n.t('فاکتور اسکن‌شده', 'Scanned invoice') },
+          { label: i18n.t('وضعیت', 'Status'), value: i18n.t('صف بازبینی OCR', 'OCR review queue') },
+        ],
+        actions: [{ id: 'open_review', label: i18n.t('بازبینی و تأیید', 'Open review'), intent: 'primary' }],
+      });
       showToast(i18n.t('تصویر فاکتور به صف بررسی اضافه شد.', 'Invoice photo added to review queue.'));
     } catch (err) {
       if (err instanceof HttpJsonError && err.payload && typeof err.payload === 'object' && 'aiStatus' in err.payload) {
@@ -1481,11 +1494,27 @@ export default function App() {
     if (policyMatch) {
       setPendingPolicyPrompt(trimmed);
       setCommandInput('');
-      setCommandTab('policies');
-      setSection('settings');
-      showToast('پیش‌نمایش سیاست دسترسی آماده است — لطفاً بررسی و تأیید کنید');
+      setCapsuleEvent({
+        id: `policy_${Date.now()}`,
+        kind: 'system',
+        priority: 'normal',
+        title: i18n.t('پیش‌نویس سیاست دسترسی آماده است', 'Access policy draft ready'),
+        draft: {
+          ref: 'policy-draft',
+          docKind: 'policy',
+          fields: [
+            { label: i18n.t('دستور', 'Command'), value: trimmed },
+            { label: i18n.t('وضعیت', 'Status'), value: i18n.t('نیازمند تأیید انسانی', 'Human approval required') },
+          ],
+        },
+        actions: [
+          { id: 'open_policy', label: i18n.t('بررسی و تأیید سیاست', 'Review policy'), intent: 'primary' },
+          { id: 'dismiss', label: i18n.t('بستن', 'Dismiss'), intent: 'secondary' },
+        ],
+      });
       return;
     }
+    setCapsuleEvent(null);
     setCommandInput('');
     setPendingInlineQuestion({
       id: `dock_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -1563,6 +1592,28 @@ export default function App() {
             setSearchQuery(item.title.split('·')[0]?.trim() || item.title);
             handleSelectPillar(item.pillar, item.subTarget);
           }}
+          liveActivity={toast}
+          capsuleEvent={capsuleEvent}
+          grantedPermissions={new Set(workspace.authContext?.permissions ?? [])}
+          onCapsuleAction={(event, actionId) => {
+            setCapsuleEvent(null);
+            if (actionId === 'open_review') {
+              navigateTo('business', 'review');
+            } else if (actionId === 'open_policy') {
+              setCommandTab('policies');
+              setSection('settings');
+            } else if (actionId === 'open_approvals') {
+              handleSelectPillar('work_center', 'approvals');
+            } else if (actionId === 'dismiss') {
+              setCapsuleEvent(null);
+            } else if (event.kind === 'document' && actionId === 'view') {
+              navigateTo('business', 'review');
+            }
+          }}
+          onDismissCapsuleEvent={() => setCapsuleEvent(null)}
+          inlineConversationOpen={inlineAiOpen}
+          onUndoInvoice={(invoiceId) => void handleReverseInvoice(invoiceId)}
+          onDismissLiveActivity={() => setToast(null)}
           isLtr={isLtr}
         >
           {/* Shared Hidden Camera File Input for instant OCR capture from any screen */}
@@ -3206,29 +3257,7 @@ export default function App() {
             />
           </Suspense>
 
-          {/* Undo / Success Toast */}
-          <AnimatePresence>
-            {toast && (
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 20 }}
-                className="no-print fixed top-20 left-1/2 -translate-x-1/2 z-50 max-w-[calc(100vw-2rem)] px-4 py-2.5 rounded-full bg-[#111827] text-white text-xs font-medium shadow-xl flex flex-wrap items-center justify-center gap-3 text-center"
-              >
-                <span className="break-words">{toast.message}</span>
-                {toast.undoInvoiceId && (
-                  <button
-                    type="button"
-                    onClick={() => handleReverseInvoice(toast.undoInvoiceId!)}
-                    className="text-sky-400 font-semibold flex items-center gap-1 hover:underline shrink-0 cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>{i18n.t('برگردان', 'Undo')}</span>
-                  </button>
-                )}
-              </motion.div>
-            )}
-          </AnimatePresence>
+          {/* Live workspace notifications & undo actions flow through the bottom Dynamic Island. */}
         </WorkspaceProvider>
       </MotionConfig>
     </I18nContext.Provider>

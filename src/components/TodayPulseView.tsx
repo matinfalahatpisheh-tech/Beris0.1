@@ -508,7 +508,7 @@ export function TodayPulseView({
   return (
     <div className="space-y-5">
       {/* Pulse Hero */}
-      <GlassCard as="section" className="girih-subtle-bg p-6">
+      <GlassCard as="section" className="p-6 sm:p-7">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-1.5 min-w-0">
             <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2 tabular-nums">
@@ -529,7 +529,7 @@ export function TodayPulseView({
                 <span>{inShift ? t('در شیفت کاری', 'On Shift') : t('خارج از شیفت', 'Off Shift')}</span>
               </span>
             </div>
-            <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-balance">
+            <h1 className="text-2xl sm:text-[30px] font-bold tracking-tight text-balance">
               {isEn ? `Welcome back, ${userName}` : `${getPersianGreeting()}، ${userName}`}
             </h1>
             <p className="text-sm text-[var(--text-secondary)] max-w-xl leading-relaxed">
@@ -545,75 +545,39 @@ export function TodayPulseView({
             </p>
           </div>
 
-          <div className="flex flex-col sm:items-end gap-2.5 shrink-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onOpenQuickScan}
-                className="min-h-[44px] px-5 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-sm font-semibold flex items-center gap-2 transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap"
-              >
-                <Camera className="w-4 h-4 shrink-0" />
-                <span>{t('اسکن فوری فاکتور', 'Quick Scan Invoice')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onOpenAdvisor}
-                className="min-h-[44px] px-4 rounded-full bg-[var(--bg-surface-muted)] hover:bg-[var(--brand-primary-soft)] text-[var(--text-primary)] text-sm font-medium flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Sparkles className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
-                <span>{t('دستیار هوشمند', 'AI Assistant')}</span>
-              </button>
-            </div>
+          <div className="flex flex-col sm:items-end gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenQuickScan}
+              className="min-h-[44px] px-5 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-sm font-semibold flex items-center gap-2 transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap"
+            >
+              <Camera className="w-4 h-4 shrink-0" />
+              <span>{t('اسکن فوری فاکتور', 'Quick Scan Invoice')}</span>
+            </button>
 
             <div className="flex flex-wrap items-center gap-3 text-xs">
               {onOpenDailyClosing && (
                 <button
                   type="button"
                   onClick={onOpenDailyClosing}
-                  className="text-[var(--text-primary)] hover:text-[var(--brand-primary)] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
                 >
                   <span>{t('جمع‌بندی پایان روز', 'Daily Closing')}</span>
                 </button>
+              )}
+              {onOpenDailyClosing && onOpenPersonalWorkspace && (
+                <span aria-hidden="true" className="text-[var(--border-hairline)]">·</span>
               )}
               {onOpenPersonalWorkspace && (
                 <button
                   type="button"
                   onClick={onOpenPersonalWorkspace}
-                  className="text-[var(--brand-primary)] hover:underline font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="text-[var(--brand-primary)] hover:opacity-80 font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-opacity"
                 >
                   <span>{t('رفتن به میز کار من', 'Open My Workspace')}</span>
                   <ArrowIcon className="w-3.5 h-3.5" />
                 </button>
               )}
-
-              <div
-                role="group"
-                aria-label={t('حالت نمایش', 'Display mode')}
-                className="inline-flex items-center p-0.5 rounded-lg bg-[var(--bg-surface-muted)]"
-              >
-                <button
-                  type="button"
-                  onClick={() => handleModeSwitch('simple')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                    isSimple
-                      ? 'bg-[var(--bg-surface-solid)] text-[var(--text-primary)] shadow-sm'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {t('ساده', 'Simple')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleModeSwitch('pro')}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                    !isSimple
-                      ? 'bg-[var(--bg-surface-solid)] text-[var(--text-primary)] shadow-sm'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {t('حرفه‌ای', 'Professional')}
-                </button>
-              </div>
             </div>
           </div>
         </div>

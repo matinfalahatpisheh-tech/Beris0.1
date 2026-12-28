@@ -90,14 +90,14 @@ export function AdaptiveMissionControl({
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
-          <div className="mission-control-panel xl:col-span-7">
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <h3 className="text-xs font-bold flex items-center gap-2">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+          <div className="mission-control-panel xl:col-span-7 flex flex-col">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-[13px] font-semibold flex items-center gap-2 text-[var(--text-primary)]">
                 <Clock3 className="w-4 h-4 text-[var(--brand-primary)]" />
                 {tr('نیازمند توجه', 'Needs attention')}
               </h3>
-              <span className="text-[10px] text-[var(--text-secondary)]">{tr('بر اساس اولویت عملیاتی', 'Ranked by operational priority')}</span>
+              <span className="text-[11px] text-[var(--text-secondary)]">{tr('بر اساس اولویت عملیاتی', 'Ranked by operational priority')}</span>
             </div>
             {topPriorities.length === 0 ? (
               <p className="text-xs text-[var(--text-secondary)] py-3">{tr('اولویت بازی وجود ندارد.', 'No open priorities.')}</p>
@@ -108,24 +108,24 @@ export function AdaptiveMissionControl({
                     key={item.id}
                     type="button"
                     onClick={() => onOpenTarget(item.target.pillar, item.target.subTarget)}
-                    className="mission-priority-row w-full text-start py-3 first:pt-1 last:pb-1 flex items-start gap-3"
+                    className="mission-priority-row w-full text-start py-3 px-2 -mx-2 first:pt-1.5 last:pb-1.5 flex items-start gap-3 cursor-pointer"
                     aria-label={tr(`بازکردن: ${item.titleFa}`, `Open: ${item.titleEn}`)}
                   >
                     <span className={`mission-severity-dot ${severityClass(item.severity)}`} aria-hidden="true" />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-xs font-semibold text-[var(--text-primary)]">
+                      <span className="block text-[13px] font-semibold text-[var(--text-primary)]">
                         {isEn ? item.titleEn : item.titleFa}
                       </span>
-                      <span className="block text-[11px] leading-relaxed text-[var(--text-secondary)] mt-0.5">
+                      <span className="block text-[12px] leading-relaxed text-[var(--text-secondary)] mt-0.5">
                         {isEn ? item.reasonEn : item.reasonFa}
                       </span>
-                      <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--text-secondary)]">
+                      <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
                         <span>{isEn ? item.ownerLabelEn : item.ownerLabelFa}</span>
                         <span aria-hidden="true">·</span>
                         <span>{isEn ? item.sourceLabelEn : item.sourceLabelFa}</span>
                       </span>
                     </span>
-                    <span className="mission-action-link shrink-0">
+                    <span className="mission-action-link shrink-0 mt-0.5">
                       {isEn ? item.ctaLabelEn : item.ctaLabelFa}
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </span>
@@ -135,39 +135,53 @@ export function AdaptiveMissionControl({
             )}
           </div>
 
-          <div className="mission-control-panel xl:col-span-5">
-            <div className="flex items-center gap-2 mb-2">
-              <ShieldAlert className="w-4 h-4 text-[var(--status-danger)]" />
-              <h3 className="text-xs font-bold">{tr('هشدارهای مهم', 'Important alerts')}</h3>
+          <div className="mission-control-panel xl:col-span-5 flex flex-col">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-[13px] font-semibold flex items-center gap-2 text-[var(--text-primary)]">
+                <ShieldAlert className="w-4 h-4 text-[var(--status-danger)]" />
+                {tr('هشدارهای مهم', 'Important alerts')}
+              </h3>
+              {alerts.length > 0 && (
+                <span
+                  className="text-[11px] font-semibold text-[var(--status-danger)] tabular-nums"
+                  aria-label={tr(`${alerts.length} هشدار ثبت‌شده`, `${alerts.length} active alerts`)}
+                >
+                  {alerts.length}
+                </span>
+              )}
             </div>
             {alerts.length === 0 ? (
               <p className="text-xs text-[var(--text-secondary)] py-3">{tr('هشدار بحرانی فعالی ثبت نشده است.', 'No active critical alerts.')}</p>
             ) : (
-              <div className="flex items-center gap-3 py-2">
-                <span className="mission-alert-count" aria-label={tr(`${alerts.length} هشدار ثبت‌شده`, `${alerts.length} active alerts`)}>
-                  {alerts.length}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold">{tr('هشدار مهم ثبت شده', 'Important alerts recorded')}</div>
-                  <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed">
-                    {tr('جزئیات و دلیل هر هشدار در فید هشدارهای بحرانی پایین داشبورد آمده است.', 'Details and reasons are listed in the critical alerts feed below.')}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenTarget(alerts[0].target.pillar, alerts[0].target.subTarget)}
-                  className="mission-action-link shrink-0"
-                >
-                  {tr('رفتن به بخش', 'Open area')} <ArrowUpRight className="w-3.5 h-3.5" />
-                </button>
+              <div className="divide-y divide-[var(--border-hairline)] flex-1">
+                {topAlerts.map((alert) => (
+                  <button
+                    key={alert.id}
+                    type="button"
+                    onClick={() => onOpenTarget(alert.target.pillar, alert.target.subTarget)}
+                    className="mission-alert-row w-full text-start py-3 px-2 -mx-2 first:pt-1.5 last:pb-1.5 flex items-start justify-between gap-3 cursor-pointer"
+                  >
+                    <span className="min-w-0 flex-1 space-y-1">
+                      <span className="block text-[13px] font-semibold text-[var(--text-primary)]">
+                        {isEn ? alert.titleEn : alert.titleFa}
+                      </span>
+                      <span className="block text-[12px] text-[var(--text-secondary)] leading-relaxed line-clamp-2">
+                        {isEn ? alert.reasonEn : alert.reasonFa}
+                      </span>
+                    </span>
+                    <span className="mission-action-link shrink-0 mt-0.5">
+                      {tr('بررسی', 'Open')} <ArrowUpRight className="w-3.5 h-3.5" />
+                    </span>
+                  </button>
+                ))}
               </div>
             )}
           </div>
 
-          <div className="mission-control-panel xl:col-span-6">
-            <div className="flex items-center gap-2 mb-2">
+          <div className="mission-control-panel xl:col-span-6 flex flex-col">
+            <div className="flex items-center gap-2 mb-3">
               <Bot className="w-4 h-4 text-[var(--brand-primary)]" />
-              <h3 className="text-xs font-bold">{tr('بینش بریس', 'Beris insight')}</h3>
+              <h3 className="text-[13px] font-semibold">{tr('بینش بریس', 'Beris insight')}</h3>
               {leadInsight && (
                 <span className="mission-confidence">
                   {leadInsight.isReliable ? tr('مبتنی بر داده', 'Data-backed') : tr('داده ناکافی', 'Limited data')}
@@ -175,37 +189,39 @@ export function AdaptiveMissionControl({
               )}
             </div>
             {leadInsight ? (
-              <>
-                <p className="text-xs font-semibold leading-relaxed">{isEn ? leadInsight.observationEn : leadInsight.observationFa}</p>
-                <p className="text-[11px] leading-relaxed text-[var(--text-secondary)] mt-1">{leadInsight.suggestedActionFa}</p>
+              <div className="flex-1 flex flex-col justify-between gap-2">
+                <div>
+                  <p className="text-[13px] font-semibold leading-relaxed text-[var(--text-primary)]">{isEn ? leadInsight.observationEn : leadInsight.observationFa}</p>
+                  <p className="text-[12px] leading-relaxed text-[var(--text-secondary)] mt-1">{leadInsight.suggestedActionFa}</p>
+                </div>
                 <button
                   type="button"
                   onClick={() => onInspectTrace(leadInsight.trace)}
-                  className="mission-action-link mt-2"
+                  className="mission-action-link self-start cursor-pointer"
                 >
                   {tr('مشاهده منبع تحلیل', 'Inspect insight source')} <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
-              </>
+              </div>
             ) : (
               <p className="text-xs text-[var(--text-secondary)]">{tr('هنوز بینش قابل ارائه‌ای وجود ندارد.', 'No insight available yet.')}</p>
             )}
           </div>
 
-          <div className="mission-control-panel xl:col-span-6">
-            <div className="flex items-center gap-2 mb-2">
+          <div className="mission-control-panel xl:col-span-6 flex flex-col">
+            <div className="flex items-center gap-2 mb-3">
               <Activity className="w-4 h-4 text-[var(--text-secondary)]" />
-              <h3 className="text-xs font-bold">{tr('تازه‌ترین فعالیت', 'Recent activity')}</h3>
-              <span className="text-[10px] text-[var(--text-secondary)] ms-auto">{tr('از گزارش ممیزی', 'From audit log')}</span>
+              <h3 className="text-[13px] font-semibold">{tr('تازه‌ترین فعالیت', 'Recent activity')}</h3>
+              <span className="text-[11px] text-[var(--text-secondary)] ms-auto">{tr('از گزارش ممیزی', 'From audit log')}</span>
             </div>
             {recentActivities.length === 0 ? (
               <p className="text-xs text-[var(--text-secondary)]">{tr('فعالیتی در محدوده دسترسی شما ثبت نشده است.', 'No permitted activity yet.')}</p>
             ) : (
-              <div className="space-y-2">
+              <div className="divide-y divide-[var(--border-hairline)]">
                 {recentActivities.map((event) => (
-                  <div key={event.id} className="border-s-2 border-[var(--border-hairline)] ps-3">
-                    <div className="text-xs font-semibold truncate">{event.titleFa}</div>
-                    <div className="text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{event.summary}</div>
-                    <div className="text-[10px] text-[var(--text-secondary)] mt-1 flex flex-wrap gap-1.5">
+                  <div key={event.id} className="py-2.5 first:pt-0.5 last:pb-0.5">
+                    <div className="text-[13px] font-semibold truncate text-[var(--text-primary)]">{event.titleFa}</div>
+                    <div className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">{event.summary}</div>
+                    <div className="text-[11px] text-[var(--text-secondary)] mt-1 flex flex-wrap gap-1.5 tabular-nums">
                       <span>{event.actorName}</span>
                       <span aria-hidden="true">·</span>
                       <span>{event.actorType === 'ai' ? tr('هوش مصنوعی', 'AI') : event.actorType === 'system' ? tr('سیستم', 'System') : tr('کاربر', 'User')}</span>

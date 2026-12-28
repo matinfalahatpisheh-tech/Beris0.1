@@ -463,8 +463,8 @@ export function AiInlineConversationPanel({
       className={
         'ai-inline-panel fixed inset-x-3 z-[34] mx-auto w-auto rounded-[28px] border overflow-hidden ' +
         (expanded || historyOpen
-          ? 'ai-inline-panel-expanded bottom-[calc(4.75rem+4.5rem+env(safe-area-inset-bottom))] md:bottom-[5.25rem] max-w-[780px]'
-          : 'ai-inline-panel-compact bottom-[calc(4.75rem+4.5rem+env(safe-area-inset-bottom))] md:bottom-[5.25rem] max-w-[580px]')
+          ? 'ai-inline-panel-expanded bottom-[calc(4.75rem+4.75rem+env(safe-area-inset-bottom))] md:bottom-[5.75rem] max-w-[780px]'
+          : 'ai-inline-panel-compact bottom-[calc(4.75rem+4.75rem+env(safe-area-inset-bottom))] md:bottom-[5.75rem] max-w-[580px]')
       }
     >
       <div aria-hidden="true" className="flex justify-center pt-2 pb-1">

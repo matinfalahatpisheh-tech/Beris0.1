@@ -55,6 +55,7 @@ import {
   resolveEffectiveAccent,
 } from '../lib/workspaceTheme.ts';
 import { AiDock } from './os/AiDock.tsx';
+import type { CapsuleEvent } from './os/capsuleTypes.ts';
 import { UniversalContextInspector } from './os/UniversalContextInspector.tsx';
 import { GlassSheet } from './os/GlassPrimitives.tsx';
 import {
@@ -226,6 +227,16 @@ interface OsShellLayoutProps {
   onGoBack?: () => void;
   authToken?: string | null;
   onOpenSearchResult?: (item: GlobalSearchResultItem) => void;
+  liveActivity?: { message: string; undoInvoiceId?: string } | null;
+  capsuleEvent?: CapsuleEvent | null;
+  backgroundTasks?: CapsuleEvent[];
+  grantedPermissions?: ReadonlySet<string> | null;
+  onCapsuleAction?: (event: CapsuleEvent, actionId: string, answerOption?: string) => void;
+  onDismissCapsuleEvent?: () => void;
+  onCancelCommand?: () => void;
+  inlineConversationOpen?: boolean;
+  onUndoInvoice?: (invoiceId: string) => void;
+  onDismissLiveActivity?: () => void;
   isLtr?: boolean;
   children: ReactNode;
 }
@@ -273,6 +284,16 @@ export function OsShellLayout({
   onGoBack,
   authToken = null,
   onOpenSearchResult,
+  liveActivity = null,
+  capsuleEvent = null,
+  backgroundTasks,
+  grantedPermissions = null,
+  onCapsuleAction,
+  onDismissCapsuleEvent,
+  onCancelCommand,
+  inlineConversationOpen = false,
+  onUndoInvoice,
+  onDismissLiveActivity,
   isLtr = false,
   children,
 }: OsShellLayoutProps) {
@@ -624,17 +645,17 @@ export function OsShellLayout({
                             handleNavClick(group.pillar);
                           }
                         }}
-                        className={`flex-1 min-w-0 min-h-[42px] ${
+                        className={`flex-1 min-w-0 min-h-[40px] ${
                           railCollapsed ? 'px-0 justify-center' : 'px-3 justify-between'
-                        } rounded-xl flex items-center gap-2 text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        } rounded-xl flex items-center gap-2 text-[13.5px] transition-colors cursor-pointer whitespace-nowrap ${
                           isGroupActive
-                            ? 'bg-[var(--brand-primary)] text-white shadow-sm'
-                            : 'hover:bg-[var(--bg-surface-muted)]/70 text-[var(--text-primary)]'
+                            ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold'
+                            : 'hover:bg-[var(--bg-surface-muted)]/70 text-[var(--text-primary)] font-medium'
                         }`}
                       >
                         <span
                           className={`flex items-center gap-2.5 min-w-0 ${
-                            isGroupActive ? '' : 'text-[var(--text-secondary)]'
+                            isGroupActive ? 'text-[var(--brand-primary)]' : 'text-[var(--text-secondary)]'
                           }`}
                         >
                           <GroupIcon className="w-4 h-4 shrink-0" />
@@ -642,8 +663,8 @@ export function OsShellLayout({
                         </span>
                         {!railCollapsed && groupBadge > 0 && (
                           <span
-                            className={`text-[11px] font-bold tabular-nums shrink-0 ${
-                              isGroupActive ? 'text-white/90' : 'text-[var(--brand-gold)]'
+                            className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+                              isGroupActive ? 'text-[var(--brand-primary)]' : 'text-[var(--text-secondary)]'
                             }`}
                           >
                             {fmtNum(groupBadge)}
@@ -712,31 +733,14 @@ export function OsShellLayout({
                 );
               })}
             </nav>
-
-            {/* Permission-Gated Quick Create Action (hidden when user has zero create permissions) */}
-            {canCreateAny && (
-              <button
-                type="button"
-                onClick={onOpenQuickAdd}
-                title={railCollapsed ? primaryActionLabel : undefined}
-                className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Plus className="w-4 h-4 shrink-0" />
-                {!railCollapsed && <span className="truncate">{primaryActionLabel}</span>}
-              </button>
-            )}
           </div>
 
           {/* Bottom: User + Demo-Only Role Preview + Theme & Personalize */}
           <div className="space-y-2.5 pt-3 border-t border-[var(--border-hairline)] shrink-0">
             {!railCollapsed && canSwitchRole && (
               <label className="block space-y-1">
-                <span className="text-[10px] text-[var(--text-secondary)] px-1 inline-flex items-center gap-1.5">
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: activeRoleSwatch }}
-                  />
-                  <span>{tr('پیش‌نمایش نقش (دمو)', 'Demo Role Preview')}</span>
+                <span className="text-[10.5px] text-[var(--text-secondary)] px-1 block">
+                  {tr('پیش‌نمایش نقش (دمو)', 'Demo Role Preview')}
                 </span>
                 <select
                   aria-label={tr('تغییر میز کار نقش', 'Switch active role workspace')}
@@ -927,7 +931,7 @@ export function OsShellLayout({
                     }
                     className={`hidden md:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[10.5px] font-medium whitespace-nowrap shrink-0 tabular-nums transition-colors ${
                       isRecordingVoice || commandBusy
-                        ? 'bg-white/12 text-white'
+                        ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
                         : isOffline
                           ? 'bg-[var(--status-warning)]/14 text-[var(--status-warning)]'
                           : 'bg-[var(--bg-surface-muted)]/85 text-[var(--text-secondary)]'
@@ -994,17 +998,6 @@ export function OsShellLayout({
                       <span className="hidden xl:inline">{isEn ? 'FA' : 'EN'}</span>
                     </button>
                   )}
-
-                  {/* Quick Theme / Personalization Button */}
-                  <button
-                    type="button"
-                    onClick={() => setPersonalizeOpen(true)}
-                    aria-label={tr('تنظیم ظاهر و رنگ‌بندی', 'Theme & appearance')}
-                    title={tr('تنظیم ظاهر و رنگ‌بندی', 'Theme & appearance')}
-                    className="w-8 h-8 rounded-full hover:bg-[var(--brand-primary-soft)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--brand-primary)] transition-colors"
-                  >
-                    <Palette className="w-4 h-4" />
-                  </button>
 
                   {/* Help & Shortcuts Popover */}
                   <div className="relative">
@@ -1153,7 +1146,7 @@ export function OsShellLayout({
           {children}
         </main>
 
-        {/* Always-Centered Floating Bottom AI Command Console inside the main content column */}
+        {/* Always-Centered Living Dynamic Island AI Command Backbone */}
         <AiDock
           workspaceContextLabel={
             hasProvider && ctx.activeWorkspaceDef
@@ -1162,6 +1155,8 @@ export function OsShellLayout({
                 : ctx.activeWorkspaceDef.labelFa
               : ROLE_WORKSPACES[activeRoleId]?.titleFa
           }
+          activePillar={activePillar}
+          activeSubTarget={activeSubTarget}
           commandInput={commandInput}
           onCommandInputChange={onCommandInputChange}
           onSubmitCommand={onSubmitCommand}
@@ -1174,6 +1169,24 @@ export function OsShellLayout({
           onTriggerUploadFile={onTriggerUploadFile}
           onOpenAiConversation={onOpenAiConversation ?? onOpenContextualAi}
           onOpenAiWorkspace={() => handleNavClick('ai_workforce')}
+          onOpenQuickAdd={canCreateAny ? onOpenQuickAdd : undefined}
+          onOpenCommandPalette={onOpenCommandPalette}
+          onOpenNotifications={onOpenNotifications}
+          onOpenApprovals={() => handleNavClick('work_center', 'approvals')}
+          isOffline={isOffline}
+          pendingQueueCount={pendingQueueCount}
+          approvalBadgeCount={effectiveWorkBadge}
+          notificationCount={notificationCount}
+          liveActivity={liveActivity}
+          capsuleEvent={capsuleEvent}
+          backgroundTasks={backgroundTasks}
+          grantedPermissions={grantedPermissions}
+          onCapsuleAction={onCapsuleAction}
+          onDismissCapsuleEvent={onDismissCapsuleEvent}
+          onCancelCommand={onCancelCommand}
+          inlineConversationOpen={inlineConversationOpen}
+          onUndoInvoice={onUndoInvoice}
+          onDismissLiveActivity={onDismissLiveActivity}
           isEn={isEn}
           sidebarCollapsed={railCollapsed}
         />
