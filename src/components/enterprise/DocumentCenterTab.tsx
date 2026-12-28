@@ -4,6 +4,7 @@ import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import { mutateApiJson } from '../../lib/apiClient.ts';
 import { GlassCard } from '../os/GlassPrimitives.tsx';
+import { useAsyncAction } from './useAsyncAction.ts';
 
 export interface DocumentsOverview {
   documents: Array<{
@@ -41,24 +42,29 @@ export function DocumentCenterTab({ data, authToken, onSuccess, onError }: Props
   const [refCode, setRefCode] = useState('');
   const [verNoteByDoc, setVerNoteByDoc] = useState<Record<string, string>>({});
 
+  const { run, isBusy } = useAsyncAction();
+
   const handleCreateDoc = async () => {
     try {
-      await mutateApiJson({
-        url: '/api/enterprise/documents',
-        method: 'POST',
-        token: authToken,
-        body: {
-          title,
-          category,
-          accessScope: scope,
-          expiresAtIso: expiresAt || null,
-          referenceUrlOrCode: refCode,
-        },
+      await run('create', async (idempotencyKey) => {
+        await mutateApiJson({
+          url: '/api/enterprise/documents',
+          method: 'POST',
+          token: authToken,
+          idempotencyKey,
+          body: {
+            title,
+            category,
+            accessScope: scope,
+            expiresAtIso: expiresAt || null,
+            referenceUrlOrCode: refCode,
+          },
+        });
+        setTitle('');
+        setExpiresAt('');
+        setRefCode('');
+        await onSuccess(t('سند جدید در مرکز اسناد ثبت شد ✓', 'Document created ✓'));
       });
-      setTitle('');
-      setExpiresAt('');
-      setRefCode('');
-      await onSuccess(t('سند جدید در مرکز اسناد ثبت شد ✓', 'Document created ✓'));
     } catch (err) {
       onError(err instanceof Error ? err.message : t('خطا در ثبت سند.', 'Document creation failed.'));
     }
@@ -105,8 +111,9 @@ export function DocumentCenterTab({ data, authToken, onSuccess, onError }: Props
           />
           <button
             type="button"
+            disabled={isBusy('create')}
             onClick={() => void handleCreateDoc()}
-            className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+            className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             {t('ثبت سند', 'Create Document')}
           </button>
@@ -176,22 +183,26 @@ export function DocumentCenterTab({ data, authToken, onSuccess, onError }: Props
                   />
                   <button
                     type="button"
+                    disabled={isBusy(`version:${doc.id}`)}
                     onClick={async () => {
                       const note = (verNoteByDoc[doc.id] ?? '').trim();
                       try {
-                        await mutateApiJson({
-                          url: `/api/enterprise/documents/${doc.id}/version`,
-                          method: 'POST',
-                          token: authToken,
-                          body: { note },
+                        await run(`version:${doc.id}`, async (idempotencyKey) => {
+                          await mutateApiJson({
+                            url: `/api/enterprise/documents/${doc.id}/version`,
+                            method: 'POST',
+                            token: authToken,
+                            idempotencyKey,
+                            body: { note },
+                          });
+                          setVerNoteByDoc((prev) => ({ ...prev, [doc.id]: '' }));
+                          await onSuccess(t(`نسخه جدید «${doc.title}» ثبت شد ✓`, `New version added to ${doc.title} ✓`));
                         });
-                        setVerNoteByDoc((prev) => ({ ...prev, [doc.id]: '' }));
-                        await onSuccess(t(`نسخه جدید «${doc.title}» ثبت شد ✓`, `New version added to ${doc.title} ✓`));
                       } catch (err) {
                         onError(err instanceof Error ? err.message : t('خطا در ثبت نسخه جدید.', 'Version update failed.'));
                       }
                     }}
-                    className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold cursor-pointer"
+                    className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold cursor-pointer disabled:opacity-50"
                   >
                     {t('ارتقا نسخه', 'Add Version')}
                   </button>

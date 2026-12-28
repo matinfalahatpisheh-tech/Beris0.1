@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Brain,
@@ -15,7 +15,8 @@ import {
 } from 'lucide-react';
 import type { AiMemoryItem } from '../engine/types.ts';
 import { useI18n } from '../i18n/index.tsx';
-import { HttpJsonError, safeReadJson } from '../lib/http.ts';
+import { fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
+import { HttpJsonError } from '../lib/http.ts';
 import { RequestScopeGuard } from '../lib/requestScopeGuard.ts';
 import {
   type BrowserSpeechHandle,
@@ -48,6 +49,8 @@ interface AgentMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  /** Marks the localised welcome message; its text is built at render time. */
+  welcomeVariant?: 'initial' | 'new_conversation';
   providerName?: string;
   toolsUsed?: string[];
   preparedDraft?: AgentDraftPreview;
@@ -83,6 +86,41 @@ interface AssistantWorkspaceViewProps {
   }) => void;
 }
 
+type WelcomeVariant = 'initial' | 'new_conversation';
+
+const WELCOME_MESSAGE_MARKER = (variant: WelcomeVariant): AgentMessage => ({
+  id: 'welcome',
+  role: 'assistant',
+  text: '',
+  welcomeVariant: variant,
+});
+
+/** Single source of the localised welcome message (the stored message is only a marker). */
+function buildWelcomeMessage(
+  variant: WelcomeVariant,
+  lang: string,
+  businessName: string,
+  t: (fa: string, en: string) => string
+): AgentMessage {
+  const text =
+    variant === 'initial'
+      ? lang === 'en'
+        ? `Hello! I am your AI Business Agent for ${businessName}. I inspect only verified data available to your role.`
+        : `سلام! من دستیار هوشمند کسب‌وکار «${businessName}» هستم. فقط داده‌های معتبر و مجاز نقش شما را بررسی می‌کنم.`
+      : lang === 'en'
+        ? `New conversation started for ${businessName}. I will use only verified business data available to your role.`
+        : `گفتگوی تازه شروع شد. وضعیت «${businessName}» را با داده‌های معتبر و فقط در محدوده دسترسی شما بررسی می‌کنم.`;
+  return {
+    id: 'welcome',
+    role: 'assistant',
+    text,
+    suggestedActions: [
+      { label: t('نمای کلی خانه', 'Home Overview'), targetSection: 'home' },
+      { label: t('گزارش‌های تحلیلی', 'Analytics & Simulator'), targetSection: 'analytics' },
+    ],
+  };
+}
+
 export function AssistantWorkspaceView({
   workspace,
   token,
@@ -97,20 +135,32 @@ export function AssistantWorkspaceView({
 }: AssistantWorkspaceViewProps) {
   const { lang, t, formatMoney, formatDate } = useI18n();
   const [workspaceTab, setWorkspaceTab] = useState<'command_center' | 'chat_memory'>('command_center');
-  const [messages, setMessages] = useState<AgentMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      text:
-        lang === 'en'
-          ? `Hello! I am your AI Business Agent for ${workspace.business.name}. I inspect your live ledger, inventory, batches, and checks using verified backend tools—never guessing numbers.`
-          : `سلام! من دستیار هوشمند کسب‌وکار «${workspace.business.name}» هستم. مستقیماً به دفتر کل، انبار، بچ‌ها و چک‌های شما دسترسی دارم و فقط با اعداد قطعی سیستم پاسخ می‌دهم و پیش‌نویس آماده می‌کنم.`,
-      suggestedActions: [
-        { label: t('نمای کلی خانه', 'Home Overview'), targetSection: 'home' },
-        { label: t('گزارش‌های تحلیلی', 'Analytics & Simulator'), targetSection: 'analytics' },
-      ],
-    },
-  ]);
+  // The welcome message is stored as a marker only; its text is localised at render time so a
+  // language toggle never has to reset the conversation.
+  const [messages, setMessages] = useState<AgentMessage[]>([WELCOME_MESSAGE_MARKER('initial')]);
+  const displayMessages = useMemo(
+    () =>
+      messages.map((m) =>
+        m.welcomeVariant ? buildWelcomeMessage(m.welcomeVariant, lang, workspace.business.name, t) : m
+      ),
+    // `t` is derived from `lang`
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [messages, lang, workspace.business.name]
+  );
+  const onNavigateRef = useRef(onNavigate);
+  onNavigateRef.current = onNavigate;
+  const onSaveDraftRef = useRef(onSaveDraftFromAgent);
+  onSaveDraftRef.current = onSaveDraftFromAgent;
+  const stableNavigate = useCallback<AssistantWorkspaceViewProps['onNavigate']>(
+    (section, subTab) => onNavigateRef.current(section, subTab),
+    []
+  );
+  const stableSaveDraft = useCallback(
+    (draft: AgentDraftPreview, confirmNow: boolean) => onSaveDraftRef.current(draft, confirmNow),
+    []
+  );
+  const abortRef = useRef<AbortController | null>(null);
+  const [memError, setMemError] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -132,6 +182,8 @@ export function AssistantWorkspaceView({
   useEffect(() => {
     const scopeToken = requestScopeGuardRef.current.begin();
     let active = true;
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(false);
     setInput('');
     setRecording(false);
@@ -140,36 +192,24 @@ export function AssistantWorkspaceView({
     setMemContent('');
     setMemScope('business');
     setMemBusy(false);
+    setMemError(null);
     setConversationLoading(true);
     setConversationId(null);
     // Do not leave a previous tenant's transcript visible while the next scope loads.
-    setMessages([{
-      id: 'welcome',
-      role: 'assistant',
-      text: lang === 'en'
-        ? `Hello! I am your AI Business Agent for ${workspace.business.name}. I inspect only verified data available to your role.`
-        : `سلام! من دستیار هوشمند کسب‌وکار «${workspace.business.name}» هستم. فقط داده‌های معتبر و مجاز نقش شما را بررسی می‌کنم.`,
-      suggestedActions: [
-        { label: t('نمای کلی خانه', 'Home Overview'), targetSection: 'home' },
-        { label: t('گزارش‌های تحلیلی', 'Analytics & Simulator'), targetSection: 'analytics' },
-      ],
-    }]);
-    void fetch('/api/ai/advisor/conversation/latest', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then((response) => safeReadJson<{
-        conversation: null | {
+    setMessages([WELCOME_MESSAGE_MARKER('initial')]);
+    void fetchApiJson<{
+      conversation: null | {
+        id: string;
+        messages: Array<{
           id: string;
-          messages: Array<{
-            id: string;
-            role: 'user' | 'assistant';
-            content: string;
-            providerName: string;
-            suggestedActions: AgentMessage['suggestedActions'];
-            responseMetadata?: Record<string, unknown>;
-          }>;
-        };
-      }>(response, 'بازیابی گفتگوی دستیار ناموفق بود'))
+          role: 'user' | 'assistant';
+          content: string;
+          providerName: string;
+          suggestedActions: AgentMessage['suggestedActions'];
+          responseMetadata?: Record<string, unknown>;
+        }>;
+      };
+    }>({ url: '/api/ai/advisor/conversation/latest', token, signal: controller.signal })
       .then(({ conversation }) => {
         if (!active) return;
         setConversationId(conversation?.id ?? null);
@@ -200,6 +240,8 @@ export function AssistantWorkspaceView({
       });
     return () => {
       active = false;
+      controller.abort();
+      if (abortRef.current === controller) abortRef.current = null;
       if (requestScopeGuardRef.current.isCurrent(scopeToken)) requestScopeGuardRef.current.invalidate();
       const recorder = recorderRef.current;
       if (recorder) {
@@ -212,7 +254,7 @@ export function AssistantWorkspaceView({
       speechRef.current?.stop();
       speechRef.current = null;
     };
-  }, [token, workspace.business.id, lang]);
+  }, [token, workspace.business.id]);
 
   const sendQuestion = async (questionText: string, expectedScopeToken?: number) => {
     const q = questionText.trim();
@@ -231,22 +273,7 @@ export function AssistantWorkspaceView({
 
     try {
       const requestId = `beris_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
-      const res = await fetch('/api/ai/advisor', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          question: q,
-          conversationId,
-          requestId,
-          uiContext: { activeWorkspace, activeSubTab },
-          providerMode: aiProviderMode,
-          lang,
-        }),
-      });
-      const data = await safeReadJson<{
+      const data = await mutateApiJson<{
         conversationId: string;
         answer: {
           providerName: string;
@@ -257,7 +284,20 @@ export function AssistantWorkspaceView({
         toolsUsed?: string[];
         preparedDraft?: AgentDraftPreview;
         memorySaved?: unknown;
-      }>(res, 'خطای دستیار');
+      }>({
+        url: '/api/ai/advisor',
+        method: 'POST',
+        token,
+        signal: abortRef.current?.signal,
+        body: {
+          question: q,
+          conversationId,
+          requestId,
+          uiContext: { activeWorkspace, activeSubTab },
+          providerMode: aiProviderMode,
+          lang,
+        },
+      });
       if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
 
       setConversationId(data.conversationId);
@@ -304,24 +344,15 @@ export function AssistantWorkspaceView({
     const scopeToken = requestScopeGuardRef.current.capture();
     setConversationLoading(true);
     try {
-      const response = await fetch('/api/ai/advisor/conversation', {
+      const data = await mutateApiJson<{ conversationId: string }>({
+        url: '/api/ai/advisor/conversation',
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        token,
+        signal: abortRef.current?.signal,
       });
-      const data = await safeReadJson<{ conversationId: string }>(response, 'ساخت گفتگوی جدید ناموفق بود');
       if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
       setConversationId(data.conversationId);
-      setMessages([{
-        id: 'welcome',
-        role: 'assistant',
-        text: lang === 'en'
-          ? `New conversation started for ${workspace.business.name}. I will use only verified business data available to your role.`
-          : `گفتگوی تازه شروع شد. وضعیت «${workspace.business.name}» را با داده‌های معتبر و فقط در محدوده دسترسی شما بررسی می‌کنم.`,
-        suggestedActions: [
-          { label: t('نمای کلی خانه', 'Home Overview'), targetSection: 'home' },
-          { label: t('گزارش‌های تحلیلی', 'Analytics & Simulator'), targetSection: 'analytics' },
-        ],
-      }]);
+      setMessages([WELCOME_MESSAGE_MARKER('new_conversation')]);
     } catch (error) {
       if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
       setMessages((previous) => [...previous, {
@@ -339,25 +370,26 @@ export function AssistantWorkspaceView({
     if (!memTitle.trim() || !memContent.trim() || memBusy) return;
     const scopeToken = requestScopeGuardRef.current.capture();
     setMemBusy(true);
+    setMemError(null);
     try {
-      const res = await fetch('/api/ai/memories', {
+      await mutateApiJson({
+        url: '/api/ai/memories',
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
+        token,
+        signal: abortRef.current?.signal,
+        body: {
           title: memTitle.trim(),
           content: memContent.trim(),
           scope: memScope,
-        }),
+        },
       });
       if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
-      if (res.ok) {
-        setMemTitle('');
-        setMemContent('');
-        await onRefreshWorkspace();
-      }
+      setMemTitle('');
+      setMemContent('');
+      await onRefreshWorkspace();
+    } catch (err) {
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
+      setMemError(err instanceof Error ? err.message : t('ذخیره حافظه ناموفق بود.', 'Could not save memory.'));
     } finally {
       if (requestScopeGuardRef.current.isCurrent(scopeToken)) setMemBusy(false);
     }
@@ -365,12 +397,18 @@ export function AssistantWorkspaceView({
 
   const handleDeleteMemory = async (id: string) => {
     const scopeToken = requestScopeGuardRef.current.capture();
-    const res = await fetch(`/api/ai/memories/${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok && requestScopeGuardRef.current.isCurrent(scopeToken)) {
-      await onRefreshWorkspace();
+    setMemError(null);
+    try {
+      await mutateApiJson({
+        url: `/api/ai/memories/${encodeURIComponent(id)}`,
+        method: 'DELETE',
+        token,
+        signal: abortRef.current?.signal,
+      });
+      if (requestScopeGuardRef.current.isCurrent(scopeToken)) await onRefreshWorkspace();
+    } catch (err) {
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
+      setMemError(err instanceof Error ? err.message : t('حذف حافظه ناموفق بود.', 'Could not delete memory.'));
     }
   };
 
@@ -427,18 +465,16 @@ export function AssistantWorkspaceView({
               reader.readAsDataURL(blob);
             });
             if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
-            const res = await fetch('/api/ai/transcribe-command', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({ audioDataUrl, providerMode: aiProviderMode, lang }),
-            });
-            const data = await safeReadJson<{
+            const data = await mutateApiJson<{
               transcript?: string;
               aiStatus?: AssistantWorkspaceViewProps['aiStatus'];
-            }>(res, 'تبدیل صدا انجام نشد');
+            }>({
+              url: '/api/ai/transcribe-command',
+              method: 'POST',
+              token,
+              signal: abortRef.current?.signal,
+              body: { audioDataUrl, providerMode: aiProviderMode, lang },
+            });
             if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
             if (data.aiStatus && onAiStatusChange) {
               onAiStatusChange(data.aiStatus);
@@ -628,89 +664,8 @@ export function AssistantWorkspaceView({
               {t('در حال بازیابی گفتگوی قبلی…', 'Restoring previous conversation…')}
             </div>
           )}
-          {messages.map((m) => (
-            <div
-              key={m.id}
-              className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
-            >
-              <div
-                className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                  m.role === 'user'
-                    ? 'bg-[var(--brand-primary)] text-white'
-                    : 'bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)]'
-                }`}
-              >
-                <div className="whitespace-pre-line">{m.text}</div>
-
-                {m.toolsUsed && m.toolsUsed.length > 0 && (
-                  <div className="mt-2.5 pt-2 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
-                    <Wrench className="w-3 h-3 text-[var(--brand-primary)]" />
-                    <span>{t('ابزارهای اجراشده:', 'Verified tools:')}</span>
-                    {m.toolsUsed.map((tool) => (
-                      <code
-                        key={tool}
-                        className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)]"
-                      >
-                        {tool}
-                      </code>
-                    ))}
-                  </div>
-                )}
-
-                {m.preparedDraft && (
-                  <div className="mt-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--brand-primary)]/30 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold flex items-center gap-1.5 text-[var(--brand-primary)]">
-                        <FileText className="w-4 h-4" />
-                        {t('پیش‌نویس آماده تأیید', 'Draft Ready for Approval')} ({m.preparedDraft.docKind})
-                      </span>
-                      <span className="text-xs font-bold tabular-nums">
-                        {formatMoney(m.preparedDraft.grandTotalRial)}
-                      </span>
-                    </div>
-                    <div className="text-xs text-[var(--text-secondary)]">
-                      {m.preparedDraft.partyName} · {m.preparedDraft.lines.map((l) => `${l.qty} ${l.unit} ${l.description}`).join('، ')}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onSaveDraftFromAgent(m.preparedDraft!, false)}
-                        className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>{t('ایجاد پیش‌نویس در سیستم (بدون ثبت قطعی)', 'Create Draft Only')}</span>
-                      </button>
-                      <span className="text-[11px] text-[var(--text-secondary)]">
-                        {t(
-                          'ثبت نهایی فقط پس از بازبینی انسانی در ماژول فروش/خرید انجام می‌شود.',
-                          'Final posting requires human review inside Sales/Purchases.'
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {m.suggestedActions && m.suggestedActions.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {m.suggestedActions.map((act) => (
-                      <button
-                        key={act.label}
-                        type="button"
-                        onClick={() => onNavigate(act.targetSection, act.targetSubTab)}
-                        className="text-xs px-3 py-1 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-medium cursor-pointer"
-                      >
-                        {act.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              {m.providerName && (
-                <span className="text-[10px] text-[var(--text-secondary)] mt-1 px-1">
-                  {m.providerName}
-                </span>
-              )}
-            </div>
+          {displayMessages.map((m) => (
+            <MessageBubble key={m.id} m={m} onNavigate={stableNavigate} onSaveDraft={stableSaveDraft} />
           ))}
           {busy && (
             <div className="text-xs text-[var(--text-secondary)] animate-pulse px-2">
@@ -790,6 +745,11 @@ export function AssistantWorkspaceView({
             )}
           </p>
 
+          {memError && (
+            <div role="alert" className="text-xs text-[var(--status-danger)]">
+              {memError}
+            </div>
+          )}
           <form onSubmit={handleAddMemory} className="space-y-2 pt-2 border-t border-[var(--border-hairline)]">
             <div className="grid grid-cols-3 gap-2">
               <input
@@ -894,3 +854,99 @@ export function AssistantWorkspaceView({
     </div>
   );
 }
+
+const MessageBubble = memo(function MessageBubble({
+  m,
+  onNavigate,
+  onSaveDraft,
+}: {
+  m: AgentMessage;
+  onNavigate: AssistantWorkspaceViewProps['onNavigate'];
+  onSaveDraft: (draft: AgentDraftPreview, confirmNow: boolean) => Promise<void>;
+}) {
+  const { t, formatMoney } = useI18n();
+  return (
+    <div
+      key={m.id}
+      className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
+    >
+      <div
+        className={`max-w-[88%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+          m.role === 'user'
+            ? 'bg-[var(--brand-primary)] text-white'
+            : 'bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)]'
+        }`}
+      >
+        <div className="whitespace-pre-line">{m.text}</div>
+
+        {m.toolsUsed && m.toolsUsed.length > 0 && (
+          <div className="mt-2.5 pt-2 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+            <Wrench className="w-3 h-3 text-[var(--brand-primary)]" />
+            <span>{t('ابزارهای اجراشده:', 'Verified tools:')}</span>
+            {m.toolsUsed.map((tool) => (
+              <code
+                key={tool}
+                className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)]"
+              >
+                {tool}
+              </code>
+            ))}
+          </div>
+        )}
+
+        {m.preparedDraft && (
+          <div className="mt-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--brand-primary)]/30 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold flex items-center gap-1.5 text-[var(--brand-primary)]">
+                <FileText className="w-4 h-4" />
+                {t('پیش‌نویس آماده تأیید', 'Draft Ready for Approval')} ({m.preparedDraft.docKind})
+              </span>
+              <span className="text-xs font-bold tabular-nums">
+                {formatMoney(m.preparedDraft.grandTotalRial)}
+              </span>
+            </div>
+            <div className="text-xs text-[var(--text-secondary)]">
+              {m.preparedDraft.partyName} · {m.preparedDraft.lines.map((l) => `${l.qty} ${l.unit} ${l.description}`).join('، ')}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onSaveDraft(m.preparedDraft!, false)}
+                className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>{t('ایجاد پیش‌نویس در سیستم (بدون ثبت قطعی)', 'Create Draft Only')}</span>
+              </button>
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                {t(
+                  'ثبت نهایی فقط پس از بازبینی انسانی در ماژول فروش/خرید انجام می‌شود.',
+                  'Final posting requires human review inside Sales/Purchases.'
+                )}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {m.suggestedActions && m.suggestedActions.length > 0 && (
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {m.suggestedActions.map((act) => (
+              <button
+                key={act.label}
+                type="button"
+                onClick={() => onNavigate(act.targetSection, act.targetSubTab)}
+                className="text-xs px-3 py-1 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-medium cursor-pointer"
+              >
+                {act.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {m.providerName && (
+        <span className="text-[10px] text-[var(--text-secondary)] mt-1 px-1">
+          {m.providerName}
+        </span>
+      )}
+    </div>
+  );
+});

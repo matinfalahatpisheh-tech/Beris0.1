@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -25,6 +25,7 @@ import { DocumentCenterTab, type DocumentsOverview } from './DocumentCenterTab.t
 import { SalesLogisticsTab, type SalesLogisticsOverview } from './SalesLogisticsTab.tsx';
 import { SupportReturnsTab, type SupportOverview } from './SupportReturnsTab.tsx';
 import { TreasuryReconcileTab, type TreasuryOverview } from './TreasuryReconcileTab.tsx';
+import { useAsyncAction } from './useAsyncAction.ts';
 
 type EnterpriseTab =
   | 'sales'
@@ -232,8 +233,17 @@ export function EnterpriseOpsView({
   const [assignUserId, setAssignUserId] = useState('');
   const [assignPosId, setAssignPosId] = useState('');
 
+  // Only the newest load may write state: starting a load aborts the previous one, so a slow
+  // older response (for example the tab the user just left) can never overwrite newer data.
+  const loadControllerRef = useRef<AbortController | null>(null);
+  useEffect(() => () => loadControllerRef.current?.abort(), []);
+
   const loadTabData = useCallback(
     async (target: EnterpriseTab) => {
+      loadControllerRef.current?.abort();
+      const controller = new AbortController();
+      loadControllerRef.current = controller;
+      const { signal } = controller;
       setLoading(true);
       setErrorMsg(null);
       try {
@@ -241,49 +251,64 @@ export function EnterpriseOpsView({
           const data = await fetchApiJson<SalesLogisticsOverview>({
             url: '/api/enterprise/sales-logistics',
             token: authToken,
+            signal,
           });
+          if (signal.aborted) return;
           setSalesData(data);
         } else if (target === 'procurement') {
           const data = await fetchApiJson<ProcurementOverview>({
             url: '/api/enterprise/procurement',
             token: authToken,
+            signal,
           });
+          if (signal.aborted) return;
           setProcurement(data);
         } else if (target === 'settlements') {
           const data = await fetchApiJson<SettlementOverview>({
             url: '/api/enterprise/settlements',
             token: authToken,
+            signal,
           });
+          if (signal.aborted) return;
           setSettlements(data);
         } else if (target === 'treasury') {
           const data = await fetchApiJson<TreasuryOverview>({
             url: '/api/enterprise/treasury',
             token: authToken,
+            signal,
           });
+          if (signal.aborted) return;
           setTreasury(data);
         } else if (target === 'support') {
           const data = await fetchApiJson<SupportOverview>({
             url: '/api/enterprise/support',
             token: authToken,
+            signal,
           });
+          if (signal.aborted) return;
           setSupport(data);
         } else if (target === 'documents') {
           const data = await fetchApiJson<DocumentsOverview>({
             url: '/api/enterprise/documents',
             token: authToken,
+            signal,
           });
+          if (signal.aborted) return;
           setDocsData(data);
         } else {
           const data = await fetchApiJson<OrgOverview>({
             url: '/api/enterprise/org',
             token: authToken,
+            signal,
           });
+          if (signal.aborted) return;
           setOrg(data);
         }
       } catch (err) {
+        if (signal.aborted) return;
         setErrorMsg(err instanceof Error ? err.message : t('خطا در دریافت اطلاعات.', 'Failed to load data.'));
       } finally {
-        setLoading(false);
+        if (loadControllerRef.current === controller) setLoading(false);
       }
     },
     [authToken, t]
@@ -306,12 +331,17 @@ export function EnterpriseOpsView({
     }
   }, [pendingQueueCount, isOffline, tab, loadTabData]);
 
-  const notifyOk = async (msg: string, reloadTab: EnterpriseTab) => {
+  const { run: runAction, isBusy } = useAsyncAction();
+
+  // `skipWorkspaceRefresh` is for staging-only steps that change no workspace data.
+  const notifyOk = async (msg: string, reloadTab: EnterpriseTab, opts?: { skipWorkspaceRefresh?: boolean }) => {
     setSuccessMsg(msg);
     setErrorMsg(null);
     onToast?.(msg);
-    await loadTabData(reloadTab);
-    if (onRefreshWorkspace) await onRefreshWorkspace();
+    await Promise.all([
+      loadTabData(reloadTab),
+      opts?.skipWorkspaceRefresh ? undefined : onRefreshWorkspace?.(),
+    ]);
   };
 
   const handleCreatePr = async () => {
@@ -323,28 +353,38 @@ export function EnterpriseOpsView({
     const qty = Math.max(1, Math.trunc(Number(prQty) || 1));
     const unitPriceRial = prPriceRial ? Math.max(0, Math.trunc(Number(prPriceRial))) : product.costPriceRial;
     try {
-      await mutateApiJson({
-        url: '/api/enterprise/procurement/requisitions',
-        method: 'POST',
-        token: authToken,
-        idempotencyKey: createIdempotencyKey(),
-        body: { lines: [{ productId: product.id, qty, unitPriceRial }] },
+      await runAction('pr:create', async (idempotencyKey) => {
+        await mutateApiJson({
+          url: '/api/enterprise/procurement/requisitions',
+          method: 'POST',
+          token: authToken,
+          idempotencyKey,
+          body: { lines: [{ productId: product.id, qty, unitPriceRial }] },
+        });
+        setPrQty('1');
+        setPrPriceRial('');
+        await notifyOk(t('درخواست خرید (PR) ثبت شد ✓', 'Purchase requisition created ✓'), 'procurement');
       });
-      setPrQty('1');
-      setPrPriceRial('');
-      await notifyOk(t('درخواست خرید (PR) ثبت شد ✓', 'Purchase requisition created ✓'), 'procurement');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t('خطا در ثبت درخواست خرید.', 'Failed to create PR.'));
     }
   };
 
   const selectedGrnOrder = procurement?.orders.find((order) => order.id === grnPoId) ?? null;
+  // One pass over all GRNs: received qty (accepted + quarantined + damaged) per `poId:productId`.
+  const receivedQtyByPoProduct = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const grn of procurement?.grns ?? []) {
+      if (!grn.poId) continue;
+      for (const line of grn.lines ?? []) {
+        const key = `${grn.poId}:${line.productId}`;
+        totals.set(key, (totals.get(key) ?? 0) + line.acceptedQty + line.quarantinedQty + line.damagedQty);
+      }
+    }
+    return totals;
+  }, [procurement?.grns]);
   const getPreviouslyReceivedQty = (poId: string, productId: string): number =>
-    (procurement?.grns ?? [])
-      .filter((grn) => grn.poId === poId)
-      .flatMap((grn) => grn.lines ?? [])
-      .filter((line) => line.productId === productId)
-      .reduce((sum, line) => sum + line.acceptedQty + line.quarantinedQty + line.damagedQty, 0);
+    receivedQtyByPoProduct.get(`${poId}:${productId}`) ?? 0;
 
   const openGoodsReceipt = (po: ProcurementOverview['orders'][number]) => {
     setGrnPoId(po.id);
@@ -531,6 +571,17 @@ export function EnterpriseOpsView({
     }
   };
 
+  // The server only accepts an allocation to an invoice of the payment's party whose type
+  // matches the direction (receive: sale / purchase_return, pay: purchase / sale_return).
+  const settlementPartyId = stPartyId || workspace.parties[0]?.id || '';
+  const allocatableInvoices = (settlements?.openInvoices ?? []).filter(
+    (inv) =>
+      inv.partyId === settlementPartyId &&
+      (stDirection === 'receive'
+        ? inv.type === 'sale' || inv.type === 'purchase_return'
+        : inv.type === 'purchase' || inv.type === 'sale_return')
+  );
+
   const handleCreateMixedSettlement = async () => {
     const partyId = stPartyId || workspace.parties[0]?.id;
     if (!partyId) {
@@ -547,23 +598,25 @@ export function EnterpriseOpsView({
       return;
     }
     const total = cash + bank;
-    const inv = settlements?.openInvoices.find((i) => i.invoiceId === stInvoiceId);
+    const inv = allocatableInvoices.find((i) => i.invoiceId === stInvoiceId);
     const allocations = inv
       ? [{ invoiceId: inv.invoiceId, amountRial: Math.min(total, inv.outstandingRial) }]
       : [];
 
     try {
-      await mutateApiJson({
-        url: '/api/enterprise/settlements',
-        method: 'POST',
-        token: authToken,
-        idempotencyKey: createIdempotencyKey(),
-        body: { direction: stDirection, partyId, instruments, allocations },
+      await runAction('settlement:create', async (idempotencyKey) => {
+        await mutateApiJson({
+          url: '/api/enterprise/settlements',
+          method: 'POST',
+          token: authToken,
+          idempotencyKey,
+          body: { direction: stDirection, partyId, instruments, allocations },
+        });
+        setStCashRial('');
+        setStBankRial('');
+        setStInvoiceId('');
+        await notifyOk(t('سند تسویه و تخصیص فاکتور ثبت شد ✓', 'Settlement & allocation posted ✓'), 'settlements');
       });
-      setStCashRial('');
-      setStBankRial('');
-      setStInvoiceId('');
-      await notifyOk(t('سند تسویه و تخصیص فاکتور ثبت شد ✓', 'Settlement & allocation posted ✓'), 'settlements');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t('خطا در ثبت تسویه.', 'Failed to post settlement.'));
     }
@@ -694,8 +747,9 @@ export function EnterpriseOpsView({
               />
               <button
                 type="button"
+                disabled={isBusy('pr:create')}
                 onClick={() => void handleCreatePr()}
-                className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 {t('ثبت درخواست خرید', 'Submit PR')}
               </button>
@@ -726,20 +780,24 @@ export function EnterpriseOpsView({
                       {procurement.permissions.canApprove && pr.status === 'pending_approval' && (
                         <button
                           type="button"
+                          disabled={isBusy(`pr:approve:${pr.id}`)}
                           onClick={async () => {
                             try {
-                              await mutateApiJson({
-                                url: `/api/enterprise/procurement/requisitions/${pr.id}/decision`,
-                                method: 'POST',
-                                token: authToken,
-                                body: { decision: 'approve' },
+                              await runAction(`pr:approve:${pr.id}`, async (idempotencyKey) => {
+                                await mutateApiJson({
+                                  url: `/api/enterprise/procurement/requisitions/${pr.id}/decision`,
+                                  method: 'POST',
+                                  token: authToken,
+                                  idempotencyKey,
+                                  body: { decision: 'approve' },
+                                });
+                                await notifyOk(t(`درخواست ${pr.number} تأیید شد ✓`, `${pr.number} approved ✓`), 'procurement');
                               });
-                              await notifyOk(t(`درخواست ${pr.number} تأیید شد ✓`, `${pr.number} approved ✓`), 'procurement');
                             } catch (err) {
                               setErrorMsg(err instanceof Error ? err.message : t('خطا در تأیید.', 'Approve failed.'));
                             }
                           }}
-                          className="min-h-[30px] px-2.5 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold cursor-pointer"
+                          className="min-h-[30px] px-2.5 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold cursor-pointer disabled:opacity-50"
                         >
                           {t('تأیید', 'Approve')}
                         </button>
@@ -891,20 +949,24 @@ export function EnterpriseOpsView({
                         </span>
                         <button
                           type="button"
+                          disabled={isBusy(`qc:release:${qc.id}`)}
                           onClick={async () => {
                             try {
-                              await mutateApiJson({
-                                url: `/api/enterprise/procurement/inspections/${qc.id}/resolve`,
-                                method: 'POST',
-                                token: authToken,
-                                body: { acceptedQty: qc.quarantinedQty, damagedQty: 0, notes: 'تأیید کیفیت سالم' },
+                              await runAction(`qc:release:${qc.id}`, async (idempotencyKey) => {
+                                await mutateApiJson({
+                                  url: `/api/enterprise/procurement/inspections/${qc.id}/resolve`,
+                                  method: 'POST',
+                                  token: authToken,
+                                  idempotencyKey,
+                                  body: { acceptedQty: qc.quarantinedQty, damagedQty: 0, notes: 'تأیید کیفیت سالم' },
+                                });
+                                await notifyOk(t('کالا از قرنطینه آزاد شد ✓', 'Released from quarantine ✓'), 'procurement');
                               });
-                              await notifyOk(t('کالا از قرنطینه آزاد شد ✓', 'Released from quarantine ✓'), 'procurement');
                             } catch (err) {
                               setErrorMsg(err instanceof Error ? err.message : t('خطا در آزادسازی.', 'QC release failed.'));
                             }
                           }}
-                          className="min-h-[30px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer"
+                          className="min-h-[30px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer disabled:opacity-50"
                         >
                           {t('آزادسازی سالم', 'Release OK')}
                         </button>
@@ -922,7 +984,7 @@ export function EnterpriseOpsView({
                         )}
                       </div>
                       {m.discrepancies.slice(0, 4).map((item, index) => (
-                        <p key={index} className="pr-2 border-r-2 border-[var(--status-danger)]/50 text-[10px] leading-relaxed text-[var(--status-danger)]">
+                        <p key={index} className="ps-2 border-s-2 border-[var(--status-danger)]/50 text-[10px] leading-relaxed text-[var(--status-danger)]">
                           {item.detailFa}
                         </p>
                       ))}
@@ -945,7 +1007,10 @@ export function EnterpriseOpsView({
             <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
               <select
                 value={stDirection}
-                onChange={(e) => setStDirection(e.target.value as 'receive' | 'pay')}
+                onChange={(e) => {
+                  setStDirection(e.target.value as 'receive' | 'pay');
+                  setStInvoiceId('');
+                }}
                 className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
               >
                 <option value="receive">{t('دریافت از مشتری', 'Customer Receipt')}</option>
@@ -953,7 +1018,10 @@ export function EnterpriseOpsView({
               </select>
               <select
                 value={stPartyId}
-                onChange={(e) => setStPartyId(e.target.value)}
+                onChange={(e) => {
+                  setStPartyId(e.target.value);
+                  setStInvoiceId('');
+                }}
                 className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
               >
                 {workspace.parties.map((p) => (
@@ -984,7 +1052,7 @@ export function EnterpriseOpsView({
                 className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
               >
                 <option value="">{t('اعتبار آزاد (بدون تخصیص)', 'Unallocated credit')}</option>
-                {settlements?.openInvoices.map((inv) => (
+                {allocatableInvoices.map((inv) => (
                   <option key={inv.invoiceId} value={inv.invoiceId}>
                     {inv.number} ({formatToman(inv.outstandingRial)})
                   </option>
@@ -992,8 +1060,9 @@ export function EnterpriseOpsView({
               </select>
               <button
                 type="button"
+                disabled={isBusy('settlement:create')}
                 onClick={() => void handleCreateMixedSettlement()}
-                className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 {t('ثبت سند تسویه', 'Post Settlement')}
               </button>
@@ -1025,20 +1094,24 @@ export function EnterpriseOpsView({
                     {settlements.canReverse && p.status === 'posted' && (
                       <button
                         type="button"
+                        disabled={isBusy(`settlement:reverse:${p.id}`)}
                         onClick={async () => {
                           try {
-                            await mutateApiJson({
-                              url: `/api/enterprise/settlements/${p.id}/reverse`,
-                              method: 'POST',
-                              token: authToken,
-                              body: { reason: 'اصلاح سند تسویه از مرکز کنترل مالی' },
+                            await runAction(`settlement:reverse:${p.id}`, async (idempotencyKey) => {
+                              await mutateApiJson({
+                                url: `/api/enterprise/settlements/${p.id}/reverse`,
+                                method: 'POST',
+                                token: authToken,
+                                idempotencyKey,
+                                body: { reason: 'اصلاح سند تسویه از مرکز کنترل مالی' },
+                              });
+                              await notifyOk(t('سند تسویه برگردان شد ✓', 'Settlement reversed ✓'), 'settlements');
                             });
-                            await notifyOk(t('سند تسویه برگردان شد ✓', 'Settlement reversed ✓'), 'settlements');
                           } catch (err) {
                             setErrorMsg(err instanceof Error ? err.message : t('برگردان ناموفق بود.', 'Reverse failed.'));
                           }
                         }}
-                        className="min-h-[30px] px-2.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[30px] px-2.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                       >
                         <RotateCcw className="w-3 h-3" />
                         <span>{t('برگردان', 'Reverse')}</span>
@@ -1057,7 +1130,7 @@ export function EnterpriseOpsView({
         <TreasuryReconcileTab
           data={treasury}
           authToken={authToken}
-          onSuccess={(msg) => notifyOk(msg, 'treasury')}
+          onSuccess={(msg, opts) => notifyOk(msg, 'treasury', opts)}
           onError={(msg) => setErrorMsg(msg)}
         />
       )}
@@ -1105,22 +1178,26 @@ export function EnterpriseOpsView({
                   />
                   <button
                     type="button"
+                    disabled={isBusy('org:dept')}
                     onClick={async () => {
                       try {
-                        await mutateApiJson({
-                          url: '/api/enterprise/org/departments',
-                          method: 'POST',
-                          token: authToken,
-                          body: { name: deptName, code: deptCode },
+                        await runAction('org:dept', async (idempotencyKey) => {
+                          await mutateApiJson({
+                            url: '/api/enterprise/org/departments',
+                            method: 'POST',
+                            token: authToken,
+                            idempotencyKey,
+                            body: { name: deptName, code: deptCode },
+                          });
+                          setDeptName('');
+                          setDeptCode('');
+                          await notifyOk(t('واحد سازمانی ایجاد شد ✓', 'Department created ✓'), 'organization');
                         });
-                        setDeptName('');
-                        setDeptCode('');
-                        await notifyOk(t('واحد سازمانی ایجاد شد ✓', 'Department created ✓'), 'organization');
                       } catch (err) {
                         setErrorMsg(err instanceof Error ? err.message : t('خطا.', 'Failed.'));
                       }
                     }}
-                    className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+                    className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
                     {t('ثبت', 'Add')}
                   </button>
@@ -1157,22 +1234,26 @@ export function EnterpriseOpsView({
                   </select>
                   <button
                     type="button"
+                    disabled={isBusy('org:position')}
                     onClick={async () => {
                       try {
-                        await mutateApiJson({
-                          url: '/api/enterprise/org/positions',
-                          method: 'POST',
-                          token: authToken,
-                          body: { title: posTitle, code: posCode, permissionRole: posRole },
+                        await runAction('org:position', async (idempotencyKey) => {
+                          await mutateApiJson({
+                            url: '/api/enterprise/org/positions',
+                            method: 'POST',
+                            token: authToken,
+                            idempotencyKey,
+                            body: { title: posTitle, code: posCode, permissionRole: posRole },
+                          });
+                          setPosTitle('');
+                          setPosCode('');
+                          await notifyOk(t('سمت سازمانی ایجاد شد ✓', 'Position created ✓'), 'organization');
                         });
-                        setPosTitle('');
-                        setPosCode('');
-                        await notifyOk(t('سمت سازمانی ایجاد شد ✓', 'Position created ✓'), 'organization');
                       } catch (err) {
                         setErrorMsg(err instanceof Error ? err.message : t('خطا.', 'Failed.'));
                       }
                     }}
-                    className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+                    className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                   >
                     {t('ثبت', 'Add')}
                   </button>
@@ -1212,23 +1293,27 @@ export function EnterpriseOpsView({
                 </select>
                 <button
                   type="button"
+                  disabled={isBusy('org:assign')}
                   onClick={async () => {
                     const userId = assignUserId || workspace.users[0]?.id;
                     const positionId = assignPosId || org.positions[0]?.id;
                     if (!userId || !positionId) return;
                     try {
-                      await mutateApiJson({
-                        url: '/api/enterprise/org/assignments',
-                        method: 'POST',
-                        token: authToken,
-                        body: { userId, positionId },
+                      await runAction('org:assign', async (idempotencyKey) => {
+                        await mutateApiJson({
+                          url: '/api/enterprise/org/assignments',
+                          method: 'POST',
+                          token: authToken,
+                          idempotencyKey,
+                          body: { userId, positionId },
+                        });
+                        await notifyOk(t('سمت به کاربر تخصیص یافت ✓', 'Position assigned ✓'), 'organization');
                       });
-                      await notifyOk(t('سمت به کاربر تخصیص یافت ✓', 'Position assigned ✓'), 'organization');
                     } catch (err) {
                       setErrorMsg(err instanceof Error ? err.message : t('خطا.', 'Failed.'));
                     }
                   }}
-                  className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+                  className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                 >
                   {t('انتساب', 'Assign')}
                 </button>
@@ -1255,23 +1340,27 @@ export function EnterpriseOpsView({
                     {org.canManage && a.active && (
                       <button
                         type="button"
+                        disabled={isBusy(`org:revoke:${a.id}`)}
                         onClick={async () => {
                           try {
-                            await mutateApiJson({
-                              url: `/api/enterprise/org/assignments/${a.id}/revoke`,
-                              method: 'POST',
-                              token: authToken,
-                              body: {},
+                            await runAction(`org:revoke:${a.id}`, async (idempotencyKey) => {
+                              await mutateApiJson({
+                                url: `/api/enterprise/org/assignments/${a.id}/revoke`,
+                                method: 'POST',
+                                token: authToken,
+                                idempotencyKey,
+                                body: {},
+                              });
+                              await notifyOk(
+                                t('سمت لغو و نشست‌های فعال کاربر ابطال شد ✓', 'Assignment revoked & sessions invalidated ✓'),
+                                'organization'
+                              );
                             });
-                            await notifyOk(
-                              t('سمت لغو و نشست‌های فعال کاربر ابطال شد ✓', 'Assignment revoked & sessions invalidated ✓'),
-                              'organization'
-                            );
                           } catch (err) {
                             setErrorMsg(err instanceof Error ? err.message : t('خطا در لغو.', 'Revoke failed.'));
                           }
                         }}
-                        className="min-h-[30px] px-2.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] font-medium cursor-pointer"
+                        className="min-h-[30px] px-2.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] font-medium cursor-pointer disabled:opacity-50"
                       >
                         {t('لغو و ابطال نشست', 'Revoke')}
                       </button>

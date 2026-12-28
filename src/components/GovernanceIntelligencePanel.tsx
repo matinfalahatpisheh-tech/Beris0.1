@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -36,9 +36,13 @@ export function GovernanceIntelligencePanel({
   const isEn = lang === 'en';
   const fmtNum = (val: number) => (isEn ? String(val) : toPersianDigits(val));
 
+  // Each memo computes only what its own mode renders (the radar does a 3-way match over all invoices).
+  const isIntelligence = mode === 'intelligence';
+  const isWorkforce = mode === 'ai_workforce';
+
   const snapshots = useMemo(
-    () => computeTimeMachineSnapshots(workspace.journalEntries),
-    [workspace.journalEntries]
+    () => (isIntelligence ? computeTimeMachineSnapshots(workspace.journalEntries) : []),
+    [isIntelligence, workspace.journalEntries]
   );
   const [replayIndex, setReplayIndex] = useState<number | null>(null);
   const effectiveIndex =
@@ -49,29 +53,33 @@ export function GovernanceIntelligencePanel({
 
   const radarAlerts = useMemo(
     () =>
-      computeAnomalyAndCollusionRadar(
-        workspace.invoices,
-        workspace.products,
-        workspace.auditLogs,
-        workspace.userPolicies ?? []
-      ),
-    [workspace.invoices, workspace.products, workspace.auditLogs, workspace.userPolicies]
+      isIntelligence
+        ? computeAnomalyAndCollusionRadar(
+            workspace.invoices,
+            workspace.products,
+            workspace.auditLogs,
+            workspace.userPolicies ?? []
+          )
+        : [],
+    [isIntelligence, workspace.invoices, workspace.products, workspace.auditLogs, workspace.userPolicies]
   );
 
   const taxDryRun = useMemo(
-    () => computeTaxDryRun(workspace.invoices, workspace.expenses),
-    [workspace.invoices, workspace.expenses]
+    () => (isIntelligence ? computeTaxDryRun(workspace.invoices, workspace.expenses) : null),
+    [isIntelligence, workspace.invoices, workspace.expenses]
   );
 
   const authorityMetrics = useMemo(
     () =>
-      computeAiAuthorityMetrics(
-        workspace.reviewQueue,
-        workspace.invoices,
-        workspace.workPods ?? [],
-        workspace.auditLogs
-      ),
-    [workspace.reviewQueue, workspace.invoices, workspace.workPods, workspace.auditLogs]
+      isWorkforce
+        ? computeAiAuthorityMetrics(
+            workspace.reviewQueue,
+            workspace.invoices,
+            workspace.workPods ?? [],
+            workspace.auditLogs
+          )
+        : null,
+    [isWorkforce, workspace.reviewQueue, workspace.invoices, workspace.workPods, workspace.auditLogs]
   );
 
   const [selectedPartyId, setSelectedPartyId] = useState<string>(
@@ -83,10 +91,18 @@ export function GovernanceIntelligencePanel({
     workspace.parties.find((p) => p.id === selectedPartyId) ?? workspace.parties[0] ?? null;
   const handshake = useMemo(
     () =>
-      activeParty
+      isWorkforce && activeParty
         ? computeTrustHandshakeSummary(activeParty, workspace.invoices, workspace.checks)
         : null,
-    [activeParty, workspace.invoices, workspace.checks]
+    [isWorkforce, activeParty, workspace.invoices, workspace.checks]
+  );
+
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    },
+    []
   );
 
   const handleCopyHandshake = async () => {
@@ -97,10 +113,11 @@ export function GovernanceIntelligencePanel({
       // Safe fallback when clipboard API is unavailable in sandboxed browsers
     }
     setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = setTimeout(() => setCopiedCode(false), 2000);
   };
 
-  if (mode === 'ai_workforce') {
+  if (mode === 'ai_workforce' && authorityMetrics) {
     return (
       <div className="space-y-4">
         {/* Dynamic AI Authority Contract Telemetry */}
@@ -239,6 +256,7 @@ export function GovernanceIntelligencePanel({
   }
 
   // mode === 'intelligence'
+  if (!taxDryRun) return null;
   return (
     <div className="space-y-4">
       {/* 1. Time-Machine Replay */}

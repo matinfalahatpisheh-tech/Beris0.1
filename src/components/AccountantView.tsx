@@ -5,6 +5,7 @@ import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, tomanToRial } from '../engine/money.ts';
 import { toAsciiDigits, toPersianDigits } from '../engine/persian.ts';
 import type { AccountCode } from '../engine/types.ts';
+import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 
 interface AccountantViewProps {
@@ -17,6 +18,8 @@ interface AccountantViewProps {
     lines: Array<{ accountCode: AccountCode; debitRial: number; creditRial: number }>;
   }) => Promise<void>;
 }
+
+const LIST_PAGE_SIZE = 50;
 
 interface ShareLinkRecord {
   id: string;
@@ -52,32 +55,32 @@ export function AccountantView({
 
   useEffect(() => {
     if (!token) return;
-    fetch('/api/accountant/shares', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then((r) => (r.ok ? r.json() : null))
+    const controller = new AbortController();
+    fetchApiJson<{ shares?: ShareLinkRecord[] }>({ url: '/api/accountant/shares', token, signal: controller.signal })
       .then((d) => {
         if (Array.isArray(d?.shares)) setShares(d.shares);
       })
       .catch(() => {});
+    return () => controller.abort();
   }, [token]);
 
   const handleCreateShare = async () => {
     if (!token || shareBusy) return;
     setShareBusy(true);
     try {
-      const res = await fetch('/api/accountant/shares', {
+      const d = await mutateApiJson<{ share?: ShareLinkRecord }>({
+        url: '/api/accountant/shares',
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ label: shareLabel, expiresInDays: shareDays }),
+        token,
+        body: { label: shareLabel, expiresInDays: shareDays },
+        idempotencyKey: createIdempotencyKey(),
       });
-      const d = await res.json();
-      if (res.ok && d.share) {
-        setShares((prev) => [d.share, ...prev]);
+      if (d.share) {
+        const created = d.share;
+        setShares((prev) => [created, ...prev]);
       }
+    } catch {
+      /* the list simply does not change; the user can retry */
     } finally {
       setShareBusy(false);
     }
@@ -85,12 +88,11 @@ export function AccountantView({
 
   const handleRevokeShare = async (id: string) => {
     if (!token) return;
-    const res = await fetch(`/api/accountant/shares/${id}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) {
+    try {
+      await mutateApiJson({ url: `/api/accountant/shares/${id}`, method: 'DELETE', token });
       setShares((prev) => prev.map((s) => (s.id === id ? { ...s, revoked: true } : s)));
+    } catch {
+      /* revoke failed; link stays active in the list */
     }
   };
 
@@ -114,9 +116,44 @@ export function AccountantView({
   const [bankCsv, setBankCsv] = useState('');
   const [bankUnit, setBankUnit] = useState<'toman' | 'rial'>('toman');
 
-  const trialRows = computeTrialBalance(workspace.journalEntries);
-  const sumDebit = trialRows.reduce((s, r) => s + r.debitTotalRial, 0);
-  const sumCredit = trialRows.reduce((s, r) => s + r.creditTotalRial, 0);
+  const trialRows = useMemo(() => computeTrialBalance(workspace.journalEntries), [workspace.journalEntries]);
+  const sumDebit = useMemo(() => trialRows.reduce((s, r) => s + r.debitTotalRial, 0), [trialRows]);
+  const sumCredit = useMemo(() => trialRows.reduce((s, r) => s + r.creditTotalRial, 0), [trialRows]);
+
+  // Pagination for long lists (journal, ledger, audit)
+  const [journalVisible, setJournalVisible] = useState(LIST_PAGE_SIZE);
+  const [ledgerVisible, setLedgerVisible] = useState(LIST_PAGE_SIZE);
+  const [auditVisible, setAuditVisible] = useState(LIST_PAGE_SIZE);
+  useEffect(() => {
+    setLedgerVisible(LIST_PAGE_SIZE);
+  }, [selectedAccount]);
+  const ledgerLines = useMemo(
+    () =>
+      workspace.journalEntries.flatMap((entry) =>
+        entry.lines
+          .filter((l) => l.accountCode === selectedAccount)
+          .map((l) => ({
+            entryId: entry.id,
+            dateIso: entry.dateIso,
+            description: entry.description,
+            debitRial: l.debitRial,
+            creditRial: l.creditRial,
+          }))
+      ),
+    [workspace.journalEntries, selectedAccount]
+  );
+  const showMore = (remaining: number, onClick: () => void) =>
+    remaining > 0 ? (
+      <div className="flex justify-center py-2">
+        <button
+          type="button"
+          onClick={onClick}
+          className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
+        >
+          نمایش بیشتر ({toPersianDigits(remaining)})
+        </button>
+      </div>
+    ) : null;
 
   const openDrafts = workspace.invoices.filter((i) => i.status === 'draft').length;
   const bouncedChecks = workspace.checks.filter((c) => c.status === 'bounced').length;
@@ -242,7 +279,7 @@ export function AccountantView({
               <button
                 type="button"
                 onClick={() => onUpdatePeriodLock(null)}
-                className="text-xs text-[var(--brand-primary)] hover:underline mr-2 cursor-pointer"
+                className="text-xs text-[var(--brand-primary)] hover:underline me-2 cursor-pointer"
               >
                 باز کردن قفل
               </button>
@@ -438,7 +475,7 @@ export function AccountantView({
 
       {tab === 'journal' && (
         <div className="space-y-3">
-          {workspace.journalEntries.map((entry) => (
+          {workspace.journalEntries.slice(0, journalVisible).map((entry) => (
             <div key={entry.id} className="soft-card p-4 overflow-x-auto">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[var(--border-hairline)]">
                 <div className="font-semibold text-sm flex items-center gap-2">
@@ -455,11 +492,11 @@ export function AccountantView({
               </div>
               <table className="w-full text-xs sm:text-sm tabular-nums">
                 <thead>
-                  <tr className="text-[var(--text-secondary)] text-right border-b border-[var(--border-hairline)]">
+                  <tr className="text-[var(--text-secondary)] text-start border-b border-[var(--border-hairline)]">
                     <th className="py-1.5 font-medium">کد حساب</th>
                     <th className="py-1.5 font-medium">نام حساب</th>
-                    <th className="py-1.5 font-medium text-left">بدهکار</th>
-                    <th className="py-1.5 font-medium text-left">بستانکار</th>
+                    <th className="py-1.5 font-medium text-end">بدهکار</th>
+                    <th className="py-1.5 font-medium text-end">بستانکار</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -467,10 +504,10 @@ export function AccountantView({
                     <tr key={idx}>
                       <td className="py-2 text-[var(--text-secondary)]">{toPersianDigits(line.accountCode)}</td>
                       <td className="py-2 font-medium">{line.accountName}</td>
-                      <td className="py-2 text-left font-medium">
+                      <td className="py-2 text-end font-medium">
                         {line.debitRial > 0 ? formatToman(line.debitRial) : '—'}
                       </td>
-                      <td className="py-2 text-left font-medium">
+                      <td className="py-2 text-end font-medium">
                         {line.creditRial > 0 ? formatToman(line.creditRial) : '—'}
                       </td>
                     </tr>
@@ -479,6 +516,9 @@ export function AccountantView({
               </table>
             </div>
           ))}
+          {showMore(workspace.journalEntries.length - journalVisible, () =>
+            setJournalVisible((n) => n + LIST_PAGE_SIZE)
+          )}
         </div>
       )}
 
@@ -486,12 +526,12 @@ export function AccountantView({
         <div className="soft-card p-4 overflow-x-auto">
           <table className="w-full text-xs sm:text-sm tabular-nums">
             <thead>
-              <tr className="text-[var(--text-secondary)] text-right border-b border-[var(--border-hairline)]">
+              <tr className="text-[var(--text-secondary)] text-start border-b border-[var(--border-hairline)]">
                 <th className="py-2 font-medium">کد</th>
                 <th className="py-2 font-medium">حساب</th>
-                <th className="py-2 font-medium text-left">گردش بدهکار</th>
-                <th className="py-2 font-medium text-left">گردش بستانکار</th>
-                <th className="py-2 font-medium text-left">مانده خالص</th>
+                <th className="py-2 font-medium text-end">گردش بدهکار</th>
+                <th className="py-2 font-medium text-end">گردش بستانکار</th>
+                <th className="py-2 font-medium text-end">مانده خالص</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -499,9 +539,9 @@ export function AccountantView({
                 <tr key={row.accountCode}>
                   <td className="py-2.5 text-[var(--text-secondary)]">{toPersianDigits(row.accountCode)}</td>
                   <td className="py-2.5 font-medium">{row.accountName}</td>
-                  <td className="py-2.5 text-left">{formatToman(row.debitTotalRial)}</td>
-                  <td className="py-2.5 text-left">{formatToman(row.creditTotalRial)}</td>
-                  <td className="py-2.5 text-left font-semibold">
+                  <td className="py-2.5 text-end">{formatToman(row.debitTotalRial)}</td>
+                  <td className="py-2.5 text-end">{formatToman(row.creditTotalRial)}</td>
+                  <td className="py-2.5 text-end font-semibold">
                     {formatToman(Math.abs(row.netBalanceRial))}{' '}
                     <span className="text-xs font-normal text-[var(--text-secondary)]">
                       {row.netBalanceRial >= 0 ? 'بد' : 'بس'}
@@ -515,9 +555,9 @@ export function AccountantView({
                 <td colSpan={2} className="py-3">
                   جمع کل تراز آزمایشی (تراز کامل ✓)
                 </td>
-                <td className="py-3 text-left text-[var(--brand-primary)]">{formatToman(sumDebit)}</td>
-                <td className="py-3 text-left text-[var(--brand-primary)]">{formatToman(sumCredit)}</td>
-                <td className="py-3 text-left text-[var(--status-success)]">
+                <td className="py-3 text-end text-[var(--brand-primary)]">{formatToman(sumDebit)}</td>
+                <td className="py-3 text-end text-[var(--brand-primary)]">{formatToman(sumCredit)}</td>
+                <td className="py-3 text-end text-[var(--status-success)]">
                   {sumDebit === sumCredit ? '۰ (تراز)' : 'نامتوازن'}
                 </td>
               </tr>
@@ -526,19 +566,8 @@ export function AccountantView({
         </div>
       )}
 
-      {tab === 'ledger' && (() => {
-        const ledgerLines = workspace.journalEntries.flatMap((entry) =>
-          entry.lines
-            .filter((l) => l.accountCode === selectedAccount)
-            .map((l) => ({
-              entryId: entry.id,
-              dateIso: entry.dateIso,
-              description: entry.description,
-              debitRial: l.debitRial,
-              creditRial: l.creditRial,
-            }))
-        );
-        return (
+      {tab === 'ledger' && (
+        <>
           <div className="soft-card p-4 space-y-4 overflow-x-auto">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-semibold">گردش تفصیلی حساب در دفتر کل</div>
@@ -559,28 +588,29 @@ export function AccountantView({
             ) : (
               <table className="w-full text-xs sm:text-sm tabular-nums">
                 <thead>
-                  <tr className="text-[var(--text-secondary)] text-right border-b border-[var(--border-hairline)]">
+                  <tr className="text-[var(--text-secondary)] text-start border-b border-[var(--border-hairline)]">
                     <th className="py-2 font-medium">تاریخ</th>
                     <th className="py-2 font-medium">شرح سند</th>
-                    <th className="py-2 font-medium text-left">بدهکار</th>
-                    <th className="py-2 font-medium text-left">بستانکار</th>
+                    <th className="py-2 font-medium text-end">بدهکار</th>
+                    <th className="py-2 font-medium text-end">بستانکار</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)]">
-                  {ledgerLines.map((row, i) => (
+                  {ledgerLines.slice(0, ledgerVisible).map((row, i) => (
                     <tr key={`${row.entryId}_${i}`}>
                       <td className="py-2.5 text-[var(--text-secondary)]">{jalaliDateLabel(row.dateIso)}</td>
                       <td className="py-2.5 font-medium">{row.description}</td>
-                      <td className="py-2.5 text-left">{row.debitRial > 0 ? formatToman(row.debitRial) : '—'}</td>
-                      <td className="py-2.5 text-left">{row.creditRial > 0 ? formatToman(row.creditRial) : '—'}</td>
+                      <td className="py-2.5 text-end">{row.debitRial > 0 ? formatToman(row.debitRial) : '—'}</td>
+                      <td className="py-2.5 text-end">{row.creditRial > 0 ? formatToman(row.creditRial) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             )}
+            {showMore(ledgerLines.length - ledgerVisible, () => setLedgerVisible((n) => n + LIST_PAGE_SIZE))}
           </div>
-        );
-      })()}
+        </>
+      )}
 
       {tab === 'reconcile' && (
         <div className="soft-card p-5 space-y-4">
@@ -639,7 +669,7 @@ export function AccountantView({
                       <div className="font-semibold">{item.bank.desc}</div>
                       <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">{item.bank.dateText}</div>
                     </div>
-                    <div className="text-left tabular-nums">
+                    <div className="text-end tabular-nums">
                       <div className="font-bold">{formatToman(item.bank.signedRial)}</div>
                       {item.ledger ? (
                         <div className="text-[11px] text-[var(--status-success)] inline-flex items-center gap-1">
@@ -677,7 +707,7 @@ export function AccountantView({
 
       {tab === 'audit' && (
         <div className="soft-card divide-y divide-[var(--border-hairline)]">
-          {workspace.auditLogs.map((log) => (
+          {workspace.auditLogs.slice(0, auditVisible).map((log) => (
             <div key={log.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-start gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-[var(--brand-primary)] mt-0.5 shrink-0" />
@@ -691,6 +721,7 @@ export function AccountantView({
               </div>
             </div>
           ))}
+          {showMore(workspace.auditLogs.length - auditVisible, () => setAuditVisible((n) => n + LIST_PAGE_SIZE))}
         </div>
       )}
 

@@ -1,12 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   Download,
   FileSpreadsheet,
-  Minus,
-  Package,
   Plus,
   Printer,
   RotateCcw,
@@ -15,18 +12,20 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  buildLedgerAggregate,
   computeCashFlowForecast,
   computeLiquiditySummary,
   computeProfitAndLoss,
-  computeTrialBalance,
 } from '../engine/accounting.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, rialToToman } from '../engine/money.ts';
-import { persianMatch, toPersianDigits } from '../engine/persian.ts';
+import { createPersianMatcher, toPersianDigits } from '../engine/persian.ts';
 import type { CashFlowScenario, InvoiceRecord, SourceTrace } from '../engine/types.ts';
 import { downloadBusinessExcelWorkbook, downloadCsvFile } from '../lib/excel.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
+
+const INVOICES_PAGE_SIZE = 60;
 
 interface InvoicesViewProps {
   mode: 'sales' | 'purchases';
@@ -58,33 +57,49 @@ export function InvoicesListView({
   const [statusFilter, setStatusFilter] = useState<'all' | 'confirmed' | 'draft' | 'reversed'>('all');
   const [subSection, setSubSection] = useState<'invoices' | 'expenses'>('invoices');
 
-  const baseList = workspace.invoices.filter((inv) => {
-    const isModeMatch =
-      mode === 'sales'
-        ? inv.type === 'sale' || inv.type === 'sale_return'
-        : inv.type === 'purchase' || inv.type === 'purchase_return';
-    if (!isModeMatch) return false;
-    if (statusFilter !== 'all' && inv.status !== statusFilter) return false;
-    if (searchQuery && !persianMatch(inv.partyName, searchQuery) && !persianMatch(inv.number, searchQuery)) {
-      return false;
-    }
-    return true;
-  });
+  const baseList = useMemo(() => {
+    const matches = searchQuery ? createPersianMatcher(searchQuery) : null;
+    return workspace.invoices.filter((inv) => {
+      const isModeMatch =
+        mode === 'sales'
+          ? inv.type === 'sale' || inv.type === 'sale_return'
+          : inv.type === 'purchase' || inv.type === 'purchase_return';
+      if (!isModeMatch) return false;
+      if (statusFilter !== 'all' && inv.status !== statusFilter) return false;
+      if (matches && !matches(inv.partyName) && !matches(inv.number)) {
+        return false;
+      }
+      return true;
+    });
+  }, [workspace.invoices, mode, statusFilter, searchQuery]);
 
-  const confirmedInMode = workspace.invoices.filter(
-    (inv) =>
-      inv.status === 'confirmed' &&
-      (mode === 'sales' ? inv.type === 'sale' : inv.type === 'purchase')
+  const [visibleCount, setVisibleCount] = useState(INVOICES_PAGE_SIZE);
+  useEffect(() => {
+    setVisibleCount(INVOICES_PAGE_SIZE);
+  }, [mode, statusFilter, searchQuery]);
+
+  const { totalAmount, totalRemaining } = useMemo(() => {
+    let amount = 0;
+    let remaining = 0;
+    for (const inv of workspace.invoices) {
+      if (inv.status === 'confirmed' && (mode === 'sales' ? inv.type === 'sale' : inv.type === 'purchase')) {
+        amount += inv.grandTotalRial;
+        remaining += inv.remainingCreditRial;
+      }
+    }
+    return { totalAmount: amount, totalRemaining: remaining };
+  }, [workspace.invoices, mode]);
+  const draftCount = useMemo(
+    () =>
+      workspace.invoices.filter(
+        (inv) =>
+          inv.status === 'draft' &&
+          (mode === 'sales'
+            ? inv.type === 'sale' || inv.type === 'sale_return'
+            : inv.type === 'purchase' || inv.type === 'purchase_return')
+      ).length,
+    [workspace.invoices, mode]
   );
-  const totalAmount = confirmedInMode.reduce((s, i) => s + i.grandTotalRial, 0);
-  const totalRemaining = confirmedInMode.reduce((s, i) => s + i.remainingCreditRial, 0);
-  const draftCount = workspace.invoices.filter(
-    (inv) =>
-      inv.status === 'draft' &&
-      (mode === 'sales'
-        ? inv.type === 'sale' || inv.type === 'sale_return'
-        : inv.type === 'purchase' || inv.type === 'purchase_return')
-  ).length;
 
   return (
     <div className="space-y-5 pb-8">
@@ -238,7 +253,7 @@ export function InvoicesListView({
               هنوز فاکتوری با این فیلتر ثبت نشده است.
             </div>
           ) : (
-            baseList.map((inv) => (
+            baseList.slice(0, visibleCount).map((inv) => (
               <div
                 key={inv.id}
                 onClick={() => onSelectInvoice(inv)}
@@ -326,160 +341,19 @@ export function InvoicesListView({
               </div>
             ))
           )}
+          {baseList.length > visibleCount && (
+            <div className="p-3 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((n) => n + INVOICES_PAGE_SIZE)}
+                className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
+              >
+                نمایش بیشتر ({toPersianDigits(baseList.length - visibleCount)})
+              </button>
+            </div>
+          )}
         </div>
       )}
-    </div>
-  );
-}
-
-export function InventoryView({
-  workspace,
-  searchQuery,
-  onOrderRestock,
-  onAddProduct,
-  onAdjustStock,
-  onGenerateLowStockDraft,
-}: {
-  workspace: WorkspaceSnapshot;
-  searchQuery: string;
-  onOrderRestock: () => void;
-  onAddProduct: () => void;
-  onAdjustStock: (productId: string, mode: 'in' | 'out', qty: number, reason: string) => Promise<void>;
-  onGenerateLowStockDraft: () => Promise<void>;
-}) {
-  const [lowOnly, setLowOnly] = useState(false);
-  const [draftBusy, setDraftBusy] = useState(false);
-
-  const lowProducts = workspace.products.filter((p) => p.stockQty <= p.minStockThreshold);
-  const products = workspace.products.filter((p) => {
-    if (lowOnly && p.stockQty > p.minStockThreshold) return false;
-    if (searchQuery && !persianMatch(p.name, searchQuery) && !persianMatch(p.sku, searchQuery)) return false;
-    return true;
-  });
-
-  return (
-    <div className="space-y-5 pb-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">انبار و کالاها</h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            موجودی کالاها با ثبت فاکتور فروش و خرید به‌صورت خودکار به‌روز می‌شود.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onAddProduct}
-            className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-4 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>تعریف کالای جدید</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOrderRestock}
-            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-full bg-[var(--brand-primary)] text-white text-sm font-medium cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>فاکتور خرید / شارژ انبار</span>
-          </button>
-        </div>
-      </div>
-
-      {/* AI Low-Stock Alert + 1-tap Purchase Draft */}
-      {lowProducts.length > 0 && (
-        <div className="soft-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5 text-xs sm:text-sm">
-            <Sparkles className="w-4 h-4 text-[var(--brand-gold)] shrink-0 mt-0.5" />
-            <div>
-              <div className="font-semibold">
-                پیشنهاد هوشمند انبار: {toPersianDigits(lowProducts.length)} کالا به حداقل موجودی رسیده است
-              </div>
-              <div className="text-xs text-[var(--text-secondary)] mt-0.5">
-                {lowProducts.map((p) => p.name).join('، ')}
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setLowOnly((v) => !v)}
-              className="min-h-[38px] px-3 rounded-full border border-[var(--border-hairline)] text-xs font-medium cursor-pointer"
-            >
-              {lowOnly ? 'نمایش همه' : 'فقط کم‌موجودها'}
-            </button>
-            <button
-              type="button"
-              disabled={draftBusy}
-              onClick={async () => {
-                setDraftBusy(true);
-                try {
-                  await onGenerateLowStockDraft();
-                } finally {
-                  setDraftBusy(false);
-                }
-              }}
-              className="min-h-[38px] px-4 rounded-full bg-[var(--brand-gold)] text-white text-xs font-semibold cursor-pointer"
-            >
-              {draftBusy ? 'در حال ساخت پیش‌نویس...' : 'ساخت پیش‌نویس سفارش خرید'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {products.map((pr) => {
-          const isLow = pr.stockQty <= pr.minStockThreshold;
-          return (
-            <div key={pr.id} className="soft-card p-4 flex flex-col justify-between gap-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="font-semibold text-base">{pr.name}</div>
-                  <div className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">کد {pr.sku}</div>
-                </div>
-                <Package className={`w-5 h-5 shrink-0 ${isLow ? 'text-[var(--status-warning)]' : 'text-[var(--brand-primary)]'}`} />
-              </div>
-
-              <div className="flex items-end justify-between pt-2 border-t border-[var(--border-hairline)] tabular-nums">
-                <div>
-                  <div className="text-xs text-[var(--text-secondary)]">فی فروش</div>
-                  <div className="font-bold text-sm">{formatToman(pr.unitPriceRial)}</div>
-                </div>
-                <div className="text-left">
-                  <div className="text-xs text-[var(--text-secondary)]">موجودی فعلی</div>
-                  <div className={`font-bold text-sm flex items-center gap-1 ${isLow ? 'text-[var(--status-warning)]' : ''}`}>
-                    {isLow && <AlertTriangle className="w-3.5 h-3.5" />}
-                    <span>
-                      {toPersianDigits(pr.stockQty)} {pr.unit}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
-                <button
-                  type="button"
-                  onClick={() => onAdjustStock(pr.id, 'in', 1, 'ورود دستی ۱ واحد')}
-                  className="flex-1 min-h-[34px] rounded-xl bg-[var(--bg-canvas)] hover:bg-[var(--brand-primary-soft)] text-xs font-medium flex items-center justify-center gap-1 cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>ورود ۱</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={pr.stockQty <= 0}
-                  onClick={() => onAdjustStock(pr.id, 'out', 1, 'خروج دستی ۱ واحد')}
-                  className="flex-1 min-h-[34px] rounded-xl bg-[var(--bg-canvas)] hover:bg-red-500/10 text-xs font-medium flex items-center justify-center gap-1 disabled:opacity-40 cursor-pointer"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                  <span>خروج ۱</span>
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }
@@ -500,25 +374,42 @@ export function ReportsView({
   );
 
   const today = todayIsoDate();
-  const liquidity = computeLiquiditySummary(
-    workspace.journalEntries,
-    workspace.invoices,
-    workspace.checks,
-    today
+  const ledger = useMemo(() => buildLedgerAggregate(workspace.journalEntries), [workspace.journalEntries]);
+  const liquidity = useMemo(
+    () => computeLiquiditySummary(workspace.journalEntries, workspace.invoices, workspace.checks, today, ledger),
+    [workspace.journalEntries, workspace.invoices, workspace.checks, today, ledger]
   );
-  const pnl = computeProfitAndLoss(workspace.journalEntries);
-  const forecast = computeCashFlowForecast(
-    workspace.journalEntries,
-    workspace.invoices,
-    workspace.checks,
-    workspace.parties,
-    today,
-    horizonDays,
-    scenario,
-    scenario === 'exclude_specific_check' ? excludedCheckId : undefined
+  const pnl = useMemo(() => computeProfitAndLoss(workspace.journalEntries, ledger), [workspace.journalEntries, ledger]);
+  const forecast = useMemo(
+    () =>
+      computeCashFlowForecast(
+        workspace.journalEntries,
+        workspace.invoices,
+        workspace.checks,
+        workspace.parties,
+        today,
+        horizonDays,
+        scenario,
+        scenario === 'exclude_specific_check' ? excludedCheckId : undefined,
+        ledger
+      ),
+    [
+      workspace.journalEntries,
+      workspace.invoices,
+      workspace.checks,
+      workspace.parties,
+      today,
+      horizonDays,
+      scenario,
+      excludedCheckId,
+      ledger,
+    ]
   );
 
-  const openChecks = workspace.checks.filter((c) => c.status === 'in_flow' || c.status === 'deposited');
+  const openChecks = useMemo(
+    () => workspace.checks.filter((c) => c.status === 'in_flow' || c.status === 'deposited'),
+    [workspace.checks]
+  );
   const maxBucketVal = Math.max(1, ...forecast.buckets.map((b) => Math.max(b.inflowRial, b.outflowRial)));
 
   return (
@@ -552,7 +443,7 @@ export function ReportsView({
           <button
             type="button"
             onClick={() => {
-              const tb = computeTrialBalance(workspace.journalEntries);
+              const tb = ledger.trialBalance;
               downloadCsvFile(
                 `تراز-و-سود-زیان-${workspace.business.name.replace(/\s+/g, '-')}.csv`,
                 ['کد حساب', 'نام حساب', 'گردش بدهکار (تومان)', 'گردش بستانکار (تومان)', 'مانده خالص (تومان)'],

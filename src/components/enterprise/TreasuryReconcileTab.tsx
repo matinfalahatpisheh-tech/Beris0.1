@@ -6,6 +6,7 @@ import { normalizePersianText, toAsciiDigits, toPersianDigits } from '../../engi
 import { useI18n } from '../../i18n/index.tsx';
 import { fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
 import { GlassCard } from '../os/GlassPrimitives.tsx';
+import { useAsyncAction } from './useAsyncAction.ts';
 
 export interface TreasuryOverview {
   accounts: Array<{
@@ -72,7 +73,7 @@ interface StatementImportHistoryItem {
 interface Props {
   data: TreasuryOverview | null;
   authToken: string | null;
-  onSuccess: (msg: string) => Promise<void>;
+  onSuccess: (msg: string, opts?: { skipWorkspaceRefresh?: boolean }) => Promise<void>;
   onError: (msg: string) => void;
 }
 
@@ -187,23 +188,28 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
   const [statementHistory, setStatementHistory] = useState<StatementImportHistoryItem[]>([]);
   const [statementHistoryBusy, setStatementHistoryBusy] = useState(false);
 
+  const { run, isBusy } = useAsyncAction();
+
   const handleCreateAccount = async () => {
     try {
-      await mutateApiJson({
-        url: '/api/enterprise/treasury/accounts',
-        method: 'POST',
-        token: authToken,
-        body: {
-          label: accLabel,
-          accountType: accType,
-          bankName,
-          openingBalanceRial: Number(openingRial) || 0,
-        },
+      await run('account', async (idempotencyKey) => {
+        await mutateApiJson({
+          url: '/api/enterprise/treasury/accounts',
+          method: 'POST',
+          token: authToken,
+          idempotencyKey,
+          body: {
+            label: accLabel,
+            accountType: accType,
+            bankName,
+            openingBalanceRial: Number(openingRial) || 0,
+          },
+        });
+        setAccLabel('');
+        setBankName('');
+        setOpeningRial('');
+        await onSuccess(t('حساب خزانه‌داری ثبت شد ✓', 'Treasury account created ✓'));
       });
-      setAccLabel('');
-      setBankName('');
-      setOpeningRial('');
-      await onSuccess(t('حساب خزانه‌داری ثبت شد ✓', 'Treasury account created ✓'));
     } catch (err) {
       onError(err instanceof Error ? err.message : t('خطا در ثبت حساب.', 'Account creation failed.'));
     }
@@ -216,27 +222,30 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
       return;
     }
     try {
-      await mutateApiJson({
-        url: '/api/enterprise/treasury/statements/import',
-        method: 'POST',
-        token: authToken,
-        body: {
-          bankAccountId: accountId,
-          rows: [
-            {
-              txDateIso: stmtDate,
-              direction: stmtDir,
-              amountRial: Math.trunc(Number(stmtAmount) || 0),
-              referenceNumber: stmtRef,
-              counterpartyName: stmtParty,
-            },
-          ],
-        },
+      await run('row', async (idempotencyKey) => {
+        await mutateApiJson({
+          url: '/api/enterprise/treasury/statements/import',
+          method: 'POST',
+          token: authToken,
+          idempotencyKey,
+          body: {
+            bankAccountId: accountId,
+            rows: [
+              {
+                txDateIso: stmtDate,
+                direction: stmtDir,
+                amountRial: Math.trunc(Number(stmtAmount) || 0),
+                referenceNumber: stmtRef,
+                counterpartyName: stmtParty,
+              },
+            ],
+          },
+        });
+        setStmtAmount('');
+        setStmtRef('');
+        setStmtParty('');
+        await onSuccess(t('ردیف صورت‌حساب بانکی وارد شد ✓', 'Statement line imported ✓'));
       });
-      setStmtAmount('');
-      setStmtRef('');
-      setStmtParty('');
-      await onSuccess(t('ردیف صورت‌حساب بانکی وارد شد ✓', 'Statement line imported ✓'));
     } catch (err) {
       onError(err instanceof Error ? err.message : t('خطا در ورود صورت‌حساب.', 'Import failed.'));
     }
@@ -268,7 +277,10 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
         },
       });
       setStatementStage(staged);
-      await onSuccess(t('پیش‌نمایش بانکی از سرور آماده شد.', 'Server-side statement preview is ready.'));
+      // Staging only: no workspace data changed, so the host skips the workspace refresh.
+      await onSuccess(t('پیش‌نمایش بانکی از سرور آماده شد.', 'Server-side statement preview is ready.'), {
+        skipWorkspaceRefresh: true,
+      });
     } catch (err) {
       onError(err instanceof Error ? err.message : t('آماده‌سازی فایل بانکی ناموفق بود.', 'Could not prepare bank statement file.'));
     } finally {
@@ -280,17 +292,20 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
     if (!statementStage || statementStage.status !== 'staged' || statementStage.readyRows < 1) return;
     setStatementFileBusy(true);
     try {
-      const result = await mutateApiJson<{ importedCount: number; duplicatesSkipped: number; invalidSkipped: number }>({
-        url: `/api/enterprise/treasury/statements/batches/${encodeURIComponent(statementStage.batchId)}/commit`,
-        method: 'POST',
-        token: authToken,
-        body: {},
+      await run(`commit:${statementStage.batchId}`, async (idempotencyKey) => {
+        const result = await mutateApiJson<{ importedCount: number; duplicatesSkipped: number; invalidSkipped: number }>({
+          url: `/api/enterprise/treasury/statements/batches/${encodeURIComponent(statementStage.batchId)}/commit`,
+          method: 'POST',
+          token: authToken,
+          idempotencyKey,
+          body: {},
+        });
+        setStatementStage({ ...statementStage, status: 'committed', importedRows: result.importedCount });
+        await onSuccess(t(
+          `${fmtNum(result.importedCount)} تراکنش ثبت شد؛ ${fmtNum(result.duplicatesSkipped)} تکراری و ${fmtNum(result.invalidSkipped)} نامعتبر رد شد.`,
+          `${result.importedCount} transactions imported; ${result.duplicatesSkipped} duplicates and ${result.invalidSkipped} invalid rows skipped.`
+        ));
       });
-      setStatementStage({ ...statementStage, status: 'committed', importedRows: result.importedCount });
-      await onSuccess(t(
-        `${fmtNum(result.importedCount)} تراکنش ثبت شد؛ ${fmtNum(result.duplicatesSkipped)} تکراری و ${fmtNum(result.invalidSkipped)} نامعتبر رد شد.`,
-        `${result.importedCount} transactions imported; ${result.duplicatesSkipped} duplicates and ${result.invalidSkipped} invalid rows skipped.`
-      ));
     } catch (err) {
       onError(err instanceof Error ? err.message : t('ثبت قطعی صورت‌حساب ناموفق بود.', 'Statement commit failed.'));
     } finally {
@@ -333,18 +348,21 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
 
   const handleReconcile = async () => {
     try {
-      const res = await mutateApiJson<{ matchedCount: number }>({
-        url: '/api/enterprise/treasury/reconcile',
-        method: 'POST',
-        token: authToken,
-        body: {},
+      await run('reconcile', async (idempotencyKey) => {
+        const res = await mutateApiJson<{ matchedCount: number }>({
+          url: '/api/enterprise/treasury/reconcile',
+          method: 'POST',
+          token: authToken,
+          idempotencyKey,
+          body: {},
+        });
+        await onSuccess(
+          t(
+            `تطبیق چندسیگناله انجام شد (${fmtNum(res.matchedCount)} تراکنش تطبیق یافت) ✓`,
+            `Multi-signal reconciliation finished (${res.matchedCount} matched) ✓`
+          )
+        );
       });
-      await onSuccess(
-        t(
-          `تطبیق چندسیگناله انجام شد (${fmtNum(res.matchedCount)} تراکنش تطبیق یافت) ✓`,
-          `Multi-signal reconciliation finished (${res.matchedCount} matched) ✓`
-        )
-      );
     } catch (err) {
       onError(err instanceof Error ? err.message : t('خطا در تطبیق بانکی.', 'Reconciliation failed.'));
     }
@@ -391,8 +409,9 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
           </div>
           <button
             type="button"
+            disabled={isBusy('account')}
             onClick={() => void handleCreateAccount()}
-            className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+            className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             {t('ثبت حساب', 'Save Account')}
           </button>
@@ -450,15 +469,17 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              disabled={isBusy('row')}
               onClick={() => void handleImportRow()}
-              className="min-h-[38px] px-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] text-xs font-semibold cursor-pointer"
+              className="min-h-[38px] px-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
               {t('افزودن ردیف', 'Import Line')}
             </button>
             <button
               type="button"
+              disabled={isBusy('reconcile')}
               onClick={() => void handleReconcile()}
-              className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Sparkles className="w-3.5 h-3.5" />
               <span>{t('اجرای تطبیق چندسیگناله', 'Run Multi-Signal Match')}</span>
@@ -471,19 +492,19 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold inline-flex items-center gap-1.5">
               <FileSpreadsheet className="w-4 h-4 text-[var(--brand-primary)]" />
-              ورود گروهی صورت‌حساب بانکی (CSV)
+              {t('ورود گروهی صورت‌حساب بانکی (CSV)', 'Bulk bank statement import (CSV)')}
             </h3>
             <button type="button" onClick={() => void handleLoadStatementHistory()} disabled={statementHistoryBusy} className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] cursor-pointer disabled:opacity-50">
-              {statementHistoryBusy ? 'در حال بارگذاری...' : 'تاریخچه ورود بانکی'}
+              {statementHistoryBusy ? t('در حال بارگذاری...', 'Loading...') : t('تاریخچه ورود بانکی', 'Bank import history')}
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <label className="min-h-[40px] px-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer">
               <Upload className="w-4 h-4" />
-              <span>{statementFileBusy ? 'در حال اعتبارسنجی...' : 'انتخاب فایل CSV'}</span>
+              <span>{statementFileBusy ? t('در حال اعتبارسنجی...', 'Validating...') : t('انتخاب فایل CSV', 'Choose CSV file')}</span>
               <input type="file" accept=".csv,text/csv,.txt,text/plain" className="hidden" disabled={statementFileBusy} onChange={(event) => void handlePrepareStatementFile(event)} />
             </label>
-            <span className="text-[11px] text-[var(--text-secondary)]">ستون‌های تاریخ، مبلغ و در صورت وجود جهت، شماره پیگیری، طرف‌حساب و شرح پشتیبانی می‌شوند. تاریخ شمسی یا میلادی.</span>
+            <span className="text-[11px] text-[var(--text-secondary)]">{t('ستون‌های تاریخ، مبلغ و در صورت وجود جهت، شماره پیگیری، طرف‌حساب و شرح پشتیبانی می‌شوند. تاریخ شمسی یا میلادی.', 'Date and amount columns are required; direction, reference number, counterparty and description are optional. Jalali or Gregorian dates.')}</span>
           </div>
           {statementStage && (
             <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-3">
@@ -493,15 +514,15 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
                   <div className="text-[10px] text-[var(--text-secondary)]">{statementStage.batchId}</div>
                 </div>
                 <span className={statementStage.status === 'committed' ? 'text-[var(--status-success)] text-xs font-semibold' : 'text-[var(--status-warning)] text-xs font-semibold'}>
-                  {statementStage.status === 'committed' ? 'ثبت‌شده' : 'در انتظار تأیید'}
+                  {statementStage.status === 'committed' ? t('ثبت‌شده', 'Committed') : t('در انتظار تأیید', 'Awaiting confirmation')}
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {[
-                  ['کل ردیف‌ها', statementStage.totalRows],
-                  ['آماده', statementStage.readyRows],
-                  ['تکراری', statementStage.duplicateRows],
-                  ['نامعتبر', statementStage.invalidRows],
+                  [t('کل ردیف‌ها', 'Total rows'), statementStage.totalRows],
+                  [t('آماده', 'Ready'), statementStage.readyRows],
+                  [t('تکراری', 'Duplicate'), statementStage.duplicateRows],
+                  [t('نامعتبر', 'Invalid'), statementStage.invalidRows],
                 ].map(([label, value]) => (
                   <div key={String(label)} className="rounded-xl bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] p-2.5">
                     <div className="text-[10px] text-[var(--text-secondary)]">{label}</div>
@@ -513,9 +534,9 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
                 {statementStage.previewRows.slice(0, 60).map((row) => (
                   <div key={row.rowIndex} className="py-2 text-[11px] space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate">{fmtNum(row.rowIndex)} · {row.name || 'بدون شرح'}</span>
+                      <span className="truncate">{fmtNum(row.rowIndex)} · {row.name || t('بدون شرح', 'No description')}</span>
                       <span className={row.status === 'ready' ? 'text-[var(--status-success)]' : row.status === 'duplicate' ? 'text-[var(--brand-gold)]' : 'text-[var(--status-danger)]'}>
-                        {row.status === 'ready' ? 'آماده' : row.status === 'duplicate' ? 'تکراری' : row.status === 'invalid' ? 'نامعتبر' : 'ثبت‌شده'}
+                        {row.status === 'ready' ? t('آماده', 'Ready') : row.status === 'duplicate' ? t('تکراری', 'Duplicate') : row.status === 'invalid' ? t('نامعتبر', 'Invalid') : t('ثبت‌شده', 'Committed')}
                       </span>
                     </div>
                     {row.warnings.length > 0 && <div className="text-[var(--status-warning)]">{row.warnings.join(' · ')}</div>}
@@ -524,10 +545,12 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
                 ))}
               </div>
               <div className="flex flex-wrap justify-end gap-2">
-                <button type="button" onClick={() => setStatementStage(null)} className="min-h-[36px] px-3 rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] text-xs">بستن پیش‌نمایش</button>
+                <button type="button" onClick={() => setStatementStage(null)} className="min-h-[36px] px-3 rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] text-xs">{t('بستن پیش‌نمایش', 'Close preview')}</button>
                 {statementStage.status === 'staged' && (
                   <button type="button" onClick={() => void handleCommitStatementBatch()} disabled={statementFileBusy || statementStage.readyRows === 0} className="min-h-[36px] px-4 rounded-lg bg-[var(--brand-primary)] text-white text-xs font-semibold disabled:opacity-40">
-                    {statementFileBusy ? 'در حال ثبت...' : `ثبت قطعی ${fmtNum(statementStage.readyRows)} تراکنش`}
+                    {statementFileBusy
+                      ? t('در حال ثبت...', 'Committing...')
+                      : t(`ثبت قطعی ${fmtNum(statementStage.readyRows)} تراکنش`, `Commit ${statementStage.readyRows} transactions`)}
                   </button>
                 )}
               </div>
@@ -536,13 +559,13 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
           {statementHistoryOpen && (
             <div className="rounded-2xl border border-[var(--border-hairline)] p-3 space-y-2">
               <div className="flex items-center justify-between">
-                <div className="font-semibold text-xs">تاریخچه بسته‌های بانکی</div>
-                <button type="button" onClick={() => setStatementHistoryOpen(false)} aria-label="بستن تاریخچه" className="w-7 h-7 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center"><X className="w-4 h-4" /></button>
+                <div className="font-semibold text-xs">{t('تاریخچه بسته‌های بانکی', 'Bank import batch history')}</div>
+                <button type="button" onClick={() => setStatementHistoryOpen(false)} aria-label={t('بستن تاریخچه', 'Close history')} className="w-7 h-7 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center"><X className="w-4 h-4" /></button>
               </div>
-              {statementHistory.length === 0 ? <div className="text-xs text-[var(--text-secondary)]">بسته‌ای در تاریخچه وجود ندارد.</div> : statementHistory.map((batch) => (
+              {statementHistory.length === 0 ? <div className="text-xs text-[var(--text-secondary)]">{t('بسته‌ای در تاریخچه وجود ندارد.', 'No batches in history.')}</div> : statementHistory.map((batch) => (
                 <button key={batch.batchId} type="button" disabled={statementHistoryBusy} onClick={() => void handleResumeStatementBatch(batch.batchId)} className="w-full rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-2.5 flex items-center justify-between gap-2 text-start">
-                  <span className="min-w-0 truncate text-xs">{batch.sourceName} · {fmtNum(batch.totalRows)} ردیف</span>
-                  <span className={batch.status === 'committed' ? 'text-[var(--status-success)] text-[11px]' : 'text-[var(--status-warning)] text-[11px]'}>{batch.status === 'committed' ? 'ثبت‌شده' : 'ناتمام'}</span>
+                  <span className="min-w-0 truncate text-xs">{batch.sourceName} · {fmtNum(batch.totalRows)} {t('ردیف', 'rows')}</span>
+                  <span className={batch.status === 'committed' ? 'text-[var(--status-success)] text-[11px]' : 'text-[var(--status-warning)] text-[11px]'}>{batch.status === 'committed' ? t('ثبت‌شده', 'Committed') : t('ناتمام', 'Incomplete')}</span>
                 </button>
               ))}
             </div>
@@ -585,20 +608,24 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
                 {st.status === 'matched' && (
                   <button
                     type="button"
+                    disabled={isBusy(`reverse:${st.id}`)}
                     onClick={async () => {
                       try {
-                        await mutateApiJson({
-                          url: `/api/enterprise/treasury/statements/${st.id}/reverse`,
-                          method: 'POST',
-                          token: authToken,
-                          body: {},
+                        await run(`reverse:${st.id}`, async (idempotencyKey) => {
+                          await mutateApiJson({
+                            url: `/api/enterprise/treasury/statements/${st.id}/reverse`,
+                            method: 'POST',
+                            token: authToken,
+                            idempotencyKey,
+                            body: {},
+                          });
+                          await onSuccess(t('تطبیق بانکی لغو شد ✓', 'Match reversed ✓'));
                         });
-                        await onSuccess(t('تطبیق بانکی لغو شد ✓', 'Match reversed ✓'));
                       } catch (err) {
                         onError(err instanceof Error ? err.message : t('خطا در لغو تطبیق.', 'Reverse failed.'));
                       }
                     }}
-                    className="min-h-[30px] px-2.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] font-medium inline-flex items-center gap-1 cursor-pointer"
+                    className="min-h-[30px] px-2.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                   >
                     <RotateCcw className="w-3 h-3" />
                     <span>{t('لغو تطبیق', 'Reverse')}</span>

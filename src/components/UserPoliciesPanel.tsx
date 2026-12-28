@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Clock, ShieldCheck } from 'lucide-react';
 import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
@@ -32,7 +32,9 @@ const ROLE_OPTIONS: Array<{ id: RoleId; label: string }> = [
 
 const WEEKDAYS_FA = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
 
-export function UserPoliciesPanel({ policies, warehouses = [], onSavePolicy }: UserPoliciesPanelProps) {
+const NO_WAREHOUSES: Array<{ id: string; name: string }> = [];
+
+export function UserPoliciesPanel({ policies, warehouses = NO_WAREHOUSES, onSavePolicy }: UserPoliciesPanelProps) {
   const [selectedUserId, setSelectedUserId] = useState<string>(policies[0]?.userId ?? '');
   const activePolicy = policies.find((p) => p.userId === selectedUserId) ?? policies[0];
 
@@ -64,7 +66,15 @@ export function UserPoliciesPanel({ policies, warehouses = [], onSavePolicy }: U
   const [allowedGroupIds, setAllowedGroupIds] = useState<string[]>(activePolicy?.allowedCustomerGroupIds ?? []);
   const [saving, setSaving] = useState(false);
 
+  // A refetch hands us a new object every time; only re-initialise when the selected user or the
+  // policy's saved content actually changes, so unsaved edits are not overwritten.
+  const policySignature = activePolicy ? JSON.stringify(activePolicy) : '';
+  const activeUserId = activePolicy?.userId;
+  const activePolicyRef = useRef(activePolicy);
+  activePolicyRef.current = activePolicy;
+
   useEffect(() => {
+    const activePolicy = activePolicyRef.current;
     if (!activePolicy) return;
     setRole(activePolicy.role);
     setActive(activePolicy.active);
@@ -86,7 +96,7 @@ export function UserPoliciesPanel({ policies, warehouses = [], onSavePolicy }: U
     );
     setAllowedWhIds(activePolicy.allowedWarehouseIds);
     setAllowedGroupIds(activePolicy.allowedCustomerGroupIds);
-  }, [activePolicy]);
+  }, [activeUserId, policySignature]);
 
   if (!activePolicy) return null;
 

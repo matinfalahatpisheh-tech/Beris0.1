@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -64,6 +64,8 @@ interface ApprovalInboxViewProps {
   onInspectTrace: (trace: SourceTrace) => void;
 }
 
+const APPROVAL_PAGE_SIZE = 50;
+
 export function ApprovalInboxView({
   workspace,
   activeRoleId,
@@ -78,10 +80,11 @@ export function ApprovalInboxView({
 }: ApprovalInboxViewProps) {
   const { lang, t } = useI18n();
   const isEn = lang === 'en';
-  const fmtNum = (val: number) => (isEn ? String(val) : toPersianDigits(val));
+  const fmtNum = useCallback((val: number) => (isEn ? String(val) : toPersianDigits(val)), [isEn]);
   const today = todayIsoDate();
 
   const [filter, setFilter] = useState<ApprovalFilterId>('all');
+  const [page, setPage] = useState(1);
   const [selectedDraft, setSelectedDraft] = useState<InvoiceRecord | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -323,6 +326,13 @@ export function ApprovalInboxView({
     return items.filter((i) => i.kind === filter);
   }, [items, filter]);
 
+  const totalPages = Math.max(1, Math.ceil(visibleItems.length / APPROVAL_PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pagedItems = useMemo(
+    () => visibleItems.slice((currentPage - 1) * APPROVAL_PAGE_SIZE, currentPage * APPROVAL_PAGE_SIZE),
+    [visibleItems, currentPage]
+  );
+
   const selectedDraftIsHighRisk = useMemo(() => {
     if (!selectedDraft) return false;
     const isOutflow = selectedDraft.type === 'purchase' || selectedDraft.type === 'sale_return';
@@ -452,7 +462,10 @@ export function ApprovalInboxView({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setFilter(chip.id)}
+                onClick={() => {
+                  setFilter(chip.id);
+                  setPage(1);
+                }}
                 className={`min-h-[38px] px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                   active
                     ? 'bg-[var(--brand-primary)] border-[var(--brand-primary)] text-white font-semibold'
@@ -496,7 +509,7 @@ export function ApprovalInboxView({
         </GlassCard>
       ) : (
         <div className="space-y-3">
-          {visibleItems.map((item) => {
+          {pagedItems.map((item) => {
             const Icon = renderIcon(item.kind);
             const isBusy = busyId === item.invoice?.id || busyId === item.handoff?.id;
             return (
@@ -624,6 +637,32 @@ export function ApprovalInboxView({
               </GlassCard>
             );
           })}
+          {totalPages > 1 && (
+            <nav
+              aria-label={t('صفحه‌بندی صف تأییدها', 'Approval queue pagination')}
+              className="flex items-center justify-center gap-3 pt-1 text-xs text-[var(--text-secondary)] tabular-nums"
+            >
+              <button
+                type="button"
+                disabled={currentPage <= 1}
+                onClick={() => setPage(currentPage - 1)}
+                className="min-h-[44px] px-4 rounded-full border border-[var(--border-hairline)] cursor-pointer disabled:opacity-45"
+              >
+                {t('قبلی', 'Previous')}
+              </button>
+              <span>
+                {fmtNum(currentPage)} / {fmtNum(totalPages)}
+              </span>
+              <button
+                type="button"
+                disabled={currentPage >= totalPages}
+                onClick={() => setPage(currentPage + 1)}
+                className="min-h-[44px] px-4 rounded-full border border-[var(--border-hairline)] cursor-pointer disabled:opacity-45"
+              >
+                {t('بعدی', 'Next')}
+              </button>
+            </nav>
+          )}
         </div>
       )}
 

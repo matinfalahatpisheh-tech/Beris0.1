@@ -2962,9 +2962,11 @@ export default function App() {
                     >
                       <div className="font-bold">{c.mutation.description}</div>
                       <div className="text-[var(--status-danger)]">{c.errorMessage}</div>
-                      <div className="text-[var(--text-secondary)]">
-                        {i18n.t('نسخه جدید سرور:', 'Latest server version:')} v{c.serverVersion ?? '?'}
-                      </div>
+                      {c.kind !== 'failed' && (
+                        <div className="text-[var(--text-secondary)]">
+                          {i18n.t('نسخه جدید سرور:', 'Latest server version:')} v{c.serverVersion ?? '?'}
+                        </div>
+                      )}
                       <div className="flex flex-wrap gap-2 pt-1">
                         <button
                           type="button"
@@ -2986,7 +2988,9 @@ export default function App() {
                           }}
                           className="px-3 py-1.5 rounded-xl bg-[var(--brand-primary)] text-white font-medium cursor-pointer"
                         >
-                          {i18n.t('اعمال روی آخرین نسخه سرور', 'Apply on Latest Server Version')}
+                          {c.kind === 'failed'
+                            ? i18n.t('ارسال دوباره', 'Retry')
+                            : i18n.t('اعمال روی آخرین نسخه سرور', 'Apply on Latest Server Version')}
                         </button>
                         <button
                           type="button"
@@ -3312,9 +3316,12 @@ export default function App() {
               token={token}
               isOffline={isOffline}
               onClose={() => setHistoricalDocumentOpen(false)}
-              onSuccess={async (message) => {
+              onSuccess={async (message, options) => {
                 showToast(message);
-                await fetchWorkspace(token ?? '');
+                // Staging-only steps change no workspace data, so they skip the snapshot refetch.
+                if (!options?.skipWorkspaceRefresh) {
+                  await fetchWorkspace(token ?? '');
+                }
               }}
               onError={(message) => showToast(message)}
               onQueueInvoiceReview={handlePhotoUploadDirect}

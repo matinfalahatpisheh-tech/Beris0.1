@@ -37,13 +37,16 @@ export interface WorkCenterViewProps {
   /** In-memory Bearer session token from React state (never localStorage). */
   authToken?: string | null;
   /** Optional injected loader for testing or custom integration. */
-  fetchInbox?: (query: {
-    view: InboxViewFilter;
-    kind: InboxItemKind | 'all';
-    priority: WorkPriority | 'all';
-    q: string;
-    page: number;
-  }) => Promise<WorkCenterInboxResponse>;
+  fetchInbox?: (
+    query: {
+      view: InboxViewFilter;
+      kind: InboxItemKind | 'all';
+      priority: WorkPriority | 'all';
+      q: string;
+      page: number;
+    },
+    signal?: AbortSignal
+  ) => Promise<WorkCenterInboxResponse>;
   onNavigateToModule?: (target: 'approvals' | 'pods' | 'ocr' | 'sales' | 'purchases' | 'hr_assets') => void;
   onRefreshWorkspace?: () => Promise<void> | void;
   onToast?: (msg: string) => void;
@@ -89,16 +92,21 @@ export function WorkCenterView({
   const [newHandoffTarget, setNewHandoffTarget] = useState('');
   const [newHandoffNote, setNewHandoffNote] = useState('');
   const pendingIdempotencyKeysRef = useRef<Map<string, string>>(new Map());
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef<AbortController | null>(null);
 
   const defaultFetchInbox = useMemo(
     () =>
-      async (query: {
-        view: InboxViewFilter;
-        kind: InboxItemKind | 'all';
-        priority: WorkPriority | 'all';
-        q: string;
-        page: number;
-      }): Promise<WorkCenterInboxResponse> => {
+      async (
+        query: {
+          view: InboxViewFilter;
+          kind: InboxItemKind | 'all';
+          priority: WorkPriority | 'all';
+          q: string;
+          page: number;
+        },
+        signal?: AbortSignal
+      ): Promise<WorkCenterInboxResponse> => {
         const params = new URLSearchParams({
           view: query.view,
           kind: query.kind,
@@ -110,6 +118,7 @@ export function WorkCenterView({
         return fetchApiJson<WorkCenterInboxResponse>({
           url: `/api/work-center/inbox?${params.toString()}`,
           token: authToken,
+          signal,
         });
       },
     [authToken]
@@ -148,16 +157,25 @@ export function WorkCenterView({
       setLoadError(t('نشست کاربری معتبر نیست. لطفاً مجدداً وارد شوید.', 'Session token missing. Please sign in again.'));
       return;
     }
+    // Only the newest request may write state; older in-flight ones are aborted/ignored.
+    loadAbortRef.current?.abort();
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setLoadError(null);
     try {
-      const result = await activeFetchInbox({
-        view,
-        kind: section,
-        priority,
-        q: searchQuery,
-        page,
-      });
+      const result = await activeFetchInbox(
+        {
+          view,
+          kind: section,
+          priority,
+          q: searchQuery,
+          page,
+        },
+        controller.signal
+      );
+      if (seq !== loadSeqRef.current) return;
       setData(result);
       if (result.workPods.length > 0) {
         setNewHandoffPod((prev) => prev || result.workPods[0].id);
@@ -168,15 +186,24 @@ export function WorkCenterView({
         return result.items.find((i) => i.id === prev.id) ?? null;
       });
     } catch (err) {
+      if (seq !== loadSeqRef.current) return;
       setLoadError(err instanceof Error ? err.message : t('خطا در بارگذاری مرکز کار', 'Failed to load Work Center'));
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) setLoading(false);
     }
   }, [activeFetchInbox, authToken, fetchInbox, view, section, priority, searchQuery, page, t]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(
+    () => () => {
+      loadSeqRef.current += 1;
+      loadAbortRef.current?.abort();
+    },
+    []
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -186,19 +213,22 @@ export function WorkCenterView({
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  const runMutation = async (fn: () => Promise<unknown>, successMessage: string) => {
+  /** Resolves true when the mutation itself succeeded, false when it failed. */
+  const runMutation = async (fn: () => Promise<unknown>, successMessage: string): Promise<boolean> => {
     setBusy(true);
     setActionError(null);
+    let mutated = false;
     try {
       await fn();
+      mutated = true;
       onToast?.(successMessage);
-      await load();
-      await onRefreshWorkspace?.();
+      await Promise.all([load(), onRefreshWorkspace?.()]);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : t('خطا در اجرای عملیات', 'Action failed'));
     } finally {
       setBusy(false);
     }
+    return mutated;
   };
 
   const sections: Array<{ id: InboxItemKind | 'all'; label: string; icon: typeof Inbox; count: number }> = [

@@ -14,13 +14,15 @@ interface PolicyManagerViewProps {
   onClearInitialPrompt?: () => void;
 }
 
+const NO_WAREHOUSES: Array<{ id: string; name: string }> = [];
+
 /**
  * Spatial Policy Manager with a Conversational Persian Policy Translator.
  * Converts natural Persian instructions into a structured, reviewable UserPolicy preview.
  */
 export function PolicyManagerView({
   policies,
-  warehouses = [],
+  warehouses = NO_WAREHOUSES,
   onSavePolicy,
   initialPrompt,
   onClearInitialPrompt,

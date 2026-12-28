@@ -22,6 +22,10 @@ interface PodSlaPayload {
   pods: PodSlaSummary[];
 }
 
+// Session cache: the strip remounts on every tab switch (keyed by the session token).
+const POD_SLA_CACHE_TTL_MS = 60_000;
+const podSlaCache = new Map<string, { at: number; data: PodSlaPayload }>();
+
 interface PodSlaClearingStripProps {
   authToken: string | null;
 }
@@ -31,23 +35,38 @@ export function PodSlaClearingStrip({ authToken }: PodSlaClearingStripProps) {
   const isEn = lang === 'en';
   const fmt = (n: number | string) => (isEn ? String(n) : toPersianDigits(n));
 
-  const [data, setData] = useState<PodSlaPayload | null>(null);
+  const [data, setData] = useState<PodSlaPayload | null>(() =>
+    authToken ? (podSlaCache.get(authToken)?.data ?? null) : null
+  );
 
-  const load = useCallback(async () => {
-    if (!authToken) return;
-    try {
-      const payload = await fetchApiJson<PodSlaPayload>({
-        url: '/api/experience/pod-sla',
-        token: authToken,
-      });
-      setData(payload);
-    } catch {
-      // Quietly omit strip if offline or unsupported in unit tests
-    }
-  }, [authToken]);
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!authToken) return;
+      const cached = podSlaCache.get(authToken);
+      if (cached && Date.now() - cached.at < POD_SLA_CACHE_TTL_MS) {
+        setData(cached.data);
+        return;
+      }
+      try {
+        const payload = await fetchApiJson<PodSlaPayload>({
+          url: '/api/experience/pod-sla',
+          token: authToken,
+          signal,
+        });
+        if (signal?.aborted) return;
+        podSlaCache.set(authToken, { at: Date.now(), data: payload });
+        setData(payload);
+      } catch {
+        // Quietly omit strip if offline or unsupported in unit tests
+      }
+    },
+    [authToken]
+  );
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   if (!data || data.pods.length === 0) return null;

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -102,16 +102,29 @@ export function WorkPodBoardView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const activePod: WorkPod | null = pods.find((p) => p.id === selectedPodId) ?? pods[0] ?? null;
-  const liquidity = computeLiquiditySummary(
-    workspace.journalEntries,
-    workspace.invoices,
-    workspace.checks,
-    todayIsoDate()
+  // Liquidity is only shown inside the confirm sheet, so compute it only while one is open.
+  const confirmOpen = confirmItem !== null;
+  const liquidity = useMemo(
+    () =>
+      confirmOpen
+        ? computeLiquiditySummary(workspace.journalEntries, workspace.invoices, workspace.checks, todayIsoDate())
+        : null,
+    [confirmOpen, workspace.journalEntries, workspace.invoices, workspace.checks]
   );
 
-  const ocrDraft = activeOcr ? buildOcrDocumentDraft(activeOcr) : null;
-  const warehouseUser =
-    workspace.users.find((u) => u.role === 'warehouse') ?? workspace.users[0] ?? null;
+  const ocrDraft = useMemo(() => (activeOcr ? buildOcrDocumentDraft(activeOcr) : null), [activeOcr]);
+  const usersById = useMemo(() => new Map(workspace.users.map((u) => [u.id, u] as const)), [workspace.users]);
+  const warehouseUser = useMemo(
+    () => workspace.users.find((u) => u.role === 'warehouse') ?? workspace.users[0] ?? null,
+    [workspace.users]
+  );
+
+  // Users may arrive after mount: fill the member pickers once, while they are still empty.
+  useEffect(() => {
+    if (workspace.users.length === 0) return;
+    setMemberA((prev) => prev || workspace.users[0]?.id || '');
+    setMemberB((prev) => prev || workspace.users[1]?.id || workspace.users[0]?.id || '');
+  }, [workspace.users]);
 
   // Build ONE short Persian disambiguation question when OCR has uncertainty or mismatch
   const disambiguationQuestion = activeOcr ? getSingleClarifyingQuestion(activeOcr) : null;
@@ -134,7 +147,7 @@ export function WorkPodBoardView({
 
   const resolveUserName = (id?: string) => {
     if (!id) return 'همه اعضای غرفه';
-    const user: UserAccount | undefined = workspace.users.find((u) => u.id === id);
+    const user: UserAccount | undefined = usersById.get(id);
     return user?.name ?? id;
   };
 
@@ -616,7 +629,7 @@ export function WorkPodBoardView({
               liquidDeltaRial:
                 confirmItem.kind === 'purchase_invoice' ? -(confirmItem.amountRial ?? 0) : 0,
               projectedLiquidAfterRial:
-                liquidity.totalLiquidRial -
+                (liquidity?.totalLiquidRial ?? 0) -
                 (confirmItem.kind === 'purchase_invoice' ? confirmItem.amountRial ?? 0 : 0),
               inventoryDeltaLabelFa:
                 confirmItem.kind === 'warehouse_receipt'

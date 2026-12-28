@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Bell, Camera, CheckCircle2, Clock, CreditCard, Landmark, Plus, Repeat, Sparkles } from 'lucide-react';
-import { computePartyBalances, getCheckReminderStage } from '../engine/accounting.ts';
+import { getCheckReminderStage } from '../engine/accounting.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman } from '../engine/money.ts';
-import { persianMatch, toPersianDigits } from '../engine/persian.ts';
+import { createPersianMatcher, toPersianDigits } from '../engine/persian.ts';
 import type { CheckRecord, CheckStatus, Party } from '../engine/types.ts';
 import { prepareUploadImageDataUrl } from '../lib/imageUpload.ts';
 
@@ -17,6 +17,8 @@ interface ChecksViewProps {
   onOpenNewCheck: () => void;
   onScanCheckPhoto: (imageDataUrl: string) => Promise<void>;
 }
+
+const CHECKS_PAGE_SIZE = 60;
 
 const STATUS_META: Record<
   CheckStatus,
@@ -66,32 +68,45 @@ export function ChecksView({
   const scanInputRef = useRef<HTMLInputElement | null>(null);
   const today = todayIsoDate();
 
-  // Unused in render directly except risk computation for timeline cues
-  const partyBalances = computePartyBalances(parties, [], checks, [], today);
-
-  const urgentReceivables = checks.filter(
-    (c) =>
-      c.direction === 'receivable' &&
-      (c.status === 'in_flow' || c.status === 'deposited') &&
-      getCheckReminderStage(c.dueDateIso, today) !== null
-  );
-  const bouncedCount = checks.filter((c) => c.status === 'bounced').length;
-
-  const filtered = checks.filter((c) => {
-    if (directionFilter !== 'all' && c.direction !== directionFilter) return false;
-    if (statusFilter !== 'all' && c.status !== statusFilter) return false;
-    if (
-      searchQuery &&
-      !persianMatch(c.partyName, searchQuery) &&
-      !persianMatch(c.serialNumber, searchQuery) &&
-      !persianMatch(c.sayadId, searchQuery)
-    ) {
-      return false;
+  // Bounced-check count per known party (one pass; only used for the "previous bounce" cue).
+  const bouncedByParty = useMemo(() => {
+    const known = new Set(parties.map((p) => p.id));
+    const map = new Map<string, number>();
+    for (const c of checks) {
+      if (c.status === 'bounced' && known.has(c.partyId)) map.set(c.partyId, (map.get(c.partyId) ?? 0) + 1);
     }
-    return true;
-  });
+    return map;
+  }, [parties, checks]);
 
-  const sortedByDue = [...filtered].sort((a, b) => a.dueDateIso.localeCompare(b.dueDateIso));
+  const urgentReceivables = useMemo(
+    () =>
+      checks.filter(
+        (c) =>
+          c.direction === 'receivable' &&
+          (c.status === 'in_flow' || c.status === 'deposited') &&
+          getCheckReminderStage(c.dueDateIso, today) !== null
+      ),
+    [checks, today]
+  );
+  const bouncedCount = useMemo(() => checks.filter((c) => c.status === 'bounced').length, [checks]);
+
+  const sortedByDue = useMemo(() => {
+    const matches = searchQuery ? createPersianMatcher(searchQuery) : null;
+    const filtered = checks.filter((c) => {
+      if (directionFilter !== 'all' && c.direction !== directionFilter) return false;
+      if (statusFilter !== 'all' && c.status !== statusFilter) return false;
+      if (matches && !matches(c.partyName) && !matches(c.serialNumber) && !matches(c.sayadId)) {
+        return false;
+      }
+      return true;
+    });
+    return filtered.sort((a, b) => a.dueDateIso.localeCompare(b.dueDateIso));
+  }, [checks, directionFilter, statusFilter, searchQuery]);
+
+  const [visibleCount, setVisibleCount] = useState(CHECKS_PAGE_SIZE);
+  useEffect(() => {
+    setVisibleCount(CHECKS_PAGE_SIZE);
+  }, [directionFilter, statusFilter, searchQuery]);
 
   return (
     <div className="space-y-5 pb-8">
@@ -242,7 +257,7 @@ export function ChecksView({
                   key={chk.id}
                   type="button"
                   onClick={() => onSelectCheck(chk)}
-                  className="min-w-[210px] text-right p-3.5 rounded-2xl bg-[var(--bg-canvas)]/80 border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] transition-colors shrink-0 cursor-pointer"
+                  className="min-w-[210px] text-start p-3.5 rounded-2xl bg-[var(--bg-canvas)]/80 border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] transition-colors shrink-0 cursor-pointer"
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold tabular-nums">{jalaliDateLabel(chk.dueDateIso)}</span>
@@ -275,11 +290,11 @@ export function ChecksView({
 
       {/* Full Check List */}
       <div className="soft-card divide-y divide-[var(--border-hairline)]">
-        {sortedByDue.map((chk) => {
+        {sortedByDue.slice(0, visibleCount).map((chk) => {
           const meta = STATUS_META[chk.status];
           const StatusIcon = meta.icon;
           const stage = getCheckReminderStage(chk.dueDateIso, today);
-          const pRisk = partyBalances.find((pb) => pb.partyId === chk.partyId);
+          const pRisk = { bouncedChecksCount: bouncedByParty.get(chk.partyId) ?? 0 };
 
           return (
             <div
@@ -317,7 +332,7 @@ export function ChecksView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2 justify-between md:justify-end shrink-0">
-                <div className="text-left ml-2">
+                <div className="text-end me-2">
                   <div className="text-base font-bold tabular-nums">{formatToman(chk.amountRial)}</div>
                   <div className="text-[11px] text-[var(--text-secondary)]">
                     {chk.direction === 'receivable' ? 'دریافتی' : 'پرداختی'}
@@ -362,6 +377,17 @@ export function ChecksView({
             </div>
           );
         })}
+        {sortedByDue.length > visibleCount && (
+          <div className="p-3 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setVisibleCount((n) => n + CHECKS_PAGE_SIZE)}
+              className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
+            >
+              نمایش بیشتر ({toPersianDigits(sortedByDue.length - visibleCount)})
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -14,6 +14,7 @@
   --border-specular: rgba(255, 255, 255, 0.7);
   --text-primary: #111318;
   --text-secondary: #5C6270;
+  --text-tertiary: #686E7C;
   --brand-primary: #0B877A;
   --brand-primary-hover: #086F64;
   --brand-primary-soft: rgba(11, 135, 122, 0.12);
@@ -41,6 +42,7 @@
   --border-specular: rgba(255, 255, 255, 0.12);
   --text-primary: #F5F6FA;
   --text-secondary: #98A0B3;
+  --text-tertiary: #838BA0;
   --brand-primary: #2DD4BF;
   --brand-primary-hover: #14B8A6;
   --brand-primary-soft: rgba(45, 212, 191, 0.15);
@@ -282,8 +284,8 @@ body {
     inset 0 1px 0 rgba(255, 255, 255, 0.92),
     0 10px 30px -12px rgba(15, 23, 42, 0.14),
     0 2px 6px rgba(15, 23, 42, 0.04);
-  backdrop-filter: blur(26px) saturate(175%);
-  -webkit-backdrop-filter: blur(26px) saturate(175%);
+  /* No backdrop-filter here: the island sits inside .header-frosted, whose blur already applies
+     (a nested blur doubles the GPU cost for no visible gain). */
   transition:
     box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 240ms ease,
@@ -459,106 +461,6 @@ body {
     0 0 0 3px rgba(255, 255, 255, 0.06);
 }
 
-.ai-console-busy {
-  border-color: rgba(255, 255, 255, 0.20) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.17),
-    0 24px 58px -10px rgba(10, 12, 18, 0.50);
-  animation: diThinkBreath 2.6s ease-in-out infinite;
-}
-
-.ai-console-recording {
-  border-color: rgba(251, 113, 133, 0.34) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 24px 58px -10px rgba(10, 12, 18, 0.50),
-    0 0 0 4px rgba(244, 63, 94, 0.14);
-  animation: diListenBreath 1.8s ease-in-out infinite;
-}
-
-@keyframes diThinkBreath {
-  0%, 100% { transform: translateY(-1px) scale(1); }
-  50% { transform: translateY(-2px) scale(1.008); }
-}
-
-@keyframes diListenBreath {
-  0%, 100% {
-    transform: translateY(-1px) scale(1);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.18),
-      0 24px 58px -10px rgba(10, 12, 18, 0.50),
-      0 0 0 3px rgba(244, 63, 94, 0.12);
-  }
-  50% {
-    transform: translateY(-2px) scale(1.012);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.22),
-      0 26px 62px -10px rgba(10, 12, 18, 0.56),
-      0 0 0 6px rgba(244, 63, 94, 0.06);
-  }
-}
-
-/* Connected obsidian command tray & split satellite pills */
-.di-tray-obsidian {
-  background: rgba(13, 15, 20, 0.95);
-  color: #f8fafc;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.13),
-    0 28px 72px -16px rgba(10, 12, 18, 0.58),
-    0 6px 20px -6px rgba(10, 12, 18, 0.28);
-  backdrop-filter: blur(32px) saturate(170%);
-  -webkit-backdrop-filter: blur(32px) saturate(170%);
-  transform-origin: 50% 100%;
-  animation: diTrayMorph 340ms cubic-bezier(0.32, 0.72, 0, 1) both;
-}
-
-@keyframes diTrayMorph {
-  0% {
-    opacity: 0;
-    transform: translateY(16px) scale(0.92, 0.86);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1, 1);
-  }
-}
-
-.di-satellite {
-  background: rgba(13, 15, 20, 0.94);
-  color: #f8fafc;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 12px 30px -8px rgba(10, 12, 18, 0.46);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  transform-origin: 50% 100%;
-  animation: diSatellitePop 380ms cubic-bezier(0.28, 1.24, 0.42, 1) both;
-  transition: transform 220ms cubic-bezier(0.32, 0.72, 0, 1), background-color 200ms ease, border-color 200ms ease;
-}
-
-.di-satellite:hover {
-  background: rgba(20, 23, 31, 0.97);
-  border-color: rgba(255, 255, 255, 0.20);
-  transform: translateY(-1px) scale(1.02);
-}
-
-@keyframes diSatellitePop {
-  0% {
-    opacity: 0;
-    transform: translateY(10px) scale(0.76, 0.68);
-  }
-  65% {
-    opacity: 1;
-    transform: translateY(-1px) scale(1.02, 1.03);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1, 1);
-  }
-}
-
 .di-intent-chip {
   animation: diChipEnter 220ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
@@ -587,44 +489,6 @@ body {
   transform: scale(0.88);
 }
 
-/* Subtle monochrome light sweep while thinking */
-@keyframes aiSpecSweep {
-  0% {
-    transform: translateX(-110%);
-    opacity: 0;
-  }
-  25% {
-    opacity: 1;
-  }
-  75% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateX(240%);
-    opacity: 0;
-  }
-}
-
-.ai-glass-sheen {
-  position: relative;
-  overflow: hidden;
-}
-
-.ai-glass-sheen::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  width: 34%;
-  background: linear-gradient(
-    105deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.08) 50%,
-    transparent 100%
-  );
-  animation: aiSpecSweep 2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-  pointer-events: none;
-}
-
 /* Crisp monochrome acoustic voice waveform bars */
 @keyframes aiWaveBar {
   0%, 100% {
@@ -640,7 +504,6 @@ body {
 .ai-wave-bar {
   transform-origin: center;
   animation: aiWaveBar 1s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-  will-change: transform, opacity;
 }
 
 @keyframes aiOrbPulse {
@@ -656,16 +519,6 @@ body {
 
 .ai-orb-pulse {
   animation: aiOrbPulse 1.5s ease-in-out infinite;
-}
-
-.ai-progress-track {
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.85),
-    transparent
-  );
-  animation: aiSpecSweep 1.45s ease-in-out infinite;
 }
 
 /* Subtle monochrome silver shimmer for active status text */
@@ -780,7 +633,6 @@ body {
     0 5px 18px rgba(10, 16, 30, 0.08);
   backdrop-filter: blur(28px) saturate(175%);
   -webkit-backdrop-filter: blur(28px) saturate(175%);
-  will-change: transform, opacity;
 }
 .mac-glass-window::before {
   content: ''; position: absolute; inset: 0 18px auto; height: 1px; pointer-events: none;
@@ -803,42 +655,12 @@ body {
 .ai-console-pill {
   border-radius: 999px;
 }
-.ai-console-minimized {
-  background: rgba(15, 17, 22, 0.94) !important;
-  color: #f8fafc !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 12px 30px -10px rgba(15, 23, 42, 0.36) !important;
-}
-.ai-console-minimized:hover {
-  transform: translateY(-1px) scale(1.02);
-  background: rgba(22, 25, 32, 0.96) !important;
-}
-.ai-dock-orb {
-  position: relative; display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; border-radius: 50%; color: var(--brand-primary);
-  background: radial-gradient(circle at 32% 28%, rgba(255,255,255,0.96), color-mix(in srgb, var(--brand-primary) 24%, var(--bg-surface-solid)) 72%);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand-primary) 18%, transparent), 0 4px 14px color-mix(in srgb, var(--brand-primary) 18%, transparent);
-}
-.ai-dock-orb::after {
-  content: ''; position: absolute; inset: -4px; border-radius: inherit;
-  border: 1px solid color-mix(in srgb, var(--brand-primary) 28%, transparent);
-  opacity: 0.55; animation: aiOrbRing 3.8s ease-out infinite;
-}
-.ai-dock-shell[data-ai-state="thinking"] .ai-dock-orb::after,
-.ai-dock-shell[data-ai-state="listening"] .ai-dock-orb::after { animation-duration: 1.5s; opacity: 0.9; }
-@keyframes aiOrbRing {
-  0% { transform: scale(0.88); opacity: 0.6; }
-  75%, 100% { transform: scale(1.5); opacity: 0; }
-}
 .ai-dock-orb-icon { position: relative; z-index: 1; }
 .ai-dock-shell .ai-console-pill button { -webkit-tap-highlight-color: transparent; }
 .ai-dock-shell button:active { transform: scale(0.95); }
 
 /* Defer secondary long feeds until the user approaches them. */
 .beris-deferred-content { content-visibility: auto; contain-intrinsic-size: auto 380px; }
-@media (prefers-reduced-motion: reduce) { .ai-dock-orb::after { animation: none !important; } }
 
 
 
@@ -937,7 +759,6 @@ body {
   isolation: isolate;
   transform-origin: 50% 100%;
   animation: aiPopoverEnter 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity;
   transition:
     box-shadow 320ms ease,
     border-color 260ms ease,
@@ -1079,10 +900,6 @@ body {
   .ai-dynamic-island-loader,
   .ai-inline-panel,
   .ai-text-shimmer,
-  .ai-console-busy,
-  .ai-console-recording,
-  .di-tray-obsidian,
-  .di-satellite,
   .di-intent-chip,
   .capsule-orb-core,
   .capsule-alert-dot,
@@ -1093,6 +910,37 @@ body {
   .ai-text-shimmer {
     color: #f8fafc;
     background-image: none;
+  }
+  /* Without the drain animation the bar would stay full for ever: hide the progress fill. */
+  .capsule-undo-bar {
+    visibility: hidden;
+  }
+}
+
+/* Solid fallbacks for people who ask the OS for reduced transparency. */
+@media (prefers-reduced-transparency: reduce) {
+  .frosted-surface,
+  .glass-pill,
+  .sidebar-rail,
+  .mac-glass-window,
+  .header-frosted,
+  .header-island-wrap,
+  .beris-top-island {
+    background: var(--bg-surface-solid) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* Small screens: always-on blurred chrome costs the most; keep the radius modest. */
+@media (max-width: 640px) {
+  .header-frosted,
+  .header-island-wrap,
+  .sidebar-rail,
+  .frosted-surface,
+  .glass-pill {
+    -webkit-backdrop-filter: blur(12px) saturate(150%);
+    backdrop-filter: blur(12px) saturate(150%);
   }
 }
 

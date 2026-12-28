@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -204,9 +204,22 @@ export function AiCommandCenterPanel({
     if (activeSubView === 'metrics') void loadMetrics();
   }, [activeSubView, loadMissions, loadMetrics]);
 
+  // One idempotency key per mission action (stored with the mission id and the payload it was
+  // used for), reused on retry so a timeout followed by a retry cannot double-execute.
+  const missionKeysRef = useRef<Map<string, { key: string; signature: string }>>(new Map());
+  const missionKeyFor = (action: 'execute' | 'cancel', missionId: string, signature: string) => {
+    const mapKey = `${action}:${missionId}`;
+    const existing = missionKeysRef.current.get(mapKey);
+    if (existing && existing.signature === signature) return existing.key;
+    const created = { key: createIdempotencyKey(), signature };
+    missionKeysRef.current.set(mapKey, created);
+    return created.key;
+  };
+
   const handlePlan = async (textToSend?: string) => {
     const commandText = (textToSend ?? input).trim();
     if (commandText.length < 2) return;
+    if (uiState === 'understanding' || uiState === 'executing') return;
     setErrorMsg(null);
     setExecFeedback(null);
     setUiState('understanding');
@@ -259,12 +272,13 @@ export function AiCommandCenterPanel({
         url: `/api/ai/command/missions/${result.missionId}/execute`,
         method: 'POST',
         token,
-        idempotencyKey: createIdempotencyKey(),
+        idempotencyKey: missionKeyFor('execute', result.missionId, JSON.stringify(editedFields)),
         body: {
           confirmed: true,
           editedFields,
         },
       });
+      missionKeysRef.current.delete(`execute:${result.missionId}`);
       setUiState('verifying');
       setResult((prev) =>
         prev
@@ -301,9 +315,10 @@ export function AiCommandCenterPanel({
         url: `/api/ai/command/missions/${result.missionId}/cancel`,
         method: 'POST',
         token,
-        idempotencyKey: createIdempotencyKey(),
+        idempotencyKey: missionKeyFor('cancel', result.missionId, ''),
         body: { reason: 'انصراف کاربر در پیش‌نمایش' },
       });
+      missionKeysRef.current.delete(`cancel:${result.missionId}`);
       setUiState('cancelled');
       setExecFeedback({ type: 'cancelled', message: cancelRes.summaryFa });
     } catch (err) {
@@ -450,7 +465,8 @@ export function AiCommandCenterPanel({
                   key={cmd}
                   type="button"
                   onClick={() => void handlePlan(cmd)}
-                  className="text-xs px-3 py-1.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] transition-colors cursor-pointer"
+                  disabled={uiState === 'understanding' || uiState === 'executing'}
+                  className="text-xs px-3 py-1.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] transition-colors cursor-pointer disabled:opacity-50"
                 >
                   {cmd}
                 </button>

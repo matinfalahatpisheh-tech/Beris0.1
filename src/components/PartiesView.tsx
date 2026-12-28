@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Banknote,
   Building2,
@@ -20,7 +20,7 @@ import { analyzeSupplierPriceHistory, computeCustomerLtv, computePartyBalances, 
 import { computeCustomerDossierMetrics, computeSupplierDossierMetrics } from '../engine/catalog.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, tomanToRial } from '../engine/money.ts';
-import { persianMatch, toPersianDigits } from '../engine/persian.ts';
+import { createPersianMatcher, toPersianDigits } from '../engine/persian.ts';
 import type {
   CheckRecord,
   InteractionMessage,
@@ -74,6 +74,8 @@ interface PartiesViewProps {
   ) => Promise<void>;
   onOpenProductDetail?: (productId: string) => void;
 }
+
+const PARTIES_PAGE_SIZE = 60;
 
 const GROUP_LABELS: Record<string, string> = {
   hospital: 'بیمارستان',
@@ -159,26 +161,40 @@ export function PartiesView({
   }, [initialSelectedPartyId, parties, onClearInitialParty]);
 
   const today = todayIsoDate();
-  const summaries = computePartyBalances(parties, invoices, checks, journalEntries, today);
-  const duplicates = findDuplicateParties(parties);
-  const ltvList = computeCustomerLtv(parties, invoices);
-  const allPriceHistory = analyzeSupplierPriceHistory(invoices, products);
+  const summaryByPartyId = useMemo(
+    () => new Map(computePartyBalances(parties, invoices, checks, journalEntries, today).map((s) => [s.partyId, s])),
+    [parties, invoices, checks, journalEntries, today]
+  );
+  const duplicates = useMemo(() => findDuplicateParties(parties), [parties]);
+  const ltvByPartyId = useMemo(
+    () => new Map(computeCustomerLtv(parties, invoices).map((l) => [l.partyId, l])),
+    [parties, invoices]
+  );
+  const allPriceHistory = useMemo(() => analyzeSupplierPriceHistory(invoices, products), [invoices, products]);
 
-  const filteredParties = parties.filter((p) => {
-    if (tab === 'customer' && p.type === 'supplier') return false;
-    if (tab === 'supplier' && p.type === 'customer') return false;
-    if (groupFilter !== 'all' && (p.customerGroup ?? p.organizationType ?? 'retail') !== groupFilter) return false;
-    if (searchQuery) {
-      const hay = [p.name, p.phone, p.city ?? '', p.contactPerson ?? ''].join(' ');
-      if (!persianMatch(hay, searchQuery)) return false;
-    }
-    return true;
-  });
+  const filteredParties = useMemo(() => {
+    const matches = searchQuery ? createPersianMatcher(searchQuery) : null;
+    return parties.filter((p) => {
+      if (tab === 'customer' && p.type === 'supplier') return false;
+      if (tab === 'supplier' && p.type === 'customer') return false;
+      if (groupFilter !== 'all' && (p.customerGroup ?? p.organizationType ?? 'retail') !== groupFilter) return false;
+      if (matches) {
+        const hay = [p.name, p.phone, p.city ?? '', p.contactPerson ?? ''].join(' ');
+        if (!matches(hay)) return false;
+      }
+      return true;
+    });
+  }, [parties, tab, groupFilter, searchQuery]);
+
+  const [visibleCount, setVisibleCount] = useState(PARTIES_PAGE_SIZE);
+  useEffect(() => {
+    setVisibleCount(PARTIES_PAGE_SIZE);
+  }, [tab, groupFilter, searchQuery]);
 
   const activeParty =
     filteredParties.find((p) => p.id === selectedPartyId) ?? filteredParties[0] ?? parties[0];
-  const activeSummary = activeParty ? summaries.find((s) => s.partyId === activeParty.id) : undefined;
-  const activeLtv = activeParty ? ltvList.find((l) => l.partyId === activeParty.id) : undefined;
+  const activeSummary = activeParty ? summaryByPartyId.get(activeParty.id) : undefined;
+  const activeLtv = activeParty ? ltvByPartyId.get(activeParty.id) : undefined;
 
   const isSupplierProfile = activeParty ? activeParty.type === 'supplier' || activeParty.type === 'both' : false;
   const isCustomerProfile = activeParty ? activeParty.type === 'customer' || activeParty.type === 'both' : false;
@@ -315,8 +331,8 @@ export function PartiesView({
           {filteredParties.length === 0 ? (
             <div className="p-6 text-center text-sm text-[var(--text-secondary)]">موردی یافت نشد.</div>
           ) : (
-            filteredParties.map((p) => {
-              const s = summaries.find((item) => item.partyId === p.id);
+            filteredParties.slice(0, visibleCount).map((p) => {
+              const s = summaryByPartyId.get(p.id);
               const isSelected = activeParty?.id === p.id;
               const grp = p.customerGroup || p.organizationType;
               return (
@@ -327,7 +343,7 @@ export function PartiesView({
                     setSelectedPartyId(p.id);
                     setCustomBody('');
                   }}
-                  className={`w-full text-right p-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                  className={`w-full text-start p-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                     isSelected ? 'bg-[var(--brand-primary-soft)]/50' : 'hover:bg-[var(--bg-canvas)]/50'
                   }`}
                 >
@@ -379,6 +395,17 @@ export function PartiesView({
                 </button>
               );
             })
+          )}
+          {filteredParties.length > visibleCount && (
+            <div className="p-3 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((n) => n + PARTIES_PAGE_SIZE)}
+                className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
+              >
+                نمایش بیشتر ({toPersianDigits(filteredParties.length - visibleCount)})
+              </button>
+            </div>
           )}
         </div>
 

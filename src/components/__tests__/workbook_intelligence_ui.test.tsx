@@ -5,7 +5,12 @@ import { I18nContext, buildI18nValue } from '../../i18n/index.tsx';
 import { WorkbookIntelligenceModal } from '../WorkbookIntelligenceModal.tsx';
 
 function response(payload: unknown, ok = true) {
-  return { ok, status: ok ? 201 : 400, json: async () => payload } as Response;
+  return {
+    ok,
+    status: ok ? 201 : 400,
+    headers: new Headers({ 'content-type': 'application/json' }),
+    json: async () => payload,
+  } as Response;
 }
 const analysis = {
   analysisId: 'wba_1',

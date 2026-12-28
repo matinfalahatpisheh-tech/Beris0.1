@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BarChart3,
@@ -12,6 +12,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
+  buildLedgerAggregate,
   computeBalanceSheet,
   computeCashFlowStatement,
   computeLiquiditySummary,
@@ -22,6 +23,7 @@ import { todayIsoDate } from '../engine/jalali.ts';
 import { tomanToRial } from '../engine/money.ts';
 import type { SourceTrace } from '../engine/types.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { ApiTimeoutError, createIdempotencyKey, mutateApiJson } from '../lib/apiClient.ts';
 import type { AnalyticsSubTab, WorkspaceSnapshot } from '../types/workspace.ts';
 import { ReportsView } from './InvoicesAndInventoryView.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
@@ -58,67 +60,115 @@ export function AnalyticsCenterView({
   const [autoPrompt, setAutoPrompt] = useState('');
   const [autoBusy, setAutoBusy] = useState(false);
 
-  const pnl = computeProfitAndLoss(workspace.journalEntries);
-  const liquidity = computeLiquiditySummary(
-    workspace.journalEntries,
-    workspace.invoices,
-    workspace.checks,
-    today
-  );
-  const bs = computeBalanceSheet(workspace.journalEntries, workspace.products, today);
-  const cfStmt = computeCashFlowStatement(workspace.journalEntries);
-  const invAnalytics = computeInventoryAnalytics(workspace.products, workspace.invoices);
+  // One ledger aggregate per journal; each result is computed only for the sub-tab that renders it.
+  const ledger = useMemo(() => buildLedgerAggregate(workspace.journalEntries), [workspace.journalEntries]);
 
-  const simResult = computeWhatIfDigitalTwin({
-    baseRevenueRial: Math.max(pnl.netSalesRial, 1),
-    baseCostOfGoodsRial: pnl.purchasesRial,
-    baseExpensesRial: pnl.expensesRial,
-    baseLiquidRial: liquidity.totalLiquidRial,
-    baseReceivables30dRial: liquidity.receivablesDue7DaysRial * 2,
-    basePayables30dRial: liquidity.payablesDue7DaysRial * 2,
-    priceChangePct: pricePct,
-    volumeChangePct: volumePct,
-    collectionDelayDays: delayDays,
-    extraInventoryPurchaseRial: tomanToRial(Math.max(0, Math.round(extraStockToman))),
-  });
+  const overview = useMemo(
+    () =>
+      activeSubTab === 'overview'
+        ? {
+            bs: computeBalanceSheet(workspace.journalEntries, workspace.products, today, ledger),
+            cfStmt: computeCashFlowStatement(workspace.journalEntries),
+            invAnalytics: computeInventoryAnalytics(workspace.products, workspace.invoices),
+          }
+        : null,
+    [activeSubTab, workspace.journalEntries, workspace.products, workspace.invoices, today, ledger]
+  );
+
+  const simBase = useMemo(() => {
+    if (activeSubTab !== 'simulator') return null;
+    const pnl = computeProfitAndLoss(workspace.journalEntries, ledger);
+    const liquidity = computeLiquiditySummary(
+      workspace.journalEntries,
+      workspace.invoices,
+      workspace.checks,
+      today,
+      ledger
+    );
+    return { pnl, liquidity };
+  }, [activeSubTab, workspace.journalEntries, workspace.invoices, workspace.checks, today, ledger]);
+
+  const simResult = useMemo(
+    () =>
+      simBase
+        ? computeWhatIfDigitalTwin({
+            baseRevenueRial: Math.max(simBase.pnl.netSalesRial, 1),
+            baseCostOfGoodsRial: simBase.pnl.purchasesRial,
+            baseExpensesRial: simBase.pnl.expensesRial,
+            baseLiquidRial: simBase.liquidity.totalLiquidRial,
+            baseReceivables30dRial: simBase.liquidity.receivablesDue7DaysRial * 2,
+            basePayables30dRial: simBase.liquidity.payablesDue7DaysRial * 2,
+            priceChangePct: pricePct,
+            volumeChangePct: volumePct,
+            collectionDelayDays: delayDays,
+            extraInventoryPurchaseRial: tomanToRial(Math.max(0, Math.round(extraStockToman))),
+          })
+        : null,
+    [simBase, pricePct, volumePct, delayDays, extraStockToman]
+  );
+
+  // Idempotency keys: one per automation attempt, reused if the outcome is unknown (timeout/network).
+  const keysRef = useRef<Record<string, string>>({});
+  const abortRef = useRef<AbortController | null>(null);
+  const [busyAutomationId, setBusyAutomationId] = useState<string | null>(null);
+  const [autoError, setAutoError] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    return () => controller.abort();
+  }, []);
+
+  const postAutomation = async (keyName: string, url: string, body: unknown, failMessage: string) => {
+    if (!keysRef.current[keyName]) keysRef.current[keyName] = createIdempotencyKey();
+    setAutoError(null);
+    try {
+      await mutateApiJson({
+        url,
+        method: 'POST',
+        token,
+        body,
+        idempotencyKey: keysRef.current[keyName],
+        signal: abortRef.current?.signal,
+      });
+      delete keysRef.current[keyName];
+      await onRefreshWorkspace();
+      return true;
+    } catch (err) {
+      if (abortRef.current?.signal.aborted) return false;
+      if (!(err instanceof ApiTimeoutError) && !(err instanceof TypeError)) delete keysRef.current[keyName];
+      setAutoError(`${failMessage}: ${err instanceof Error && err.message ? err.message : 'خطای ناشناخته'}`);
+      return false;
+    }
+  };
 
   const handleCreateAutomation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!autoPrompt.trim() || autoBusy) return;
     setAutoBusy(true);
     try {
-      const res = await fetch('/api/automations', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ promptText: autoPrompt.trim() }),
-      });
-      if (res.ok) {
-        setAutoPrompt('');
-        await onRefreshWorkspace();
-      }
+      const ok = await postAutomation('create', '/api/automations', { promptText: autoPrompt.trim() }, 'ساخت قانون خودکار ناموفق بود');
+      if (ok) setAutoPrompt('');
     } finally {
       setAutoBusy(false);
     }
   };
 
-  const handleRunAutomation = async (id: string) => {
-    const res = await fetch(`/api/automations/${id}/run`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) await onRefreshWorkspace();
+  const runRuleAction = async (id: string, action: 'run' | 'toggle') => {
+    if (busyAutomationId) return;
+    setBusyAutomationId(id);
+    try {
+      await postAutomation(
+        `${action}:${id}`,
+        `/api/automations/${encodeURIComponent(id)}/${action}`,
+        undefined,
+        action === 'run' ? 'اجرای قانون ناموفق بود' : 'تغییر وضعیت قانون ناموفق بود'
+      );
+    } finally {
+      setBusyAutomationId(null);
+    }
   };
-
-  const handleToggleAutomation = async (id: string) => {
-    const res = await fetch(`/api/automations/${id}/toggle`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (res.ok) await onRefreshWorkspace();
-  };
+  const handleRunAutomation = (id: string) => runRuleAction(id, 'run');
+  const handleToggleAutomation = (id: string) => runRuleAction(id, 'toggle');
 
   const subTabs: Array<{ id: AnalyticsSubTab; label: string; icon: typeof BarChart3 }> = [
     { id: 'overview', label: t('سودآوری و ترازنامه', 'Financial Statements'), icon: Scale },
@@ -164,7 +214,7 @@ export function AnalyticsCenterView({
         </div>
       </div>
 
-      {activeSubTab === 'overview' && (
+      {overview && (
         <div className="space-y-5">
           {/* Balance Sheet + Cash Flow Statement */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -173,11 +223,11 @@ export function AnalyticsCenterView({
                 <div className="flex items-center gap-2">
                   <Scale className="w-5 h-5 text-[var(--brand-primary)]" />
                   <h2 className="text-base font-bold">{t('ترازنامه لحظه‌ای (Balance Sheet)', 'Real-Time Balance Sheet')}</h2>
-                  <SourceTraceButton trace={bs.trace} onInspect={onInspectTrace} />
+                  <SourceTraceButton trace={overview.bs.trace} onInspect={onInspectTrace} />
                 </div>
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--status-success)]">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  {bs.balanced ? t('تراز کامل ✓', 'Balanced ✓') : t('نامتوازن', 'Out of balance')}
+                  {overview.bs.balanced ? t('تراز کامل ✓', 'Balanced ✓') : t('نامتوازن', 'Out of balance')}
                 </span>
               </div>
 
@@ -186,23 +236,23 @@ export function AnalyticsCenterView({
                   <div className="font-bold text-[var(--brand-primary)]">{t('دارایی‌ها', 'Assets')}</div>
                   <div className="flex justify-between">
                     <span className="text-[var(--text-secondary)]">{t('صندوق (نقد)', 'Cash')}</span>
-                    <span>{formatMoney(bs.assets.cashRial)}</span>
+                    <span>{formatMoney(overview.bs.assets.cashRial)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[var(--text-secondary)]">{t('بانک', 'Bank')}</span>
-                    <span>{formatMoney(bs.assets.bankRial)}</span>
+                    <span>{formatMoney(overview.bs.assets.bankRial)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[var(--text-secondary)]">{t('حساب‌های دریافتنی', 'Accounts Receivable')}</span>
-                    <span>{formatMoney(bs.assets.accountsReceivableRial)}</span>
+                    <span>{formatMoney(overview.bs.assets.accountsReceivableRial)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[var(--text-secondary)]">{t('اسناد دریافتنی (چک)', 'Notes Receivable')}</span>
-                    <span>{formatMoney(bs.assets.notesReceivableRial)}</span>
+                    <span>{formatMoney(overview.bs.assets.notesReceivableRial)}</span>
                   </div>
                   <div className="flex justify-between pt-2 border-t border-[var(--border-hairline)] font-bold">
                     <span>{t('جمع دارایی‌ها', 'Total Assets')}</span>
-                    <span>{formatMoney(bs.assets.totalAssetsRial)}</span>
+                    <span>{formatMoney(overview.bs.assets.totalAssetsRial)}</span>
                   </div>
                 </div>
 
@@ -210,23 +260,23 @@ export function AnalyticsCenterView({
                   <div className="font-bold text-[var(--brand-primary)]">{t('بدهی‌ها و حقوق صاحبان سرمایه', 'Liabilities & Equity')}</div>
                   <div className="flex justify-between">
                     <span className="text-[var(--text-secondary)]">{t('حساب‌های پرداختنی', 'Accounts Payable')}</span>
-                    <span>{formatMoney(bs.liabilities.accountsPayableRial)}</span>
+                    <span>{formatMoney(overview.bs.liabilities.accountsPayableRial)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[var(--text-secondary)]">{t('اسناد پرداختنی', 'Notes Payable')}</span>
-                    <span>{formatMoney(bs.liabilities.notesPayableRial)}</span>
+                    <span>{formatMoney(overview.bs.liabilities.notesPayableRial)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[var(--text-secondary)]">{t('مالیات ارزش افزوده', 'VAT Payable')}</span>
-                    <span>{formatMoney(bs.liabilities.vatPayableRial)}</span>
+                    <span>{formatMoney(overview.bs.liabilities.vatPayableRial)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-[var(--text-secondary)]">{t('سود انباشته عملیاتی', 'Operating Retained Earnings')}</span>
-                    <span>{formatMoney(bs.equity.retainedOperatingEarningsRial)}</span>
+                    <span>{formatMoney(overview.bs.equity.retainedOperatingEarningsRial)}</span>
                   </div>
                   <div className="flex justify-between pt-2 border-t border-[var(--border-hairline)] font-bold">
                     <span>{t('جمع بدهی + سرمایه', 'Total Liab. + Equity')}</span>
-                    <span>{formatMoney(bs.liabilities.totalLiabilitiesRial + bs.equity.totalEquityRial)}</span>
+                    <span>{formatMoney(overview.bs.liabilities.totalLiabilitiesRial + overview.bs.equity.totalEquityRial)}</span>
                   </div>
                 </div>
               </div>
@@ -238,26 +288,26 @@ export function AnalyticsCenterView({
                 <div className="flex items-center gap-2">
                   <Activity className="w-5 h-5 text-[var(--brand-primary)]" />
                   <h2 className="text-base font-bold">{t('صورت جریان وجوه نقد و ارزش انبار', 'Cash Flow Statement & Inventory Value')}</h2>
-                  <SourceTraceButton trace={cfStmt.trace} onInspect={onInspectTrace} />
+                  <SourceTraceButton trace={overview.cfStmt.trace} onInspect={onInspectTrace} />
                 </div>
               </div>
 
               <div className="space-y-2.5 text-sm tabular-nums">
                 <div className="p-3 rounded-xl bg-[var(--bg-canvas)] flex items-center justify-between">
                   <span className="text-[var(--text-secondary)]">{t('کل ورودی نقد و بانک', 'Operating Cash Inflows')}</span>
-                  <span className="font-bold text-[var(--status-success)]">+{formatMoney(cfStmt.operatingCashInRial)}</span>
+                  <span className="font-bold text-[var(--status-success)]">+{formatMoney(overview.cfStmt.operatingCashInRial)}</span>
                 </div>
                 <div className="p-3 rounded-xl bg-[var(--bg-canvas)] flex items-center justify-between">
                   <span className="text-[var(--text-secondary)]">{t('کل خروجی نقد و بانک', 'Operating Cash Outflows')}</span>
-                  <span className="font-bold text-[var(--status-danger)]">-{formatMoney(cfStmt.operatingCashOutRial)}</span>
+                  <span className="font-bold text-[var(--status-danger)]">-{formatMoney(overview.cfStmt.operatingCashOutRial)}</span>
                 </div>
                 <div className="p-3 rounded-xl bg-[var(--brand-primary-soft)] flex items-center justify-between">
                   <span className="font-semibold text-[var(--brand-primary)]">{t('خالص جریان نقد عملیاتی', 'Net Operating Cash Flow')}</span>
-                  <span className="font-bold text-[var(--brand-primary)]">{formatMoney(cfStmt.netOperatingCashFlowRial)}</span>
+                  <span className="font-bold text-[var(--brand-primary)]">{formatMoney(overview.cfStmt.netOperatingCashFlowRial)}</span>
                 </div>
                 <div className="p-3 rounded-xl bg-[var(--bg-canvas)] flex items-center justify-between">
                   <span className="text-[var(--text-secondary)]">{t('ارزش موجودی انبار (بهای تمام‌شده)', 'Inventory Valuation (Cost)')}</span>
-                  <span className="font-bold">{formatMoney(invAnalytics.totalCostValuationRial)}</span>
+                  <span className="font-bold">{formatMoney(overview.invAnalytics.totalCostValuationRial)}</span>
                 </div>
               </div>
             </section>
@@ -279,7 +329,7 @@ export function AnalyticsCenterView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
-                {invAnalytics.rows.map((r) => (
+                {overview.invAnalytics.rows.map((r) => (
                   <tr key={r.productId}>
                     <td className="py-2.5 font-medium">{r.productName}</td>
                     <td className="py-2.5">{formatNum(r.stockQty)}</td>
@@ -312,7 +362,7 @@ export function AnalyticsCenterView({
         />
       )}
 
-      {activeSubTab === 'simulator' && (
+      {simResult && (
         <section className="soft-card p-6 space-y-6">
           <div className="flex items-start justify-between gap-3">
             <div>
@@ -462,6 +512,12 @@ export function AnalyticsCenterView({
             </button>
           </form>
 
+          {autoError && (
+            <div role="alert" className="text-xs text-[var(--status-danger)]">
+              {autoError}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {workspace.automations.map((rule) => (
               <div
@@ -476,6 +532,7 @@ export function AnalyticsCenterView({
                   <button
                     type="button"
                     onClick={() => handleToggleAutomation(rule.id)}
+                    disabled={busyAutomationId !== null}
                     className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
                       rule.enabled
                         ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
@@ -499,7 +556,8 @@ export function AnalyticsCenterView({
                   <button
                     type="button"
                     onClick={() => handleRunAutomation(rule.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] text-xs font-medium cursor-pointer"
+                    disabled={busyAutomationId !== null}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] text-xs font-medium cursor-pointer disabled:opacity-50"
                   >
                     <Play className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
                     <span>{t('اجرای فوری', 'Run Now')}</span>

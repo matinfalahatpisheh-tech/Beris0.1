@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { toPersianDigits } from '../engine/persian.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
 import { prepareUploadDocumentDataUrl } from '../lib/imageUpload.ts';
 import type {
   HistoricalDocumentAnalysis,
@@ -53,7 +54,8 @@ interface Props {
   token: string | null;
   isOffline: boolean;
   onClose: () => void;
-  onSuccess: (message: string) => Promise<void>;
+  /** `skipWorkspaceRefresh` marks staging-only steps that changed no workspace data. */
+  onSuccess: (message: string, opts?: { skipWorkspaceRefresh?: boolean }) => Promise<void>;
   onError: (message: string) => void;
   onQueueInvoiceReview: (fileDataUrl: string, sourceName: string) => Promise<void>;
 }
@@ -138,6 +140,14 @@ export function HistoricalDocumentIntakeModal({
 }: Props) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const analyzeAbortRef = useRef<AbortController | null>(null);
+  const bankAccountsCacheRef = useRef<Array<{
+    id: string;
+    label: string;
+    bankName: string;
+    ibanOrNumber: string;
+    active: boolean;
+  }> | null>(null);
   const [items, setItems] = useState<HistoricalDocumentItem[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [loading, setLoading] = useState(false);
@@ -167,11 +177,10 @@ export function HistoricalDocumentIntakeModal({
     [selected, editedRecordsByIntakeId]
   );
 
-  const recordKey = (record: HistoricalDocumentRecord) =>
-    `${record.rowIndex}:${record.pageNumber ?? 0}:${record.recordType}:${record.referenceNumber}`;
-
+  // Rows are keyed by their position in the (order-stable) record list, never by editable
+  // content: a content-based key remounts the input on every keystroke and loses focus.
   const updateRecordField = (
-    record: HistoricalDocumentRecord,
+    recordIndex: number,
     field: keyof HistoricalDocumentRecord,
     rawValue: string
   ) => {
@@ -192,8 +201,8 @@ export function HistoricalDocumentIntakeModal({
       const source = previous[selected.intakeId] ?? selected.analysis.records;
       return {
         ...previous,
-        [selected.intakeId]: source.map((item) => {
-          if (recordKey(item) !== recordKey(record)) return item;
+        [selected.intakeId]: source.map((item, index) => {
+          if (index !== recordIndex) return item;
           const next = {
             ...item,
             [field]: value,
@@ -220,18 +229,30 @@ export function HistoricalDocumentIntakeModal({
     setError(null);
   };
 
+  // Analysed files live in state as base64 data URLs; drop everything when the modal closes.
+  useEffect(() => {
+    if (open) return;
+    analyzeAbortRef.current?.abort();
+    bankAccountsCacheRef.current = null;
+    setItems([]);
+    setSelectedId('');
+    setEditedRecordsByIntakeId({});
+    setError(null);
+    setLoading(false);
+    setProgress(null);
+  }, [open]);
+  useEffect(() => () => analyzeAbortRef.current?.abort(), []);
+
   useEffect(() => {
     if (!open || !token || isOffline) return;
     let active = true;
+    const controller = new AbortController();
     setHistoryLoading(true);
-    void fetch('/api/ai/historical-documents', {
-      headers: { Authorization: `Bearer ${token}` },
+    void fetchApiJson<{ documents?: Array<{ intakeId: string; sourceName: string; createdAtIso: string; analysis: HistoricalDocumentAnalysis }> }>({
+      url: '/api/ai/historical-documents',
+      token,
+      signal: controller.signal,
     })
-      .then(async (response) => {
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(payload.error || 'دریافت تاریخچه تحلیل اسناد ناموفق بود.');
-        return payload as { documents?: Array<{ intakeId: string; sourceName: string; createdAtIso: string; analysis: HistoricalDocumentAnalysis }> };
-      })
       .then((payload) => {
         if (!active) return;
         const previous: HistoricalDocumentItem[] = (payload.documents ?? []).map((document) => ({
@@ -253,6 +274,7 @@ export function HistoricalDocumentIntakeModal({
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, [open, token, isOffline]);
 
@@ -270,22 +292,31 @@ export function HistoricalDocumentIntakeModal({
       return;
     }
 
+    // Accounts do not change while the modal is open: fetch once, reuse for every document.
+    const cached = bankAccountsCacheRef.current;
+    if (cached) {
+      setBankAccounts(cached);
+      setBankAccountId((current) =>
+        current && cached.some((account) => account.id === current) ? current : cached[0]?.id ?? ''
+      );
+      setBankAccountsLoading(false);
+      setBankAccountsError(
+        cached.length === 0 ? 'برای ورود گردش بانکی، ابتدا یک حساب بانکی فعال در خزانه تعریف کنید.' : null
+      );
+      return;
+    }
+
     let active = true;
+    const controller = new AbortController();
     setBankAccountsLoading(true);
     setBankAccountsError(null);
-    void fetch('/api/enterprise/treasury', {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(async (response) => {
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(payload.error || 'دریافت حساب‌های بانکی مجاز نبود.');
-        return payload as {
-          accounts?: Array<{ id: string; label: string; bankName: string; ibanOrNumber: string; active: boolean }>;
-        };
-      })
+    void fetchApiJson<{
+      accounts?: Array<{ id: string; label: string; bankName: string; ibanOrNumber: string; active: boolean }>;
+    }>({ url: '/api/enterprise/treasury', token, signal: controller.signal })
       .then((payload) => {
         if (!active) return;
         const available = (payload.accounts ?? []).filter((account) => account.active && account.id);
+        bankAccountsCacheRef.current = available;
         setBankAccounts(available);
         setBankAccountId((current) =>
           current && available.some((account) => account.id === current)
@@ -307,8 +338,9 @@ export function HistoricalDocumentIntakeModal({
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [open, token, isOffline, selectedId, selectedDocumentKind]);
+  }, [open, token, isOffline, selectedDocumentKind]);
 
   const eligibleRecords = useMemo(
     () =>
@@ -376,7 +408,10 @@ export function HistoricalDocumentIntakeModal({
     setError(null);
     setLoading(true);
     setProgress({ current: 0, total: files.length, name: '' });
+    const controller = new AbortController();
+    analyzeAbortRef.current = controller;
     for (let index = 0; index < files.length; index++) {
+      if (controller.signal.aborted) break;
       const file = files[index];
       setProgress({ current: index + 1, total: files.length, name: file.name });
       try {
@@ -384,22 +419,19 @@ export function HistoricalDocumentIntakeModal({
           throw new Error('حجم هر فایل باید حداکثر ۶ مگابایت باشد.');
         }
         const fileDataUrl = await prepareUploadDocumentDataUrl(file, { maxDimension: 1800, quality: 0.88 });
-        const response = await fetch('/api/ai/historical-documents/analyze', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ fileDataUrl, sourceName: file.name }),
-        });
-        const payload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(payload.error || 'تحلیل سند انجام نشد.');
-        const result = payload as {
+        const result = await mutateApiJson<{
           intakeId: string;
           sourceName: string;
           createdAtIso: string;
           analysis: HistoricalDocumentAnalysis;
-        };
+        }>({
+          url: '/api/ai/historical-documents/analyze',
+          method: 'POST',
+          token,
+          body: { fileDataUrl, sourceName: file.name },
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) break;
         const item: HistoricalDocumentItem = {
           ...result,
           // Keep the original only in this component's live memory for side-by-side verification.
@@ -413,10 +445,12 @@ export function HistoricalDocumentIntakeModal({
         setItems((current) => [item, ...current.filter((old) => old.intakeId !== item.intakeId)]);
         setSelectedId(item.intakeId);
       } catch (err) {
+        if (controller.signal.aborted) break;
         const message = err instanceof Error ? err.message : 'خطای نامشخص در خواندن سند.';
         setError((current) => current ? `${current}\n${file.name}: ${message}` : `${file.name}: ${message}`);
       }
     }
+    if (analyzeAbortRef.current === controller) analyzeAbortRef.current = null;
     setLoading(false);
     setProgress(null);
     event.target.value = '';
@@ -464,26 +498,25 @@ export function HistoricalDocumentIntakeModal({
     setStageBusy(true);
     setError(null);
     try {
-      const response = await fetch(endpoint, {
+      const stage = await mutateApiJson<StagedImportResult>({
+        url: endpoint,
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          'Idempotency-Key': `hdi-stage-${selected.intakeId}`,
-        },
-        body: JSON.stringify({
+        token,
+        idempotencyKey: `hdi-stage-${selected.intakeId}`,
+        body: {
           kind,
           rows,
           sourceName: selected.sourceName,
           sourceFormat: 'ai-historical-document',
-        }),
+        },
       });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || 'آماده‌سازی ورود اطلاعات انجام نشد.');
-      const stage = payload as StagedImportResult;
       if (!stage.batchId) throw new Error('بسته بررسی سمت سرور ایجاد نشد.');
       setItems((current) => current.map((item) => item.intakeId === selected.intakeId ? { ...item, staged: stage } : item));
-      await onSuccess(t(`${toPersianDigits(stage.readyRows)} ردیف برای بازبینی آماده شد؛ هنوز اطلاعات اصلی تغییر نکرده است.`, `${stage.readyRows} rows staged for review. No business data has changed yet.`));
+      // Staging only: no business data changed, so the host does not need a workspace refresh.
+      await onSuccess(
+        t(`${toPersianDigits(stage.readyRows)} ردیف برای بازبینی آماده شد؛ هنوز اطلاعات اصلی تغییر نکرده است.`, `${stage.readyRows} rows staged for review. No business data has changed yet.`),
+        { skipWorkspaceRefresh: true }
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'آماده‌سازی ورود اطلاعات ناموفق بود.');
     } finally {
@@ -499,18 +532,13 @@ export function HistoricalDocumentIntakeModal({
       const commitUrl = selected.analysis.documentKind === 'bank_statement'
         ? `/api/enterprise/treasury/statements/batches/${encodeURIComponent(selected.staged.batchId)}/commit`
         : `/api/onboarding/import/${encodeURIComponent(selected.staged.batchId)}/commit`;
-      const response = await fetch(commitUrl, {
+      const result = await mutateApiJson<CommitImportResult>({
+        url: commitUrl,
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-          'Idempotency-Key': `hdi-commit-${selected.staged.batchId}`,
-        },
-        body: JSON.stringify({}),
+        token,
+        idempotencyKey: `hdi-commit-${selected.staged.batchId}`,
+        body: {},
       });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || 'ثبت قطعی اطلاعات ناموفق بود.');
-      const result = payload as CommitImportResult;
       await onSuccess(
         t(
           `${toPersianDigits(result.importedCount)} ردیف ثبت شد؛ ${toPersianDigits(result.duplicatesSkipped)} تکراری و ${toPersianDigits(result.invalidSkipped)} نامعتبر رد شد.`,
@@ -749,7 +777,7 @@ export function HistoricalDocumentIntakeModal({
             </div>
 
             <div className="max-h-[360px] overflow-y-auto rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
-              {activeRecords.slice(0, 80).map((record) => {
+              {activeRecords.slice(0, 80).map((record, recordIndex) => {
                 const candidateFields: Array<[string, unknown]> =
                   record.recordType === 'party'
                     ? [
@@ -781,7 +809,7 @@ export function HistoricalDocumentIntakeModal({
                         ];
                 const isEditable = !selected.staged && !commitBusy && !stageBusy;
                 return (
-                  <div key={recordKey(record)} className="p-3 space-y-2">
+                  <div key={recordIndex} className="p-3 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
                         <span className="text-xs font-semibold">{toPersianDigits(record.rowIndex)} · {recordDisplayName(record)}</span>
@@ -819,7 +847,7 @@ export function HistoricalDocumentIntakeModal({
                                 aria-label={ariaLabel}
                                 value={fieldValue}
                                 disabled={!isEditable}
-                                onChange={(event) => updateRecordField(record, key as keyof HistoricalDocumentRecord, event.target.value)}
+                                onChange={(event) => updateRecordField(recordIndex, key as keyof HistoricalDocumentRecord, event.target.value)}
                                 className="w-full min-h-[34px] bg-transparent text-xs disabled:opacity-60"
                               >
                                 {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -832,7 +860,7 @@ export function HistoricalDocumentIntakeModal({
                                 inputMode={numeric ? 'numeric' : undefined}
                                 value={fieldValue}
                                 disabled={!isEditable}
-                                onChange={(event) => updateRecordField(record, key as keyof HistoricalDocumentRecord, event.target.value)}
+                                onChange={(event) => updateRecordField(recordIndex, key as keyof HistoricalDocumentRecord, event.target.value)}
                                 className="w-full min-w-0 min-h-[34px] bg-transparent text-xs font-medium disabled:opacity-60"
                               />
                             )}

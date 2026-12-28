@@ -3,9 +3,10 @@ import { LifeBuoy, ShieldAlert } from 'lucide-react';
 import { formatToman } from '../../engine/money.ts';
 import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
-import { createIdempotencyKey, mutateApiJson } from '../../lib/apiClient.ts';
+import { mutateApiJson } from '../../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../../types/workspace.ts';
 import { GlassCard } from '../os/GlassPrimitives.tsx';
+import { useAsyncAction } from './useAsyncAction.ts';
 
 export interface SupportOverview {
   tickets: Array<{
@@ -59,20 +60,25 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
 
   const warehouses = workspace.warehouses ?? [];
 
+  const { run, isBusy } = useAsyncAction();
+
   const handleCreateTicket = async () => {
     try {
-      await mutateApiJson({
-        url: '/api/enterprise/support/tickets',
-        method: 'POST',
-        token: authToken,
-        body: {
-          subject,
-          priority,
-          partyId: ticketPartyId || workspace.parties[0]?.id || null,
-        },
+      await run('ticket', async (idempotencyKey) => {
+        await mutateApiJson({
+          url: '/api/enterprise/support/tickets',
+          method: 'POST',
+          token: authToken,
+          idempotencyKey,
+          body: {
+            subject,
+            priority,
+            partyId: ticketPartyId || workspace.parties[0]?.id || null,
+          },
+        });
+        setSubject('');
+        await onSuccess(t('تیکت پشتیبانی با موعد SLA ثبت شد ✓', 'Support ticket created with SLA ✓'));
       });
-      setSubject('');
-      await onSuccess(t('تیکت پشتیبانی با موعد SLA ثبت شد ✓', 'Support ticket created with SLA ✓'));
     } catch (err) {
       onError(err instanceof Error ? err.message : t('خطا در ثبت تیکت.', 'Ticket creation failed.'));
     }
@@ -87,26 +93,28 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
       return;
     }
     try {
-      await mutateApiJson({
-        url: '/api/enterprise/support/returns',
-        method: 'POST',
-        token: authToken,
-        idempotencyKey: createIdempotencyKey(),
-        body: {
-          partyId,
-          warehouseId,
-          reason: retReason,
-          lines: [{ productId: product.id, qty: Math.max(1, Math.trunc(Number(retQty) || 1)) }],
-        },
+      await run('return', async (idempotencyKey) => {
+        await mutateApiJson({
+          url: '/api/enterprise/support/returns',
+          method: 'POST',
+          token: authToken,
+          idempotencyKey,
+          body: {
+            partyId,
+            warehouseId,
+            reason: retReason,
+            lines: [{ productId: product.id, qty: Math.max(1, Math.trunc(Number(retQty) || 1)) }],
+          },
+        });
+        setRetQty('1');
+        setRetReason('');
+        await onSuccess(
+          t(
+            'مرجوعی به قرنطینه کنترل کیفیت منتقل شد (موجودی قابل‌فروش افزایش نیافت) ✓',
+            'Return routed to quarantine QC (sellable stock unchanged) ✓'
+          )
+        );
       });
-      setRetQty('1');
-      setRetReason('');
-      await onSuccess(
-        t(
-          'مرجوعی به قرنطینه کنترل کیفیت منتقل شد (موجودی قابل‌فروش افزایش نیافت) ✓',
-          'Return routed to quarantine QC (sellable stock unchanged) ✓'
-        )
-      );
     } catch (err) {
       onError(err instanceof Error ? err.message : t('خطا در ثبت مرجوعی.', 'Return registration failed.'));
     }
@@ -151,8 +159,9 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
           </div>
           <button
             type="button"
+            disabled={isBusy('ticket')}
             onClick={() => void handleCreateTicket()}
-            className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+            className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             {t('ثبت تیکت', 'Create Ticket')}
           </button>
@@ -214,8 +223,9 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
           </div>
           <button
             type="button"
+            disabled={isBusy('return')}
             onClick={() => void handleCreateReturn()}
-            className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+            className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             {t('ثبت مرجوعی در قرنطینه', 'Register Quarantine Return')}
           </button>
@@ -245,20 +255,24 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
                   {tk.status !== 'resolved' && tk.status !== 'closed' && (
                     <button
                       type="button"
+                      disabled={isBusy(`resolve:${tk.id}`)}
                       onClick={async () => {
                         try {
-                          await mutateApiJson({
-                            url: `/api/enterprise/support/tickets/${tk.id}/status`,
-                            method: 'POST',
-                            token: authToken,
-                            body: { status: 'resolved', resolutionNote: 'بررسی و حل شد' },
+                          await run(`resolve:${tk.id}`, async (idempotencyKey) => {
+                            await mutateApiJson({
+                              url: `/api/enterprise/support/tickets/${tk.id}/status`,
+                              method: 'POST',
+                              token: authToken,
+                              idempotencyKey,
+                              body: { status: 'resolved', resolutionNote: 'بررسی و حل شد' },
+                            });
+                            await onSuccess(t(`تیکت ${tk.number} حل شد ✓`, `${tk.number} resolved ✓`));
                           });
-                          await onSuccess(t(`تیکت ${tk.number} حل شد ✓`, `${tk.number} resolved ✓`));
                         } catch (err) {
                           onError(err instanceof Error ? err.message : t('خطا در بستن تیکت.', 'Resolve failed.'));
                         }
                       }}
-                      className="min-h-[30px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer"
+                      className="min-h-[30px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer disabled:opacity-50"
                     >
                       {t('حل شد', 'Resolve')}
                     </button>

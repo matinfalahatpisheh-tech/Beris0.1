@@ -148,6 +148,7 @@ function mockResponse(body: unknown, ok = true) {
   return {
     ok,
     status: ok ? 200 : 400,
+    headers: new Headers({ 'content-type': 'application/json' }),
     json: async () => body,
   } as Response;
 }
@@ -180,7 +181,7 @@ describe('Historical document intake — upload to reviewed data', () => {
     prepareUploadDocumentDataUrlMock.mockResolvedValue('data:application/pdf;base64,QQ==');
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === '/api/ai/historical-documents' && (!init || init.method === undefined)) {
+      if (url === '/api/ai/historical-documents' && (!init || init.method === undefined || init.method === 'GET')) {
         return mockResponse({ documents: [] });
       }
       if (url === '/api/ai/historical-documents/analyze') {
@@ -239,7 +240,10 @@ describe('Historical document intake — upload to reviewed data', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'آماده‌سازی ورود کالاها' }));
     expect(await screen.findByText('پیش‌نمایش سمت سرور آماده است')).toBeTruthy();
-    expect(onSuccess).toHaveBeenCalledWith(expect.stringContaining('هنوز اطلاعات اصلی تغییر نکرده است'));
+    expect(onSuccess).toHaveBeenCalledWith(
+      expect.stringContaining('هنوز اطلاعات اصلی تغییر نکرده است'),
+      { skipWorkspaceRefresh: true }
+    );
 
     fireEvent.click(screen.getByRole('button', { name: 'تأیید و ثبت ردیف‌های آماده' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
@@ -254,7 +258,7 @@ describe('Historical document intake — upload to reviewed data', () => {
     prepareUploadDocumentDataUrlMock.mockResolvedValue('data:application/pdf;base64,QQ==');
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === '/api/ai/historical-documents' && (!init || init.method === undefined)) {
+      if (url === '/api/ai/historical-documents' && (!init || init.method === undefined || init.method === 'GET')) {
         return mockResponse({ documents: [] });
       }
       if (url === '/api/ai/historical-documents/analyze') {
@@ -355,7 +359,7 @@ describe('Historical document intake — upload to reviewed data', () => {
     prepareUploadDocumentDataUrlMock.mockResolvedValue('data:application/pdf;base64,QQ==');
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url === '/api/ai/historical-documents' && (!init || init.method === undefined)) {
+      if (url === '/api/ai/historical-documents' && (!init || init.method === undefined || init.method === 'GET')) {
         return mockResponse({ documents: [] });
       }
       if (url === '/api/ai/historical-documents/analyze') {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CalendarArrowUp,
@@ -131,34 +131,51 @@ export function DailyClosingSheet({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
-  const loadBrief = useCallback(async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    setFeedbackMsg(null);
-    try {
-      const data = loadBriefOverride
-        ? await loadBriefOverride()
-        : await fetchApiJson<DailyClosingBriefData>({
-            url: '/api/experience/daily-closing',
-            token: authToken,
-          });
-      setBrief(data);
-      setNoteText(data.savedLog?.noteText ?? '');
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : t('خطا در دریافت جمع‌بندی پایان روز کاری.', 'Failed to load Daily Closing brief.')
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [authToken, loadBriefOverride, t]);
+  // True once the user typed in the note during this opening; a (re)load must not overwrite it.
+  const noteEditedRef = useRef(false);
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  const loadBrief = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(true);
+      setErrorMsg(null);
+      setFeedbackMsg(null);
+      try {
+        const data = loadBriefOverride
+          ? await loadBriefOverride()
+          : await fetchApiJson<DailyClosingBriefData>({
+              url: '/api/experience/daily-closing',
+              token: authToken,
+              signal,
+            });
+        if (signal?.aborted) return;
+        setBrief(data);
+        if (!noteEditedRef.current) setNoteText(data.savedLog?.noteText ?? '');
+      } catch (err) {
+        if (signal?.aborted) return;
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : tRef.current('خطا در دریافت جمع‌بندی پایان روز کاری.', 'Failed to load Daily Closing brief.')
+        );
+      } finally {
+        if (!signal?.aborted) setLoading(false);
+      }
+    },
+    [authToken, loadBriefOverride]
+  );
+
+  // A new opening starts with an unedited note.
+  useEffect(() => {
+    if (open) noteEditedRef.current = false;
+  }, [open]);
 
   useEffect(() => {
-    if (open) {
-      void loadBrief();
-    }
+    if (!open) return;
+    const controller = new AbortController();
+    void loadBrief(controller.signal);
+    return () => controller.abort();
   }, [open, loadBrief]);
 
   const runAction = async (
@@ -188,7 +205,8 @@ export function DailyClosingSheet({
       setBrief(res.brief);
       setFeedbackMsg(successLabel);
       onToast?.(successLabel);
-      if (onRefreshWorkspace) {
+      // Saving the closing note/kept risks does not change workspace data; only task actions do.
+      if (onRefreshWorkspace && payload.action !== 'save_closing') {
         await onRefreshWorkspace();
       }
     } catch (err) {
@@ -529,7 +547,10 @@ export function DailyClosingSheet({
                 id="daily-closing-note"
                 rows={2}
                 value={noteText}
-                onChange={(e) => setNoteText(e.target.value)}
+                onChange={(e) => {
+                  noteEditedRef.current = true;
+                  setNoteText(e.target.value);
+                }}
                 placeholder={t(
                   'مثال: پیگیری چک مشتری بهار و بازبینی فاکتور خرید شماره ۱۰۴ فردا صبح…',
                   'e.g., Follow up on Bahar check and review purchase invoice #104 tomorrow morning…'

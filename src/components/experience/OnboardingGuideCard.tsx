@@ -50,6 +50,11 @@ interface OnboardingStateDto {
   steps: OnboardingStep[];
 }
 
+// Session cache: the onboarding endpoint is heavy and views remount on every tab switch.
+const ONBOARDING_CACHE_TTL_MS = 60_000;
+const onboardingCache = new Map<string, { at: number; data: OnboardingStateDto }>();
+const isOnboardingFinished = (d: OnboardingStateDto) => d.dismissed || d.isComplete;
+
 interface OnboardingGuideCardProps {
   authToken: string | null;
   onTriggerAction: (kind: StepActionKind) => void;
@@ -70,24 +75,40 @@ export function OnboardingGuideCard({
   const fmtNum = (n: number) => (isEn ? String(n) : toPersianDigits(n));
   const ArrowIcon = isEn ? ArrowRight : ArrowLeft;
 
-  const [state, setState] = useState<OnboardingStateDto | null>(null);
+  const [state, setState] = useState<OnboardingStateDto | null>(() =>
+    authToken ? (onboardingCache.get(authToken)?.data ?? null) : null
+  );
   const [busyStep, setBusyStep] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    if (!authToken) return;
-    try {
-      const data = await fetchApiJson<OnboardingStateDto>({
-        url: '/api/experience/onboarding',
-        token: authToken,
-      });
-      setState(data);
-    } catch {
-      // Quietly hide optional onboarding guide if unauthorized or offline
-    }
-  }, [authToken]);
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!authToken) return;
+      const cached = onboardingCache.get(authToken);
+      // Dismissed/complete guides are never refetched in this session; others reuse a fresh cache entry.
+      if (cached && (isOnboardingFinished(cached.data) || Date.now() - cached.at < ONBOARDING_CACHE_TTL_MS)) {
+        setState(cached.data);
+        return;
+      }
+      try {
+        const data = await fetchApiJson<OnboardingStateDto>({
+          url: '/api/experience/onboarding',
+          token: authToken,
+          signal,
+        });
+        if (signal?.aborted) return;
+        onboardingCache.set(authToken, { at: Date.now(), data });
+        setState(data);
+      } catch {
+        // Quietly hide optional onboarding guide if unauthorized or offline
+      }
+    },
+    [authToken]
+  );
 
   useEffect(() => {
-    void load();
+    const controller = new AbortController();
+    void load(controller.signal);
+    return () => controller.abort();
   }, [load]);
 
   const updateState = async (
@@ -108,6 +129,7 @@ export function OnboardingGuideCard({
         idempotencyKey: createIdempotencyKey(),
         body: payload,
       });
+      onboardingCache.set(authToken, { at: Date.now(), data: next });
       setState(next);
     } catch {
       // Keep UI responsive

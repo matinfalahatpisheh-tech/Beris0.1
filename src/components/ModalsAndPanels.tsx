@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, CheckCircle2, CreditCard, Info, Plus, Trash2, X } from 'lucide-react';
-import { computeInvoiceTotals, computePartyBalances, simulateInvoiceImpact, validateSayadId } from '../engine/accounting.ts';
+import { computeInvoiceTotals, computePartyBalance, simulateInvoiceImpact, validateSayadId } from '../engine/accounting.ts';
 import { addDaysIso, diffDaysIso, jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
@@ -123,7 +123,8 @@ export function DetailPanel({
 
             {item.kind === 'check' && (() => {
               const c = item.check;
-              const pSummary = computePartyBalances(parties, [], checks, [], today).find((p) => p.partyId === c.partyId);
+              const checkParty = parties.find((p) => p.id === c.partyId);
+              const pSummary = checkParty ? computePartyBalance(checkParty, [], checks, [], today) : undefined;
               return (
                 <div className="space-y-4">
                   <div>
@@ -522,6 +523,19 @@ export type QuickModalKind =
   | 'help'
   | null;
 
+interface QuickInvoiceLine {
+  productId?: string;
+  description: string;
+  qty: number;
+  unit: string;
+  unitPriceToman: number;
+}
+
+/** A blank row: the user must pick a real product before the invoice can be submitted. */
+function emptyQuickInvoiceLine(): QuickInvoiceLine {
+  return { description: '', qty: 1, unit: 'عدد', unitPriceToman: 0 };
+}
+
 export function QuickActionModal({
   modalType,
   parties,
@@ -558,22 +572,12 @@ export function QuickActionModal({
   const [dueDays, setDueDays] = useState(30);
   const [paymentMode, setPaymentMode] = useState<'credit' | 'cash' | 'bank' | 'check'>('credit');
   const [discountToman, setDiscountToman] = useState(0);
-  const [lines, setLines] = useState<Array<{ productId?: string; description: string; qty: number; unit: string; unitPriceToman: number }>>([
-    products[0]
-      ? {
-          productId: products[0].id,
-          description: products[0].name,
-          qty: 1,
-          unit: products[0].unit,
-          unitPriceToman: rialToToman(products[0].unitPriceRial),
-        }
-      : { description: 'کالای نمونه', qty: 1, unit: 'عدد', unitPriceToman: 100_000 },
-  ]);
+  const [lines, setLines] = useState<QuickInvoiceLine[]>([emptyQuickInvoiceLine()]);
 
   // Check state
   const [sayadId, setSayadId] = useState('');
   const [serialNumber, setSerialNumber] = useState('');
-  const [bankName, setBankName] = useState('بانک ملت');
+  const [bankName, setBankName] = useState('');
   const [checkAmountToman, setCheckAmountToman] = useState(5_000_000);
   const [checkDueDays, setCheckDueDays] = useState(30);
 
@@ -606,18 +610,51 @@ export function QuickActionModal({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const partiesRef = useRef(parties);
+  partiesRef.current = parties;
+
+  // Reset every form each time the modal opens (or is opened for another party): no drafts carry over.
+  // Deliberately NOT dependent on `parties`/`partyId`, so a workspace refetch cannot undo the user's choices.
   useEffect(() => {
+    if (!modalType) return;
     setError(null);
-    if (initialPartyId) {
-      setPartyId(initialPartyId);
-      const targetParty = parties.find((p) => p.id === initialPartyId);
-      if (targetParty) {
-        setSettleDirection(targetParty.type === 'supplier' ? 'pay' : 'receive');
-      }
-    } else if (!partyId && parties[0]?.id) {
-      setPartyId(parties[0].id);
-    }
-  }, [modalType, initialPartyId, parties, partyId]);
+    setBusy(false);
+    setDueDays(30);
+    setPaymentMode('credit');
+    setDiscountToman(0);
+    setLines([emptyQuickInvoiceLine()]);
+    setSayadId('');
+    setSerialNumber('');
+    setBankName('');
+    setCheckAmountToman(5_000_000);
+    setCheckDueDays(30);
+    setExpTitle('');
+    setExpCategory('حمل‌ونقل');
+    setExpAmountToman(500_000);
+    setExpSource('cash');
+    setNewPartyName('');
+    setNewPartyType('customer');
+    setNewPartyPhone('');
+    setSettleChannel('bank');
+    setSettleAmountToman(1_000_000);
+    setSettleNotes('');
+    setProdName('');
+    setProdSku('');
+    setProdUnit('عدد');
+    setProdPriceToman(100_000);
+    setProdCostToman(80_000);
+    setProdStock(10);
+    setProdMinStock(5);
+    const known = partiesRef.current;
+    const targetParty = initialPartyId ? known.find((p) => p.id === initialPartyId) : undefined;
+    setPartyId(initialPartyId || known[0]?.id || '');
+    setSettleDirection(targetParty?.type === 'supplier' ? 'pay' : 'receive');
+  }, [modalType, initialPartyId]);
+
+  // Parties may arrive after the modal opened: only fill an empty selection.
+  useEffect(() => {
+    if (modalType && !partyId && parties[0]?.id) setPartyId(parties[0].id);
+  }, [modalType, parties, partyId]);
 
   useEffect(() => {
     if (modalType === 'check' && prefillCheck) {
@@ -646,53 +683,58 @@ export function QuickActionModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [modalType, onClose]);
 
-  if (!modalType) return null;
-
   const isInvoiceModal =
     modalType === 'sale' ||
     modalType === 'purchase' ||
     modalType === 'sale_return' ||
     modalType === 'purchase_return';
 
-  let invPreview: ComputedInvoice | null = null;
-  let impactSim: ReturnType<typeof simulateInvoiceImpact> | null = null;
-  if (isInvoiceModal) {
-    try {
-      const rialLines = lines.map((l) => ({
-        productId: l.productId,
-        description: l.description,
-        qty: Math.max(1, l.qty),
-        unit: l.unit,
-        unitPriceRial: tomanToRial(Math.max(0, Math.trunc(l.unitPriceToman))),
-      }));
-      const rawSubtotal = rialLines.reduce((s, l) => s + l.qty * l.unitPriceRial, 0);
-      const discRial = Math.min(rawSubtotal, tomanToRial(Math.max(0, Math.trunc(discountToman))));
-      const netTotal = Math.max(0, rawSubtotal - discRial);
-      invPreview = computeInvoiceTotals({
-        type: modalType,
-        partyId,
-        issueDateIso: today,
-        dueDateIso: addDaysIso(today, dueDays),
-        lines: rialLines,
-        invoiceDiscountRial: discRial,
-        paidCashRial: paymentMode === 'cash' ? netTotal : 0,
-        paidBankRial: paymentMode === 'bank' ? netTotal : 0,
-        paidCheckRial: paymentMode === 'check' ? netTotal : 0,
-      });
-      impactSim = simulateInvoiceImpact({
-        type: modalType,
-        lines: rialLines,
-        products,
-        discountRial: discRial,
-        paymentMode,
-        dueDays,
-        currentLiquidRial,
-      });
-    } catch {
-      invPreview = null;
-      impactSim = null;
+  const { invPreview, impactSim } = useMemo(() => {
+    let preview: ComputedInvoice | null = null;
+    let sim: ReturnType<typeof simulateInvoiceImpact> | null = null;
+    if (isInvoiceModal && modalType) {
+      try {
+        const rialLines = lines.map((l) => ({
+          productId: l.productId,
+          description: l.description,
+          qty: Math.max(1, l.qty),
+          unit: l.unit,
+          unitPriceRial: tomanToRial(Math.max(0, Math.trunc(l.unitPriceToman))),
+        }));
+        const rawSubtotal = rialLines.reduce((s, l) => s + l.qty * l.unitPriceRial, 0);
+        const discRial = Math.min(rawSubtotal, tomanToRial(Math.max(0, Math.trunc(discountToman))));
+        const netTotal = Math.max(0, rawSubtotal - discRial);
+        preview = computeInvoiceTotals({
+          type: modalType,
+          partyId,
+          issueDateIso: today,
+          dueDateIso: addDaysIso(today, dueDays),
+          lines: rialLines,
+          invoiceDiscountRial: discRial,
+          paidCashRial: paymentMode === 'cash' ? netTotal : 0,
+          paidBankRial: paymentMode === 'bank' ? netTotal : 0,
+          paidCheckRial: paymentMode === 'check' ? netTotal : 0,
+        });
+        sim = simulateInvoiceImpact({
+          type: modalType,
+          lines: rialLines,
+          products,
+          discountRial: discRial,
+          paymentMode,
+          dueDays,
+          currentLiquidRial,
+        });
+      } catch {
+        preview = null;
+        sim = null;
+      }
     }
-  }
+    return { invPreview: preview, impactSim: sim };
+  }, [isInvoiceModal, modalType, lines, discountToman, partyId, today, dueDays, paymentMode, products, currentLiquidRial]);
+
+  if (!modalType) return null;
+
+  const hasUnpickedLine = lines.some((l) => !l.productId);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
@@ -796,20 +838,7 @@ export function QuickActionModal({
                     <span className="text-xs font-semibold text-[var(--text-secondary)]">اقلام فاکتور</span>
                     <button
                       type="button"
-                      onClick={() =>
-                        setLines([
-                          ...lines,
-                          products[0]
-                            ? {
-                                productId: products[0].id,
-                                description: products[0].name,
-                                qty: 1,
-                                unit: products[0].unit,
-                                unitPriceToman: rialToToman(products[0].unitPriceRial),
-                              }
-                            : { description: 'کالا', qty: 1, unit: 'عدد', unitPriceToman: 100_000 },
-                        ])
-                      }
+                      onClick={() => setLines([...lines, emptyQuickInvoiceLine()])}
                       className="text-xs text-[var(--brand-primary)] font-medium flex items-center gap-1 cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
@@ -840,6 +869,9 @@ export function QuickActionModal({
                             }}
                             className="flex-1 px-2.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs"
                           >
+                            <option value="" disabled>
+                              انتخاب کالا…
+                            </option>
                             {products.map((p) => (
                               <option key={p.id} value={p.id}>
                                 {p.name}
@@ -889,6 +921,13 @@ export function QuickActionModal({
                       </div>
                     </div>
                   ))}
+                  {hasUnpickedLine && (
+                    <p className="text-[11px] text-[var(--status-warning)]">
+                      {products.length === 0
+                        ? 'ابتدا کالا تعریف کنید؛ ثبت فاکتور بدون کالای واقعی ممکن نیست.'
+                        : 'برای هر ردیف، یک کالا از فهرست انتخاب کنید.'}
+                    </p>
+                  )}
                 </div>
 
                 {invPreview && (
@@ -949,7 +988,7 @@ export function QuickActionModal({
                 <div className="flex items-center gap-2.5">
                   <button
                     type="button"
-                    disabled={busy || !invPreview}
+                    disabled={busy || !invPreview || hasUnpickedLine}
                     onClick={async () => {
                       setError(null);
                       setBusy(true);
@@ -1080,14 +1119,22 @@ export function QuickActionModal({
                   setError(sCheck.message ?? 'شناسه صیاد نامعتبر است.');
                   return;
                 }
+                if (!serialNumber.trim()) {
+                  setError('شماره سریال چک را وارد کنید.');
+                  return;
+                }
+                if (!bankName.trim()) {
+                  setError('نام بانک را وارد کنید.');
+                  return;
+                }
                 setBusy(true);
                 try {
                   await onSubmitCheck({
                     direction: 'receivable',
                     partyId,
                     sayadId: sCheck.normalized,
-                    serialNumber: serialNumber || '۰۰۰۰۰۱',
-                    bankName,
+                    serialNumber: serialNumber.trim(),
+                    bankName: bankName.trim(),
                     amountRial: tomanToRial(checkAmountToman),
                     issueDateIso: today,
                     dueDateIso: addDaysIso(today, checkDueDays),

@@ -68,6 +68,8 @@ const TASK_FILTERS: Array<{ id: TaskFilterId; labelFa: string; labelEn: string }
   { id: 'completed', labelFa: 'تکمیل‌شده', labelEn: 'Completed' },
 ];
 
+const TASK_PAGE_SIZE = 50;
+
 export function MyDeskView({
   workspace,
   currentUserId,
@@ -106,6 +108,7 @@ export function MyDeskView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [taskFilter, setTaskFilter] = useState<TaskFilterId>('today');
+  const [taskPage, setTaskPage] = useState(1);
   const [inspector, setInspector] = useState<HomeInspectorPayload>(null);
   const [showPrefs, setShowPrefs] = useState(false);
 
@@ -123,6 +126,18 @@ export function MyDeskView({
   const filteredTasks = useMemo(
     () => filterWorkspaceTasks(bundle.tasks, taskFilter, bundle.asOfIso),
     [bundle.tasks, taskFilter, bundle.asOfIso]
+  );
+
+  const taskPageCount = Math.max(1, Math.ceil(filteredTasks.length / TASK_PAGE_SIZE));
+  const currentTaskPage = Math.min(taskPage, taskPageCount);
+  const pagedTasks = useMemo(
+    () => filteredTasks.slice((currentTaskPage - 1) * TASK_PAGE_SIZE, currentTaskPage * TASK_PAGE_SIZE),
+    [filteredTasks, currentTaskPage]
+  );
+
+  const pendingOcrCount = useMemo(
+    () => workspace.reviewQueue.filter((r) => r.status === 'pending').length,
+    [workspace.reviewQueue]
   );
 
   const availableShortcuts = useMemo(() => getQuickActionsForRole(activeRoleId), [activeRoleId]);
@@ -206,11 +221,6 @@ export function MyDeskView({
     }
   };
 
-  const pendingOcrCount = workspace.reviewQueue.filter((r) => r.status === 'pending').length;
-  const myDrafts = workspace.invoices.filter(
-    (inv) =>
-      inv.status === 'draft' && (inv.createdBy === currentUserId || activeRoleId === 'admin')
-  );
 
   return (
     <div className="space-y-5">
@@ -495,7 +505,10 @@ export function MyDeskView({
               <button
                 key={f.id}
                 type="button"
-                onClick={() => setTaskFilter(f.id)}
+                onClick={() => {
+                  setTaskFilter(f.id);
+                  setTaskPage(1);
+                }}
                 className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                   taskFilter === f.id
                     ? 'bg-[var(--bg-surface-solid)] text-[var(--text-primary)] shadow-sm'
@@ -517,7 +530,7 @@ export function MyDeskView({
             </div>
           ) : (
             <div className="divide-y divide-[var(--border-hairline)]">
-              {filteredTasks.map((task) => (
+              {pagedTasks.map((task) => (
                 <div key={task.id} className={`${isCompact ? 'py-2.5' : 'py-3.5'} space-y-2`}>
                   <div className="flex items-start justify-between gap-2">
                     <button
@@ -603,6 +616,32 @@ export function MyDeskView({
                   )}
                 </div>
               ))}
+              {taskPageCount > 1 && (
+                <nav
+                  aria-label={t('صفحه‌بندی وظایف', 'Task pagination')}
+                  className="flex items-center justify-center gap-3 pt-3 text-[11px] text-[var(--text-secondary)] tabular-nums"
+                >
+                  <button
+                    type="button"
+                    disabled={currentTaskPage <= 1}
+                    onClick={() => setTaskPage(currentTaskPage - 1)}
+                    className="min-h-[34px] px-3 rounded-lg bg-[var(--bg-surface-muted)] cursor-pointer disabled:opacity-45"
+                  >
+                    {t('قبلی', 'Previous')}
+                  </button>
+                  <span>
+                    {fmtNum(currentTaskPage)} / {fmtNum(taskPageCount)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={currentTaskPage >= taskPageCount}
+                    onClick={() => setTaskPage(currentTaskPage + 1)}
+                    className="min-h-[34px] px-3 rounded-lg bg-[var(--bg-surface-muted)] cursor-pointer disabled:opacity-45"
+                  >
+                    {t('بعدی', 'Next')}
+                  </button>
+                </nav>
+              )}
             </div>
           )}
         </GlassCard>
@@ -648,7 +687,7 @@ export function MyDeskView({
           )}
 
           {/* Approvals with explicit permission gate */}
-          {bundle.approvals.length === 0 && myDrafts.length === 0 ? (
+          {bundle.approvals.length === 0 ? (
             <div className="py-4 text-center text-xs text-[var(--text-secondary)]">
               {t('موردی در انتظار تأیید شما نیست.', 'No items awaiting your approval.')}
             </div>

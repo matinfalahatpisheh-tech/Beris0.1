@@ -25,6 +25,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  buildLedgerAggregate,
   computeLiquiditySummary,
   computePartyBalances,
   performThreeWayMatch,
@@ -96,6 +97,8 @@ interface TodayPulseViewProps {
   onToggleUiMode?: (next: 'simple' | 'pro') => void;
   showBriefing?: boolean;
 }
+
+const MAX_VISIBLE_DRAFTS = 25;
 
 function getPersianGreeting(): string {
   const hour = new Date().getHours();
@@ -212,24 +215,36 @@ export function TodayPulseView({
     [personalBundle]
   );
 
+  // Field/mobile mode renders none of these; compute once (one shared ledger aggregate) for the
+  // professional view and hand the results to WorkspaceDashboardView instead of recomputing there.
+  const ledger = useMemo(
+    () => (isFieldMode ? null : buildLedgerAggregate(workspace.journalEntries)),
+    [isFieldMode, workspace.journalEntries]
+  );
   const liquidity = useMemo(
-    () => computeLiquiditySummary(workspace.journalEntries, workspace.invoices, workspace.checks, today),
-    [workspace.journalEntries, workspace.invoices, workspace.checks, today]
+    () =>
+      ledger
+        ? computeLiquiditySummary(workspace.journalEntries, workspace.invoices, workspace.checks, today, ledger)
+        : null,
+    [ledger, workspace.journalEntries, workspace.invoices, workspace.checks, today]
   );
   const partyBalances = useMemo(
     () =>
-      computePartyBalances(
-        workspace.parties,
-        workspace.invoices,
-        workspace.checks,
-        workspace.journalEntries,
-        today
-      ),
-    [workspace.parties, workspace.invoices, workspace.checks, workspace.journalEntries, today]
+      ledger
+        ? computePartyBalances(
+            workspace.parties,
+            workspace.invoices,
+            workspace.checks,
+            workspace.journalEntries,
+            today,
+            ledger
+          )
+        : [],
+    [ledger, workspace.parties, workspace.invoices, workspace.checks, workspace.journalEntries, today]
   );
   const matchIssues = useMemo(
-    () => performThreeWayMatch(workspace.invoices, workspace.products),
-    [workspace.invoices, workspace.products]
+    () => (isFieldMode ? [] : performThreeWayMatch(workspace.invoices, workspace.products)),
+    [isFieldMode, workspace.invoices, workspace.products]
   );
 
   const bouncedChecks = useMemo(
@@ -245,7 +260,15 @@ export function TodayPulseView({
     [workspace.invoices]
   );
   const recentConfirmed = useMemo(
-    () => workspace.invoices.filter((i) => i.status === 'confirmed').slice(0, 3),
+    () => {
+      const out: InvoiceRecord[] = [];
+      for (const i of workspace.invoices) {
+        if (i.status !== 'confirmed') continue;
+        out.push(i);
+        if (out.length === 3) break;
+      }
+      return out;
+    },
     [workspace.invoices]
   );
 
@@ -258,6 +281,14 @@ export function TodayPulseView({
     [currentUserId, workspace.activeUserPolicy, workspace.userPolicies]
   );
   const inShift = activePolicy ? isWithinShiftWindow(activePolicy.shift) : true;
+  // Shift status for the (max 5) team rows is evaluated once per user, refreshed per clock minute.
+  const shiftRows = useMemo(() => (workspace.userPolicies ?? []).slice(0, 5), [workspace.userPolicies]);
+  const minuteBucket = Math.floor(Date.now() / 60_000);
+  const shiftByUserId = useMemo(
+    () => new Map(shiftRows.map((pol) => [pol.userId, isWithinShiftWindow(pol.shift)] as const)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shiftRows, minuteBucket]
+  );
   const roleTitle = ROLE_WORKSPACES[activeRoleId]?.titleFa ?? 'میز کار';
 
   const myTargetRial = activePolicy?.monthlyTargetRial ?? 0;
@@ -746,6 +777,9 @@ export function TodayPulseView({
         onOpenQuickScan={onOpenQuickScan}
         onOpenNewSale={onOpenNewSale}
         onShowAdvanced={() => handleModeSwitch('pro')}
+        precomputedLiquidity={liquidity}
+        precomputedPartyBalances={partyBalances}
+        precomputedMatchIssues={matchIssues}
       />
 
       {/* Dedicated Critical Alerts (strictly separated from normal tasks, deduplicated) */}
@@ -1010,7 +1044,7 @@ export function TodayPulseView({
                     <span>{t('ریسک', 'Risk')}</span>
                   </div>
                   <p className="text-[var(--text-secondary)]">
-                    {majorDraft.type === 'purchase' && majorDraft.grandTotalRial > liquidity.totalLiquidRial
+                    {majorDraft.type === 'purchase' && majorDraft.grandTotalRial > (liquidity?.totalLiquidRial ?? 0)
                       ? 'مبلغ این خرید از نقدینگی آزاد فعلی بالاتر است؛ زمان‌بندی چک یا پرداخت مرحله‌ای توصیه می‌شود.'
                       : 'پیش از ثبت قطعی، طرف‌حساب، تعداد اقلام و نحوه تسویه را با سند مبدأ تطبیق دهید.'}
                   </p>
@@ -1260,8 +1294,8 @@ export function TodayPulseView({
             </div>
 
             <div className="lg:col-span-5 divide-y divide-[var(--border-hairline)] text-xs tabular-nums">
-              {(workspace.userPolicies ?? []).slice(0, 5).map((pol) => {
-                const onShift = isWithinShiftWindow(pol.shift);
+              {shiftRows.map((pol) => {
+                const onShift = shiftByUserId.get(pol.userId) ?? false;
                 return (
                   <div key={pol.userId} className="py-2.5 flex items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -1297,7 +1331,7 @@ export function TodayPulseView({
             {t('پیش‌نویس‌ها و آخرین اسناد', 'Drafts & Recent Documents')}
           </h2>
           <div className="divide-y divide-[var(--border-hairline)]">
-            {draftInvoices.map((inv) => (
+            {draftInvoices.slice(0, MAX_VISIBLE_DRAFTS).map((inv) => (
               <div
                 key={inv.id}
                 className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -1332,6 +1366,15 @@ export function TodayPulseView({
                 </div>
               </div>
             ))}
+
+            {draftInvoices.length > MAX_VISIBLE_DRAFTS && (
+              <div className="py-3 text-xs text-[var(--text-secondary)] tabular-nums">
+                {t(
+                  `${toPersianDigits(draftInvoices.length - MAX_VISIBLE_DRAFTS)} پیش‌نویس دیگر در صندوق تأییدها`,
+                  `${draftInvoices.length - MAX_VISIBLE_DRAFTS} more drafts in the approvals inbox`
+                )}
+              </div>
+            )}
 
             {recentConfirmed.map((inv) => (
               <div
@@ -1423,7 +1466,7 @@ export function TodayPulseView({
                 summary={{
                   directionLabelFa: isSale ? 'فاکتور فروش' : 'فاکتور خرید',
                   liquidDeltaRial: liquidDelta,
-                  projectedLiquidAfterRial: liquidity.totalLiquidRial + liquidDelta,
+                  projectedLiquidAfterRial: (liquidity?.totalLiquidRial ?? 0) + liquidDelta,
                   inventoryDeltaLabelFa: `${isSale ? 'کاهش' : 'افزایش'} ${toPersianDigits(totalUnits)} واحد در انبار`,
                   warningFa:
                     liquidDelta === 0

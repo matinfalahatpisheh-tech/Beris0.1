@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowLeft, ArrowRight, RefreshCw, Sparkles } from 'lucide-react';
 import { jalaliDateLabel } from '../../engine/jalali.ts';
 import { useI18n } from '../../i18n/index.tsx';
@@ -44,12 +44,21 @@ export function AiBriefingCard({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  // Only the newest request may write state: an older response must never overwrite a newer one.
+  const seqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+
   const loadBriefing = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const seq = ++seqRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await fetch(`/api/ai/briefing?lang=${encodeURIComponent(lang)}`, {
         credentials: 'same-origin',
+        signal: controller.signal,
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
@@ -60,30 +69,28 @@ export function AiBriefingCard({
         );
       }
       const data = await res.json();
+      if (seq !== seqRef.current) return;
       if (!data?.briefing) {
         throw new Error(t('پاسخ معتبری از سرویس خلاصه دریافت نشد.', 'Invalid briefing response.'));
       }
       setBriefing(data.briefing as BriefingPayload);
     } catch (err) {
+      if (seq !== seqRef.current) return;
       setError(
         err instanceof Error
           ? err.message
           : t('خطا در دریافت خلاصه هوشمند. بقیه بخش‌های خانه بدون مشکل فعال هستند.', 'Failed to load briefing.')
       );
     } finally {
-      setLoading(false);
+      if (seq === seqRef.current) setLoading(false);
     }
   }, [lang, t]);
 
   useEffect(() => {
-    let active = true;
-    const run = async () => {
-      if (!active) return;
-      await loadBriefing();
-    };
-    void run();
+    void loadBriefing();
     return () => {
-      active = false;
+      seqRef.current += 1;
+      abortRef.current?.abort();
     };
   }, [scopeKey, loadBriefing]);
 

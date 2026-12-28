@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -29,21 +29,22 @@ export interface WorkCenterDetailPanelProps {
   busy: boolean;
   errorMsg: string | null;
   onClose: () => void;
-  onTransitionTask: (taskId: string, nextStatus: WorkTaskStatus, reason?: string) => Promise<void>;
+  // Handlers may resolve `false` to signal failure (inputs are then kept).
+  onTransitionTask: (taskId: string, nextStatus: WorkTaskStatus, reason?: string) => Promise<void | boolean>;
   onDecideApproval: (payload: {
     domainKind: ApprovalDomainKind;
     entityId: string;
     decision: 'approve' | 'reject' | 'request_changes';
     reason?: string;
-  }) => Promise<void>;
+  }) => Promise<void | boolean>;
   onHandoffAction: (
     itemId: string,
     op: 'accept' | 'reject' | 'reassign' | 'return' | 'start' | 'complete',
     payload: { reason?: string; targetUserId?: string }
-  ) => Promise<void>;
-  onRetryMission: (missionId: string) => Promise<void>;
-  onDecideMission: (missionId: string, decision: 'approve' | 'reject', reason?: string) => Promise<void>;
-  onMarkNotificationRead: (id: string) => Promise<void>;
+  ) => Promise<void | boolean>;
+  onRetryMission: (missionId: string) => Promise<void | boolean>;
+  onDecideMission: (missionId: string, decision: 'approve' | 'reject', reason?: string) => Promise<void | boolean>;
+  onMarkNotificationRead: (id: string) => Promise<void | boolean>;
   onOpenRelatedModule?: (item: WorkCenterInboxItem) => void;
 }
 
@@ -83,6 +84,30 @@ export function WorkCenterDetailPanel({
     setReason('');
     setTargetUserId('');
     setLocalError(null);
+  };
+
+  // Inputs belong to one item: a row click swaps `item` without closing the panel.
+  const itemId = item?.id ?? null;
+  const itemIdRef = useRef(itemId);
+  useEffect(() => {
+    itemIdRef.current = itemId;
+    setReason('');
+    setTargetUserId('');
+    setLocalError(null);
+  }, [itemId]);
+
+  // Clear typed inputs only after the action succeeded (and only if the same item is still open).
+  const submit = async (fn: () => Promise<unknown>) => {
+    const startedFor = itemIdRef.current;
+    let result: unknown;
+    try {
+      result = await fn();
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : t('خطا در اجرای عملیات', 'Action failed'));
+      return;
+    }
+    if (result === false) return;
+    if (itemIdRef.current === startedFor) resetInputs();
   };
 
   const handleClose = () => {
@@ -209,8 +234,7 @@ export function WorkCenterDetailPanel({
                           } else if (reason.trim()) {
                             note = reason.trim();
                           }
-                          await onTransitionTask(item.task!.id, nextStatus, note);
-                          resetInputs();
+                          await submit(() => onTransitionTask(item.task!.id, nextStatus, note));
                         }}
                         className={`min-h-[38px] px-3.5 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap transition-colors ${
                           isPrimary
@@ -322,13 +346,14 @@ export function WorkCenterDetailPanel({
                     type="button"
                     disabled={busy || !item.approval.canApprove}
                     onClick={async () => {
-                      await onDecideApproval({
-                        domainKind: item.approval!.domainKind,
-                        entityId: item.approval!.entityId,
-                        decision: 'approve',
-                        reason: reason.trim() || undefined,
-                      });
-                      resetInputs();
+                      await submit(() =>
+                        onDecideApproval({
+                          domainKind: item.approval!.domainKind,
+                          entityId: item.approval!.entityId,
+                          decision: 'approve',
+                          reason: reason.trim() || undefined,
+                        })
+                      );
                     }}
                     className="min-h-[40px] px-4 rounded-lg bg-[var(--brand-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 whitespace-nowrap"
                   >
@@ -341,13 +366,14 @@ export function WorkCenterDetailPanel({
                     onClick={async () => {
                       const valid = requireReason();
                       if (!valid) return;
-                      await onDecideApproval({
-                        domainKind: item.approval!.domainKind,
-                        entityId: item.approval!.entityId,
-                        decision: 'request_changes',
-                        reason: valid,
-                      });
-                      resetInputs();
+                      await submit(() =>
+                        onDecideApproval({
+                          domainKind: item.approval!.domainKind,
+                          entityId: item.approval!.entityId,
+                          decision: 'request_changes',
+                          reason: valid,
+                        })
+                      );
                     }}
                     className="min-h-[40px] px-3.5 rounded-lg border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   >
@@ -360,13 +386,14 @@ export function WorkCenterDetailPanel({
                     onClick={async () => {
                       const valid = requireReason();
                       if (!valid) return;
-                      await onDecideApproval({
-                        domainKind: item.approval!.domainKind,
-                        entityId: item.approval!.entityId,
-                        decision: 'reject',
-                        reason: valid,
-                      });
-                      resetInputs();
+                      await submit(() =>
+                        onDecideApproval({
+                          domainKind: item.approval!.domainKind,
+                          entityId: item.approval!.entityId,
+                          decision: 'reject',
+                          reason: valid,
+                        })
+                      );
                     }}
                     className="min-h-[40px] px-3.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] hover:bg-[var(--status-danger)]/10 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                   >
@@ -438,11 +465,12 @@ export function WorkCenterDetailPanel({
                       onClick={async () => {
                         const valid = requireReason();
                         if (!valid) return;
-                        await onHandoffAction(item.handoff!.id, 'reassign', {
-                          targetUserId,
-                          reason: valid,
-                        });
-                        resetInputs();
+                        await submit(() =>
+                          onHandoffAction(item.handoff!.id, 'reassign', {
+                            targetUserId,
+                            reason: valid,
+                          })
+                        );
                       }}
                       className="min-h-[38px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 whitespace-nowrap"
                     >
@@ -456,8 +484,9 @@ export function WorkCenterDetailPanel({
                       type="button"
                       disabled={busy}
                       onClick={async () => {
-                        await onHandoffAction(item.handoff!.id, 'accept', { reason: reason.trim() || undefined });
-                        resetInputs();
+                        await submit(() =>
+                          onHandoffAction(item.handoff!.id, 'accept', { reason: reason.trim() || undefined })
+                        );
                       }}
                       className="min-h-[38px] px-3.5 rounded-lg bg-[var(--brand-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
@@ -468,8 +497,9 @@ export function WorkCenterDetailPanel({
                       type="button"
                       disabled={busy}
                       onClick={async () => {
-                        await onHandoffAction(item.handoff!.id, 'complete', { reason: reason.trim() || undefined });
-                        resetInputs();
+                        await submit(() =>
+                          onHandoffAction(item.handoff!.id, 'complete', { reason: reason.trim() || undefined })
+                        );
                       }}
                       className="min-h-[38px] px-3.5 rounded-lg border border-[var(--status-success)]/50 text-[var(--status-success)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
@@ -482,8 +512,7 @@ export function WorkCenterDetailPanel({
                       onClick={async () => {
                         const valid = requireReason();
                         if (!valid) return;
-                        await onHandoffAction(item.handoff!.id, 'return', { reason: valid });
-                        resetInputs();
+                        await submit(() => onHandoffAction(item.handoff!.id, 'return', { reason: valid }));
                       }}
                       className="min-h-[38px] px-3.5 rounded-lg border border-[var(--border-hairline)] text-[var(--text-primary)] text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
@@ -495,8 +524,7 @@ export function WorkCenterDetailPanel({
                       onClick={async () => {
                         const valid = requireReason();
                         if (!valid) return;
-                        await onHandoffAction(item.handoff!.id, 'reject', { reason: valid });
-                        resetInputs();
+                        await submit(() => onHandoffAction(item.handoff!.id, 'reject', { reason: valid }));
                       }}
                       className="min-h-[38px] px-3.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] text-xs font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
@@ -594,8 +622,7 @@ export function WorkCenterDetailPanel({
                       onClick={async () => {
                         const valid = requireReason();
                         if (!valid) return;
-                        await onDecideMission(item.mission!.id, 'reject', valid);
-                        resetInputs();
+                        await submit(() => onDecideMission(item.mission!.id, 'reject', valid));
                       }}
                       className="min-h-[38px] px-3.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] text-xs font-medium cursor-pointer"
                     >

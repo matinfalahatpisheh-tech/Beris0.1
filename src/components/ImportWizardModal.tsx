@@ -91,28 +91,40 @@ function detectDelimiter(sample: string): string {
   return best;
 }
 
-function parseCsvLine(line: string, delim: string): string[] {
-  const result: string[] = [];
+/** Quote-aware CSV reader: a quoted cell may contain delimiters and line breaks. */
+function parseCsvRows(text: string, delim: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
   let current = '';
   let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
+  const endRow = () => {
+    row.push(current.trim());
+    current = '';
+    // Skip blank lines (a lone empty cell), keep rows like ",,".
+    if (!(row.length === 1 && row[0] === '')) rows.push(row);
+    row = [];
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
     if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
+      if (inQuotes && text[i + 1] === '"') {
         current += '"';
         i++;
       } else {
         inQuotes = !inQuotes;
       }
     } else if (ch === delim && !inQuotes) {
-      result.push(current.trim());
+      row.push(current.trim());
       current = '';
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      endRow();
     } else {
       current += ch;
     }
   }
-  result.push(current.trim());
-  return result;
+  endRow();
+  return rows;
 }
 
 function guessPartyColumnMap(headers: string[]): { nameCol: number; phoneCol: number; typeCol: number } {
@@ -214,22 +226,21 @@ export function ImportWizardModal({
   }>({});
 
   const parsedGrid = useMemo(() => {
-    const lines = rawText
-      .replace(/^\uFEFF/, '')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    if (lines.length === 0) return { headers: [] as string[], dataRows: [] as string[][] };
-    const delim = detectDelimiter(rawText);
-    const allRows = lines.map((l) => parseCsvLine(l, delim));
-    const maxCols = Math.max(...allRows.map((r) => r.length));
+    if (!open) return { headers: [] as string[], dataRows: [] as string[][] };
+    const text = rawText.replace(/^\uFEFF/, '');
+    const delim = detectDelimiter(text);
+    const allRows = parseCsvRows(text, delim);
+    if (allRows.length === 0) return { headers: [] as string[], dataRows: [] as string[][] };
+    // A loop, not Math.max(...spread): spreading a huge array overflows the call stack.
+    let maxCols = 0;
+    for (const r of allRows) if (r.length > maxCols) maxCols = r.length;
     const firstRow = allRows[0] ?? [];
     const headers = hasHeader
       ? firstRow.map((c, idx) => c || `ستون ${toPersianDigits(idx + 1)}`)
       : Array.from({ length: maxCols }, (_, idx) => `ستون ${toPersianDigits(idx + 1)}`);
     const dataRows = hasHeader ? allRows.slice(1) : allRows;
     return { headers, dataRows };
-  }, [rawText, hasHeader]);
+  }, [open, rawText, hasHeader]);
 
   const partyMapping = useMemo(() => {
     const guessed = guessPartyColumnMap(parsedGrid.headers);
@@ -253,6 +264,8 @@ export function ImportWizardModal({
   }, [parsedGrid.headers, productColsOverride]);
 
   const previewRows = useMemo(() => {
+    // The modal stays mounted while closed; do not rebuild the duplicate-lookup Sets for it.
+    if (!open) return [];
     const existingPartyNames = new Set(existingParties.map((p) => normalizePersianText(p.name)));
     const existingPartyPhones = new Set(
       existingParties.map((p) => toAsciiDigits(p.phone).replace(/\D/g, '')).filter((d) => d.length >= 7)
@@ -317,7 +330,7 @@ export function ImportWizardModal({
           isValid: name.length >= 2,
         };
       })
-  }, [kind, parsedGrid.dataRows, partyMapping, productMapping, existingParties, existingProducts]);
+  }, [open, kind, parsedGrid.dataRows, partyMapping, productMapping, existingParties, existingProducts]);
 
   // Preserve every parsed source row for server-side validation and provenance.
   // Client preview is advisory; it never decides which source rows disappear.

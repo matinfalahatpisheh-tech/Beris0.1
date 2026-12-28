@@ -3,6 +3,7 @@ import { BookOpen, Lock, Printer, ShieldCheck } from 'lucide-react';
 import { jalaliDateLabel } from '../engine/jalali.ts';
 import { formatToman } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
+import { fetchApiJson } from '../lib/apiClient.ts';
 
 interface SharedPayload {
   businessName: string;
@@ -30,6 +31,8 @@ interface SharedPayload {
     totalEquityRial: number;
     balanced: boolean;
   };
+  journalsTotal?: number;
+  journalsTruncated?: boolean;
   journals: Array<{
     id: string;
     dateIso: string;
@@ -44,6 +47,8 @@ interface SharedPayload {
   }>;
 }
 
+const JOURNAL_PAGE_SIZE = 50;
+
 interface SharedAccountantViewProps {
   shareToken: string;
   onExitToApp: () => void;
@@ -53,15 +58,11 @@ export function SharedAccountantView({ shareToken, onExitToApp }: SharedAccounta
   const [data, setData] = useState<SharedPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [journalVisible, setJournalVisible] = useState(JOURNAL_PAGE_SIZE);
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/accountant/shared/${encodeURIComponent(shareToken)}`)
-      .then(async (res) => {
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'خطا در دریافت گزارش حسابدار');
-        return json as SharedPayload;
-      })
+    fetchApiJson<SharedPayload>({ url: `/api/accountant/shared/${encodeURIComponent(shareToken)}`, token: null })
       .then((payload) => {
         if (active) setData(payload);
       })
@@ -178,12 +179,12 @@ export function SharedAccountantView({ shareToken, onExitToApp }: SharedAccounta
           <h2 className="text-sm font-bold">تراز آزمایشی حساب‌ها</h2>
           <table className="w-full text-xs sm:text-sm tabular-nums">
             <thead>
-              <tr className="text-[var(--text-secondary)] text-right border-b border-[var(--border-hairline)]">
+              <tr className="text-[var(--text-secondary)] text-start border-b border-[var(--border-hairline)]">
                 <th className="py-2 font-medium">کد</th>
                 <th className="py-2 font-medium">حساب</th>
-                <th className="py-2 font-medium text-left">بدهکار</th>
-                <th className="py-2 font-medium text-left">بستانکار</th>
-                <th className="py-2 font-medium text-left">مانده خالص</th>
+                <th className="py-2 font-medium text-end">بدهکار</th>
+                <th className="py-2 font-medium text-end">بستانکار</th>
+                <th className="py-2 font-medium text-end">مانده خالص</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -191,9 +192,9 @@ export function SharedAccountantView({ shareToken, onExitToApp }: SharedAccounta
                 <tr key={row.accountCode}>
                   <td className="py-2 text-[var(--text-secondary)]">{toPersianDigits(row.accountCode)}</td>
                   <td className="py-2 font-medium">{row.accountName}</td>
-                  <td className="py-2 text-left">{formatToman(row.debitTotalRial)}</td>
-                  <td className="py-2 text-left">{formatToman(row.creditTotalRial)}</td>
-                  <td className="py-2 text-left font-semibold">
+                  <td className="py-2 text-end">{formatToman(row.debitTotalRial)}</td>
+                  <td className="py-2 text-end">{formatToman(row.creditTotalRial)}</td>
+                  <td className="py-2 text-end font-semibold">
                     {formatToman(Math.abs(row.netBalanceRial))} {row.netBalanceRial >= 0 ? 'بد' : 'بس'}
                   </td>
                 </tr>
@@ -202,9 +203,9 @@ export function SharedAccountantView({ shareToken, onExitToApp }: SharedAccounta
             <tfoot>
               <tr className="border-t-2 border-[var(--border-hairline)] font-bold">
                 <td colSpan={2} className="py-2.5">جمع کل</td>
-                <td className="py-2.5 text-left text-[var(--brand-primary)]">{formatToman(sumDebit)}</td>
-                <td className="py-2.5 text-left text-[var(--brand-primary)]">{formatToman(sumCredit)}</td>
-                <td className="py-2.5 text-left text-[var(--status-success)]">
+                <td className="py-2.5 text-end text-[var(--brand-primary)]">{formatToman(sumDebit)}</td>
+                <td className="py-2.5 text-end text-[var(--brand-primary)]">{formatToman(sumCredit)}</td>
+                <td className="py-2.5 text-end text-[var(--status-success)]">
                   {sumDebit === sumCredit ? '۰ (تراز ✓)' : 'نامتوازن'}
                 </td>
               </tr>
@@ -214,8 +215,17 @@ export function SharedAccountantView({ shareToken, onExitToApp }: SharedAccounta
 
         {/* Journal Entries */}
         <section className="space-y-3">
-          <h2 className="text-sm font-bold">دفتر روزنامه ({toPersianDigits(data.journals.length)} سند)</h2>
-          {data.journals.map((entry) => (
+          <h2 className="text-sm font-bold">
+            دفتر روزنامه ({toPersianDigits(data.journalsTotal ?? data.journals.length)} سند)
+          </h2>
+          {data.journalsTruncated && (
+            <p className="text-xs text-[var(--status-warning)]">
+              فقط {toPersianDigits(data.journals.length)} سند اخیر از مجموع{' '}
+              {toPersianDigits(data.journalsTotal ?? data.journals.length)} سند نمایش داده می‌شود؛ تراز آزمایشی و
+              خلاصه‌ها بر پایه همه اسناد محاسبه شده‌اند.
+            </p>
+          )}
+          {data.journals.slice(0, journalVisible).map((entry) => (
             <div key={entry.id} className="soft-card p-4 overflow-x-auto">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-[var(--border-hairline)] text-xs">
                 <span className="font-semibold">{entry.description}</span>
@@ -227,14 +237,25 @@ export function SharedAccountantView({ shareToken, onExitToApp }: SharedAccounta
                     <tr key={i}>
                       <td className="py-1.5 text-[var(--text-secondary)] w-16">{toPersianDigits(line.accountCode)}</td>
                       <td className="py-1.5 font-medium">{line.accountName}</td>
-                      <td className="py-1.5 text-left">{line.debitRial > 0 ? formatToman(line.debitRial) : '—'}</td>
-                      <td className="py-1.5 text-left">{line.creditRial > 0 ? formatToman(line.creditRial) : '—'}</td>
+                      <td className="py-1.5 text-end">{line.debitRial > 0 ? formatToman(line.debitRial) : '—'}</td>
+                      <td className="py-1.5 text-end">{line.creditRial > 0 ? formatToman(line.creditRial) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           ))}
+          {data.journals.length > journalVisible && (
+            <div className="flex justify-center no-print">
+              <button
+                type="button"
+                onClick={() => setJournalVisible((n) => n + JOURNAL_PAGE_SIZE)}
+                className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
+              >
+                نمایش بیشتر ({toPersianDigits(data.journals.length - journalVisible)})
+              </button>
+            </div>
+          )}
         </section>
       </div>
     </div>

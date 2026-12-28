@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n/index.tsx';
 import { createIdempotencyKey, mutateApiJson } from '../../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../../types/workspace.ts';
 import { GlassCard, GlassSheet } from '../os/GlassPrimitives.tsx';
+import { useAsyncAction } from './useAsyncAction.ts';
 
 export interface SalesLogisticsOverview {
   orders: Array<{
@@ -101,6 +102,16 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
   const [driverBySo, setDriverBySo] = useState<Record<string, string>>({});
   const [podByDlv, setPodByDlv] = useState<Record<string, string>>({});
   const [failureReasonByDlv, setFailureReasonByDlv] = useState<Record<string, string>>({});
+
+  const { run, isBusy } = useAsyncAction();
+  const [cancelConfirmId, setCancelConfirmId] = useState<string | null>(null);
+
+  // Server rule: only draft/reserved orders with nothing dispatched can be cancelled, and the
+  // same roles that may reserve/dispatch (sales.order.manage or inventory.movement.create).
+  const canCancelOrder = (order: SalesLogisticsOverview['orders'][number]): boolean =>
+    Boolean(data?.permissions.canCreateOrder || data?.permissions.canDispatch) &&
+    (order.status === 'draft' || order.status === 'reserved') &&
+    !order.lines.some((line) => (line.deliveredQty ?? 0) > 0);
 
   const warehouses = workspace.warehouses ?? [];
   const selectedDispatchOrder = data?.orders.find((order) => order.id === dispatchOrderId) ?? null;
@@ -333,48 +344,102 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                         {so.status === 'draft' && (
                           <button
                             type="button"
+                            disabled={isBusy(`reserve:${so.id}`)}
                             onClick={async () => {
                               try {
-                                await mutateApiJson({
-                                  url: `/api/enterprise/sales-orders/${so.id}/reserve`,
-                                  method: 'POST',
-                                  token: authToken,
-                                  idempotencyKey: createIdempotencyKey(),
-                                  body: {},
+                                await run(`reserve:${so.id}`, async (idempotencyKey) => {
+                                  await mutateApiJson({
+                                    url: `/api/enterprise/sales-orders/${so.id}/reserve`,
+                                    method: 'POST',
+                                    token: authToken,
+                                    idempotencyKey,
+                                    body: {},
+                                  });
+                                  await onSuccess(t(`موجودی سفارش ${so.number} رزرو شد ✓`, `Reserved stock for ${so.number} ✓`));
                                 });
-                                await onSuccess(t(`موجودی سفارش ${so.number} رزرو شد ✓`, `Reserved stock for ${so.number} ✓`));
                               } catch (err) {
                                 onError(err instanceof Error ? err.message : t('رزرو ناموفق بود.', 'Reserve failed.'));
                               }
                             }}
-                            className="min-h-[30px] px-2.5 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold cursor-pointer"
+                            className="min-h-[30px] px-2.5 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold cursor-pointer disabled:opacity-50"
                           >
                             {t('رزرو موجودی', 'Reserve')}
                           </button>
                         )}
+                        {canCancelOrder(so) &&
+                          (cancelConfirmId === so.id ? (
+                            <span className="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label={t('تأیید لغو سفارش', 'Confirm order cancellation')}>
+                              <span className="text-[11px] text-[var(--status-danger)]">
+                                {t('سفارش لغو شود؟ این کار قابل بازگشت نیست.', 'Cancel this order? This cannot be undone.')}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={isBusy(`cancel:${so.id}`)}
+                                onClick={async () => {
+                                  try {
+                                    await run(`cancel:${so.id}`, async (idempotencyKey) => {
+                                      await mutateApiJson({
+                                        url: `/api/enterprise/sales-orders/${so.id}/cancel`,
+                                        method: 'POST',
+                                        token: authToken,
+                                        idempotencyKey,
+                                        body: {},
+                                      });
+                                      setCancelConfirmId(null);
+                                      await onSuccess(t(`سفارش ${so.number} لغو شد.`, `Order ${so.number} cancelled.`));
+                                    });
+                                  } catch (err) {
+                                    onError(err instanceof Error ? err.message : t('لغو سفارش ناموفق بود.', 'Order cancellation failed.'));
+                                  }
+                                }}
+                                className="min-h-[30px] px-2.5 rounded-lg bg-[var(--status-danger)]/10 text-[var(--status-danger)] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                {t('بله، لغو شود', 'Yes, cancel order')}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy(`cancel:${so.id}`)}
+                                onClick={() => setCancelConfirmId(null)}
+                                className="min-h-[30px] px-2.5 rounded-lg border border-[var(--border-hairline)] text-[var(--text-secondary)] font-medium cursor-pointer disabled:opacity-50"
+                              >
+                                {t('انصراف', 'Keep order')}
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setCancelConfirmId(so.id)}
+                              className="min-h-[30px] px-2.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] font-medium cursor-pointer"
+                            >
+                              {t('لغو سفارش', 'Cancel order')}
+                            </button>
+                          ))}
                         {so.invoiceReady && !so.invoiceId && data.permissions.canCreateOrder && (
                           <button
                             type="button"
+                            disabled={isBusy(`invoice:${so.id}`)}
                             onClick={async () => {
                               try {
-                                await mutateApiJson({
-                                  url: `/api/enterprise/sales-orders/${so.id}/invoice-draft`,
-                                  method: 'POST',
-                                  token: authToken,
-                                  idempotencyKey: createIdempotencyKey(),
-                                  body: {},
+                                await run(`invoice:${so.id}`, async (idempotencyKey) => {
+                                  await mutateApiJson({
+                                    url: `/api/enterprise/sales-orders/${so.id}/invoice-draft`,
+                                    method: 'POST',
+                                    token: authToken,
+                                    idempotencyKey,
+                                    body: {},
+                                  });
+                                  await onSuccess(
+                                    t(
+                                      `پیش‌نویس فاکتور سفارش ${so.number} ایجاد شد. موجودی دوباره کسر نشده است.`,
+                                      `Invoice draft created for ${so.number}. Stock was not deducted again.`
+                                    )
+                                  );
                                 });
-                                await onSuccess(
-                                  t(
-                                    `پیش‌نویس فاکتور سفارش ${so.number} ایجاد شد. موجودی دوباره کسر نشده است.`,
-                                    `Invoice draft created for ${so.number}. Stock was not deducted again.`
-                                  )
-                                );
                               } catch (err) {
                                 onError(err instanceof Error ? err.message : t('ایجاد پیش‌نویس فاکتور ناموفق بود.', 'Invoice draft creation failed.'));
                               }
                             }}
-                            className="min-h-[30px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer"
+                            className="min-h-[30px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer disabled:opacity-50"
                           >
                             {t('ایجاد پیش‌نویس فاکتور', 'Create invoice draft')}
                           </button>
@@ -467,21 +532,24 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                           />
                           <button
                             type="button"
+                            disabled={isBusy(`dlv:${dlv.id}`)}
                             onClick={async () => {
                               try {
-                                await mutateApiJson({
-                                  url: `/api/enterprise/deliveries/${dlv.id}/status`,
-                                  method: 'POST',
-                                  token: authToken,
-                                  idempotencyKey: createIdempotencyKey(),
-                                  body: { status: 'delivered', proofOfDeliveryNote: podByDlv[dlv.id] ?? 'تحویل کامل' },
+                                await run(`dlv:${dlv.id}`, async (idempotencyKey) => {
+                                  await mutateApiJson({
+                                    url: `/api/enterprise/deliveries/${dlv.id}/status`,
+                                    method: 'POST',
+                                    token: authToken,
+                                    idempotencyKey,
+                                    body: { status: 'delivered', proofOfDeliveryNote: podByDlv[dlv.id] ?? 'تحویل کامل' },
+                                  });
+                                  await onSuccess(t(`تحویل حواله ${dlv.number} ثبت شد ✓`, `${dlv.number} marked delivered ✓`));
                                 });
-                                await onSuccess(t(`تحویل حواله ${dlv.number} ثبت شد ✓`, `${dlv.number} marked delivered ✓`));
                               } catch (err) {
                                 onError(err instanceof Error ? err.message : t('خطا در ثبت تحویل.', 'Delivery update failed.'));
                               }
                             }}
-                            className="min-h-[32px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer"
+                            className="min-h-[32px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer disabled:opacity-50"
                           >
                             {t('تأیید تحویل', 'Mark Delivered')}
                           </button>
@@ -495,6 +563,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                           />
                           <button
                             type="button"
+                            disabled={isBusy(`dlv:${dlv.id}`)}
                             onClick={async () => {
                               const reason = (failureReasonByDlv[dlv.id] ?? '').trim();
                               if (reason.length < 2) {
@@ -502,19 +571,21 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                                 return;
                               }
                               try {
-                                await mutateApiJson({
-                                  url: `/api/enterprise/deliveries/${dlv.id}/status`,
-                                  method: 'POST',
-                                  token: authToken,
-                                  idempotencyKey: createIdempotencyKey(),
-                                  body: { status: 'failed', failureReason: reason },
+                                await run(`dlv:${dlv.id}`, async (idempotencyKey) => {
+                                  await mutateApiJson({
+                                    url: `/api/enterprise/deliveries/${dlv.id}/status`,
+                                    method: 'POST',
+                                    token: authToken,
+                                    idempotencyKey,
+                                    body: { status: 'failed', failureReason: reason },
+                                  });
+                                  await onSuccess(t(`عدم تحویل حواله ${dlv.number} ثبت شد.`, `${dlv.number} marked as failed.`));
                                 });
-                                await onSuccess(t(`عدم تحویل حواله ${dlv.number} ثبت شد.`, `${dlv.number} marked as failed.`));
                               } catch (err) {
                                 onError(err instanceof Error ? err.message : t('ثبت عدم تحویل ناموفق بود.', 'Failed to record failed delivery.'));
                               }
                             }}
-                            className="min-h-[32px] px-2.5 rounded-lg bg-[var(--status-danger)]/10 text-[var(--status-danger)] font-semibold cursor-pointer"
+                            className="min-h-[32px] px-2.5 rounded-lg bg-[var(--status-danger)]/10 text-[var(--status-danger)] font-semibold cursor-pointer disabled:opacity-50"
                           >
                             {t('ثبت عدم تحویل', 'Mark Failed')}
                           </button>
@@ -531,6 +602,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                         />
                         <button
                           type="button"
+                          disabled={isBusy(`dlv:${dlv.id}`)}
                           onClick={async () => {
                             const reason = (failureReasonByDlv[dlv.id] ?? '').trim();
                             if (reason.length < 3) {
@@ -538,19 +610,21 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                               return;
                             }
                             try {
-                              await mutateApiJson({
-                                url: `/api/enterprise/deliveries/${dlv.id}/status`,
-                                method: 'POST',
-                                token: authToken,
-                                idempotencyKey: createIdempotencyKey(),
-                                body: { status: 'returned', failureReason: reason },
+                              await run(`dlv:${dlv.id}`, async (idempotencyKey) => {
+                                await mutateApiJson({
+                                  url: `/api/enterprise/deliveries/${dlv.id}/status`,
+                                  method: 'POST',
+                                  token: authToken,
+                                  idempotencyKey,
+                                  body: { status: 'returned', failureReason: reason },
+                                });
+                                await onSuccess(t(`حواله ${dlv.number} به قرنطینه کنترل کیفیت منتقل شد.`, `${dlv.number} was routed to quality quarantine.`));
                               });
-                              await onSuccess(t(`حواله ${dlv.number} به قرنطینه کنترل کیفیت منتقل شد.`, `${dlv.number} was routed to quality quarantine.`));
                             } catch (err) {
                               onError(err instanceof Error ? err.message : t('ثبت بازگشت کالا ناموفق بود.', 'Failed to record the returned goods.'));
                             }
                           }}
-                          className="min-h-[32px] px-2.5 rounded-lg bg-[var(--status-warning)]/15 text-[var(--status-warning)] font-semibold cursor-pointer"
+                          className="min-h-[32px] px-2.5 rounded-lg bg-[var(--status-warning)]/15 text-[var(--status-warning)] font-semibold cursor-pointer disabled:opacity-50"
                         >
                           {t('ثبت بازگشت به قرنطینه', 'Return to quarantine')}
                         </button>

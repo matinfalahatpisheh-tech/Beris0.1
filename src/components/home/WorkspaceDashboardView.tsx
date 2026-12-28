@@ -16,6 +16,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  buildLedgerAggregate,
   computeLiquiditySummary,
   computePartyBalances,
   getCheckReminderStage,
@@ -116,6 +117,13 @@ interface WorkspaceDashboardViewProps {
   onOpenQuickScan: () => void;
   onOpenNewSale: () => void;
   onShowAdvanced?: () => void;
+  /**
+   * Optional results already computed by the parent over the full (unscoped) workspace.
+   * Used only when no warehouse scope narrows the invoices; otherwise computed locally.
+   */
+  precomputedLiquidity?: ReturnType<typeof computeLiquiditySummary> | null;
+  precomputedPartyBalances?: ReturnType<typeof computePartyBalances> | null;
+  precomputedMatchIssues?: ReturnType<typeof performThreeWayMatch> | null;
 }
 
 interface SimpleStep {
@@ -139,6 +147,9 @@ export function WorkspaceDashboardView({
   onOpenQuickScan,
   onOpenNewSale,
   onShowAdvanced,
+  precomputedLiquidity,
+  precomputedPartyBalances,
+  precomputedMatchIssues,
 }: WorkspaceDashboardViewProps) {
   const tr = (fa: string, en: string) => (isEn ? en : fa);
   const fmtNum = (n: number) => (isEn ? String(n) : toPersianDigits(n));
@@ -160,45 +171,126 @@ export function WorkspaceDashboardView({
     [workspace.batches, activeWarehouseId]
   );
 
+  // Each archetype/mode renders only a few of these datasets; compute only what is shown.
+  const needs = useMemo(
+    () => ({
+      liquidity: !isSimple && archetype === 'treasury',
+      partyBalances: archetype === 'sales' || (!isSimple && archetype === 'accountant'),
+      matchIssues: archetype === 'buyer' || (!isSimple && archetype === 'accountant'),
+      expiringBatches: !isSimple && archetype === 'warehouse',
+      lowStock: archetype === 'warehouse' || archetype === 'buyer',
+      dueChecks: archetype === 'accountant' || archetype === 'treasury',
+      bouncedChecks: archetype === 'treasury' || (!isSimple && archetype === 'accountant'),
+      openOrders: archetype === 'sales',
+      openPurchases: !isSimple && archetype === 'buyer',
+      openHandoffs: archetype === 'warehouse' || archetype === 'support',
+      shifts: archetype === 'hr',
+    }),
+    [archetype, isSimple]
+  );
+
+  // Home computes these once for both views; they are only valid for this view when the
+  // warehouse scope does not narrow the invoices (scopedInvoices === workspace.invoices).
+  const unscoped = scopedInvoices === workspace.invoices;
+  const sharedLiquidity = unscoped ? precomputedLiquidity : undefined;
+  const sharedPartyBalances = unscoped ? precomputedPartyBalances : undefined;
+  const sharedMatchIssues = unscoped ? precomputedMatchIssues : undefined;
+
+  const ledger = useMemo(
+    () =>
+      (needs.liquidity && !sharedLiquidity) || (needs.partyBalances && !sharedPartyBalances)
+        ? buildLedgerAggregate(workspace.journalEntries)
+        : null,
+    [needs.liquidity, needs.partyBalances, sharedLiquidity, sharedPartyBalances, workspace.journalEntries]
+  );
   const liquidity = useMemo(
-    () => computeLiquiditySummary(workspace.journalEntries, scopedInvoices, workspace.checks, today),
-    [workspace.journalEntries, scopedInvoices, workspace.checks, today]
+    () =>
+      !needs.liquidity
+        ? null
+        : (sharedLiquidity ??
+          computeLiquiditySummary(
+            workspace.journalEntries,
+            scopedInvoices,
+            workspace.checks,
+            today,
+            ledger ?? undefined
+          )),
+    [needs.liquidity, sharedLiquidity, workspace.journalEntries, scopedInvoices, workspace.checks, today, ledger]
   );
   const partyBalances = useMemo(
-    () => computePartyBalances(workspace.parties, scopedInvoices, workspace.checks, workspace.journalEntries, today),
-    [workspace.parties, scopedInvoices, workspace.checks, workspace.journalEntries, today]
+    () =>
+      !needs.partyBalances
+        ? []
+        : (sharedPartyBalances ??
+          computePartyBalances(
+            workspace.parties,
+            scopedInvoices,
+            workspace.checks,
+            workspace.journalEntries,
+            today,
+            ledger ?? undefined
+          )),
+    [
+      needs.partyBalances,
+      sharedPartyBalances,
+      workspace.parties,
+      scopedInvoices,
+      workspace.checks,
+      workspace.journalEntries,
+      today,
+      ledger,
+    ]
   );
   const matchIssues = useMemo(
-    () => performThreeWayMatch(scopedInvoices, workspace.products),
-    [scopedInvoices, workspace.products]
+    () =>
+      !needs.matchIssues
+        ? []
+        : (sharedMatchIssues ?? performThreeWayMatch(scopedInvoices, workspace.products)),
+    [needs.matchIssues, sharedMatchIssues, scopedInvoices, workspace.products]
   );
   const expiringBatches = useMemo(
-    () => findExpiringBatches(scopedBatches, workspace.products, workspace.warehouses, today, 60),
-    [scopedBatches, workspace.products, workspace.warehouses, today]
+    () =>
+      needs.expiringBatches
+        ? findExpiringBatches(scopedBatches, workspace.products, workspace.warehouses, today, 60)
+        : [],
+    [needs.expiringBatches, scopedBatches, workspace.products, workspace.warehouses, today]
   );
   const lowStock = useMemo(
-    () => workspace.products.filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)),
-    [workspace.products]
+    () =>
+      needs.lowStock
+        ? workspace.products.filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold))
+        : [],
+    [needs.lowStock, workspace.products]
   );
   const dueChecks = useMemo(
     () =>
-      workspace.checks.filter((c) => {
-        if (c.status !== 'in_flow' && c.status !== 'deposited') return false;
-        return getCheckReminderStage(c.dueDateIso, today) !== null;
-      }),
-    [workspace.checks, today]
+      !needs.dueChecks
+        ? []
+        : workspace.checks.filter((c) => {
+            if (c.status !== 'in_flow' && c.status !== 'deposited') return false;
+            return getCheckReminderStage(c.dueDateIso, today) !== null;
+          }),
+    [needs.dueChecks, workspace.checks, today]
   );
   const bouncedChecks = useMemo(
-    () => workspace.checks.filter((c) => c.status === 'bounced'),
-    [workspace.checks]
+    () => (needs.bouncedChecks ? workspace.checks.filter((c) => c.status === 'bounced') : []),
+    [needs.bouncedChecks, workspace.checks]
   );
   const openOrders = useMemo(
-    () => scopedInvoices.filter((i) => i.type === 'sale' && (i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma')),
-    [scopedInvoices]
+    () =>
+      needs.openOrders
+        ? scopedInvoices.filter(
+            (i) => i.type === 'sale' && (i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma')
+          )
+        : [],
+    [needs.openOrders, scopedInvoices]
   );
   const openPurchases = useMemo(
-    () => scopedInvoices.filter((i) => i.type === 'purchase' && (i.status === 'draft' || i.docKind === 'order')),
-    [scopedInvoices]
+    () =>
+      needs.openPurchases
+        ? scopedInvoices.filter((i) => i.type === 'purchase' && (i.status === 'draft' || i.docKind === 'order'))
+        : [],
+    [needs.openPurchases, scopedInvoices]
   );
   const overdueParties = useMemo(
     () => partyBalances.filter((p) => p.maxOverdueDays > 0 && p.netReceivableRial > 0),
@@ -206,18 +298,30 @@ export function WorkspaceDashboardView({
   );
   const openHandoffs = useMemo(
     () =>
-      (workspace.workPods ?? []).flatMap((pod) =>
-        pod.items
-          .filter((i) => i.stage !== 'posted' && i.stage !== 'reversed')
-          .map((item) => ({ podName: pod.nameFa, item }))
-      ),
-    [workspace.workPods]
+      !needs.openHandoffs
+        ? []
+        : (workspace.workPods ?? []).flatMap((pod) =>
+            pod.items
+              .filter((i) => i.stage !== 'posted' && i.stage !== 'reversed')
+              .map((item) => ({ podName: pod.nameFa, item }))
+          ),
+    [needs.openHandoffs, workspace.workPods]
   );
-  const activePolicies = workspace.userPolicies ?? [];
-  const onShiftCount = useMemo(
-    () => activePolicies.filter((p) => p.active && isWithinShiftWindow(p.shift)).length,
-    [activePolicies]
-  );
+  const activePolicies = useMemo(() => workspace.userPolicies ?? [], [workspace.userPolicies]);
+  // One shift-window evaluation per user per render bucket (shift status only changes with the clock).
+  const minuteBucket = Math.floor(Date.now() / 60_000);
+  const shiftByUserId = useMemo(() => {
+    const map = new Map<string, boolean>();
+    if (!needs.shifts) return map;
+    for (const p of activePolicies) map.set(p.userId, p.active && isWithinShiftWindow(p.shift));
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [needs.shifts, activePolicies, minuteBucket]);
+  const onShiftCount = useMemo(() => {
+    let n = 0;
+    for (const v of shiftByUserId.values()) if (v) n += 1;
+    return n;
+  }, [shiftByUserId]);
 
   // --- WORKSPACE-TAILORED SIMPLE MODE ---
   if (isSimple) {
@@ -659,22 +763,22 @@ export function WorkspaceDashboardView({
           <div className="space-y-2 text-xs tabular-nums">
             <div className="flex justify-between py-1.5 border-b border-[var(--border-hairline)]">
               <span className="text-[var(--text-secondary)]">{tr('موجودی صندوق', 'Cash Box')}</span>
-              <span className="font-bold">{formatToman(liquidity.cashBalanceRial)}</span>
+              <span className="font-bold">{formatToman(liquidity?.cashBalanceRial ?? 0)}</span>
             </div>
             <div className="flex justify-between py-1.5 border-b border-[var(--border-hairline)]">
               <span className="text-[var(--text-secondary)]">{tr('موجودی بانک‌ها', 'Banks')}</span>
-              <span className="font-bold">{formatToman(liquidity.bankBalanceRial)}</span>
+              <span className="font-bold">{formatToman(liquidity?.bankBalanceRial ?? 0)}</span>
             </div>
             <div className="flex justify-between py-1.5">
               <span className="text-[var(--text-secondary)]">{tr('دریافتی ۷ روز آینده', '7d Receivables')}</span>
               <span className="font-semibold text-[var(--status-success)]">
-                {formatToman(liquidity.receivablesDue7DaysRial)}
+                {formatToman(liquidity?.receivablesDue7DaysRial ?? 0)}
               </span>
             </div>
             <div className="flex justify-between py-1.5">
               <span className="text-[var(--text-secondary)]">{tr('پرداختی ۷ روز آینده', '7d Payables')}</span>
               <span className="font-semibold text-[var(--status-danger)]">
-                {formatToman(liquidity.payablesDue7DaysRial)}
+                {formatToman(liquidity?.payablesDue7DaysRial ?? 0)}
               </span>
             </div>
           </div>
@@ -995,7 +1099,7 @@ export function WorkspaceDashboardView({
           <h3 className="text-sm font-bold">{tr('پوشش شیفت و وضعیت تیم', 'Team Shift Coverage')}</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs tabular-nums">
             {activePolicies.slice(0, 6).map((pol) => {
-              const onShift = pol.active && isWithinShiftWindow(pol.shift);
+              const onShift = shiftByUserId.get(pol.userId) ?? false;
               return (
                 <div
                   key={pol.userId}

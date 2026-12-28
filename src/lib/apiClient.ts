@@ -25,6 +25,26 @@ export const createIdempotencyKey = createClientIdempotencyKey;
 /** Default network timeout for JSON API calls (ms). */
 export const DEFAULT_API_TIMEOUT_MS = 30_000;
 
+/**
+ * Timeout for endpoints that legitimately take long: AI calls (the server allows a model up to
+ * 90 s plus a fallback), bulk imports and backups. Must stay above the server-side deadlines.
+ */
+export const SLOW_API_TIMEOUT_MS = 150_000;
+
+const SLOW_API_PATH_PREFIXES = [
+  '/api/ai/',
+  '/api/onboarding/import',
+  '/api/backup',
+  '/api/enterprise/treasury/statements',
+];
+
+export function defaultApiTimeoutFor(url: string): number {
+  const path = url.replace(/^https?:\/\/[^/]+/i, '');
+  return SLOW_API_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))
+    ? SLOW_API_TIMEOUT_MS
+    : DEFAULT_API_TIMEOUT_MS;
+}
+
 export class ApiTimeoutError extends Error {
   constructor(message = 'پاسخی از سرور در زمان مقرر دریافت نشد؛ اتصال را بررسی و دوباره تلاش کنید.') {
     super(message);
@@ -81,7 +101,7 @@ export async function fetchApiJson<T = Record<string, unknown>>({
   url,
   token,
   signal,
-  timeoutMs = DEFAULT_API_TIMEOUT_MS,
+  timeoutMs = defaultApiTimeoutFor(url),
 }: FetchApiJsonOptions): Promise<T> {
   const headers: Record<string, string> = {};
   if (token) {
@@ -117,7 +137,7 @@ export async function mutateApiJson<T = Record<string, unknown>>({
   expectedVersion,
   idempotencyKey,
   signal,
-  timeoutMs = DEFAULT_API_TIMEOUT_MS,
+  timeoutMs = defaultApiTimeoutFor(url),
 }: MutateApiJsonOptions): Promise<T> {
   const payload =
     body && typeof body === 'object' && expectedVersion !== undefined

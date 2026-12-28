@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Camera, Check, CheckCircle2, Lock, Trash2, Upload } from 'lucide-react';
 import { computeInvoiceTotals } from '../engine/accounting.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
@@ -50,6 +50,7 @@ export function PhotoReviewView({
   const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
   const [focusedFieldKey, setFocusedFieldKey] = useState<string | null>(null);
 
   const activeItem =
@@ -73,20 +74,48 @@ export function PhotoReviewView({
     users.find((u) => u.role === 'warehouse')?.id || users[0]?.id || '';
   const selectedHandoffUserId = handoffUserId || defaultWarehouseUser;
 
-  const eligibleParties = activeItem
-    ? parties.filter((party) => {
-        const expectedType = activeItem.invoiceType === 'purchase' || activeItem.invoiceType === 'purchase_return'
-          ? 'supplier'
-          : 'customer';
-        return party.type === expectedType || party.type === 'both';
-      })
-    : parties;
+  const activeInvoiceType = activeItem?.invoiceType;
+  const eligibleParties = useMemo(
+    () =>
+      activeInvoiceType
+        ? parties.filter((party) => {
+            const expectedType = activeInvoiceType === 'purchase' || activeInvoiceType === 'purchase_return'
+              ? 'supplier'
+              : 'customer';
+            return party.type === expectedType || party.type === 'both';
+          })
+        : parties,
+    [parties, activeInvoiceType]
+  );
   const currentPartyId =
     (editedPartyId && eligibleParties.some((party) => party.id === editedPartyId) ? editedPartyId : '') ||
     (activeItem?.partyId && eligibleParties.some((party) => party.id === activeItem.partyId) ? activeItem.partyId : '') ||
     eligibleParties[0]?.id ||
     '';
-  const currentIssueDateIso = editedIssueDateIso || activeItem?.issueDateIso || todayIsoDate();
+  // Never invent a date: a missing OCR date stays empty and blocks approval until entered.
+  const currentIssueDateIso = editedIssueDateIso || activeItem?.issueDateIso || '';
+  const dateLabel = (iso: string) => (iso ? jalaliDateLabel(iso) : '—');
+
+  // Option lists are built once per catalog / party change, not per line and keystroke.
+  const eligiblePartyOptions = useMemo(
+    () =>
+      eligibleParties.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name}
+        </option>
+      )),
+    [eligibleParties]
+  );
+  const productOptions = useMemo(
+    () =>
+      products.map((product) => (
+        <option key={product.id} value={product.id}>
+          {product.name}{product.sku ? ` · ${product.sku}` : ''}
+        </option>
+      )),
+    [products]
+  );
+  const productOptionById = useMemo(() => new Map(products.map((p, i) => [p.id, i] as const)), [products]);
   const currentLines = editedLines.length > 0 ? editedLines : activeItem?.lines ?? [];
   const purchaseLinesMatched =
     activeItem?.invoiceType !== 'purchase' || currentLines.every((line) => Boolean(line.productId));
@@ -102,10 +131,11 @@ export function PhotoReviewView({
         ? item.partyId
         : itemParties[0]?.id ?? ''
     );
-    setEditedIssueDateIso(item.issueDateIso || todayIsoDate());
+    setEditedIssueDateIso(item.issueDateIso || '');
     setEditedLines(item.lines.map((line) => ({ ...line })));
     setVerifiedConfident(false);
     setFocusedFieldKey(null);
+    setResolveError(null);
   };
 
   const handleFilesChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -143,12 +173,14 @@ export function PhotoReviewView({
   let deterministicPreview = null;
   if (activeItem && currentLines.length > 0) {
     try {
+      // Preview arithmetic only; the missing date itself is never submitted (approval is blocked).
+      const previewDateIso = currentIssueDateIso || todayIsoDate();
       deterministicPreview = computeInvoiceTotals(
         {
           type: activeItem.invoiceType,
           partyId: currentPartyId,
-          issueDateIso: currentIssueDateIso,
-          dueDateIso: activeItem.dueDateIso || currentIssueDateIso,
+          issueDateIso: previewDateIso,
+          dueDateIso: activeItem.dueDateIso || previewDateIso,
           lines: currentLines,
         },
         activeItem.id
@@ -161,6 +193,7 @@ export function PhotoReviewView({
   const totalFields = activeItem?.fields.length ?? 0;
   const reviewCount = activeItem?.fields.filter((f) => f.needsReview).length ?? 0;
   const dateFieldMeta = activeItem?.fields.find((f) => f.key === 'issueDateIso');
+  const dateMissing = !currentIssueDateIso;
 
   const effectiveVerifiedKeys = activeItem
     ? Array.from(
@@ -269,7 +302,7 @@ export function PhotoReviewView({
           <div className="soft-card p-4 space-y-3">
             <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
               <span>تصویر سند · {activeItem.providerName}</span>
-              <span>{jalaliDateLabel(currentIssueDateIso)}</span>
+              <span>{dateLabel(currentIssueDateIso)}</span>
             </div>
             <div className="relative rounded-2xl overflow-hidden bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
               {activeItem.imageDataUrl ? (
@@ -385,11 +418,7 @@ export function PhotoReviewView({
                 disabled={activeItem.status !== 'pending'}
                 className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
               >
-                {eligibleParties.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
+                {eligiblePartyOptions}
               </select>
               {activeItem.status === 'pending' && ocrDraft && !ocrDraft.vendorOrPartyName.verified && (
                 <label className="flex items-center gap-2 text-xs text-[var(--brand-primary)] pt-1 cursor-pointer">
@@ -414,9 +443,9 @@ export function PhotoReviewView({
             >
               <div className="flex items-center justify-between text-xs">
                 <label className="font-medium text-[var(--text-secondary)]">
-                  تاریخ فاکتور ({jalaliDateLabel(currentIssueDateIso)})
+                  تاریخ فاکتور ({dateLabel(currentIssueDateIso)})
                 </label>
-                {dateFieldMeta?.needsReview ? (
+                {dateFieldMeta?.needsReview || dateMissing ? (
                   <span className="text-[var(--status-warning)] font-medium flex items-center gap-1">
                     <AlertTriangle className="w-3.5 h-3.5" />
                     نیاز به بررسی
@@ -436,6 +465,11 @@ export function PhotoReviewView({
                 disabled={activeItem.status !== 'pending'}
                 className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
               />
+              {dateMissing && activeItem.status === 'pending' && (
+                <p role="status" className="text-[11px] text-[var(--status-warning)]">
+                  تاریخ فاکتور روی سند خوانده نشد؛ برای ثبت باید آن را خودتان وارد کنید.
+                </p>
+              )}
               {activeItem.status === 'pending' && ocrDraft && !ocrDraft.issueDateJalali.verified && (
                 <label className="flex items-center gap-2 text-xs text-[var(--brand-primary)] pt-1 cursor-pointer">
                   <input
@@ -528,13 +562,14 @@ export function PhotoReviewView({
                               </optgroup>
                             )}
                             <optgroup label="همه کالاها">
-                              {products
-                                .filter((product) => !line.productMatchCandidates?.some((candidate) => candidate.productId === product.id))
-                                .map((product) => (
-                                  <option key={product.id} value={product.id}>
-                                    {product.name}{product.sku ? ` · ${product.sku}` : ''}
-                                  </option>
-                                ))}
+                              {line.productMatchCandidates?.length
+                                ? (() => {
+                                    const suggested = new Set(
+                                      line.productMatchCandidates.map((candidate) => productOptionById.get(candidate.productId))
+                                    );
+                                    return productOptions.filter((_, optionIndex) => !suggested.has(optionIndex));
+                                  })()
+                                : productOptions}
                             </optgroup>
                           </select>
                           {line.productId ? (
@@ -627,9 +662,11 @@ export function PhotoReviewView({
               <div className="flex items-center gap-3 pt-2">
                 <button
                   type="button"
-                  disabled={submitting || !deterministicPreview || Boolean(ocrDraft?.requiresManualLock) || !purchaseLinesMatched}
+                  disabled={submitting || dateMissing || !deterministicPreview || Boolean(ocrDraft?.requiresManualLock) || !purchaseLinesMatched}
                   onClick={async () => {
+                    if (submitting) return;
                     setSubmitting(true);
+                    setResolveError(null);
                     try {
                       await onResolveItem(activeItem.id, 'approve', {
                         editedPartyId: currentPartyId,
@@ -643,6 +680,8 @@ export function PhotoReviewView({
                         })),
                         verifiedFieldKeys: effectiveVerifiedKeys,
                       });
+                    } catch (err) {
+                      setResolveError(err instanceof Error && err.message ? err.message : 'ثبت سند انجام نشد. دوباره تلاش کنید.');
                     } finally {
                       setSubmitting(false);
                     }
@@ -654,13 +693,30 @@ export function PhotoReviewView({
                 <button
                   type="button"
                   disabled={submitting}
-                  onClick={() => onResolveItem(activeItem.id, 'reject')}
-                  className="min-h-[44px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-[var(--status-danger)] text-sm font-medium flex items-center gap-1.5 cursor-pointer"
+                  onClick={async () => {
+                    if (submitting) return;
+                    setSubmitting(true);
+                    setResolveError(null);
+                    try {
+                      await onResolveItem(activeItem.id, 'reject');
+                    } catch (err) {
+                      setResolveError(err instanceof Error && err.message ? err.message : 'رد سند انجام نشد. دوباره تلاش کنید.');
+                    } finally {
+                      setSubmitting(false);
+                    }
+                  }}
+                  className="min-h-[44px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-[var(--status-danger)] text-sm font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>رد</span>
                 </button>
                 </div>
+                {resolveError && (
+                  <div role="alert" className="text-xs text-[var(--status-danger)] flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{resolveError}</span>
+                  </div>
+                )}
               </>
             )}
 

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { toPersianDigits } from '../engine/persian.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { mutateApiJson } from '../lib/apiClient.ts';
 import { GlassCard, GlassSheet } from './os/GlassPrimitives.tsx';
 
 interface WorkbookColumnEvidence {
@@ -150,8 +151,20 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
     setFile(selected);
   };
 
+  // A hung AI call must never trap the user: Cancel aborts the request and frees the modal.
+  const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const cancelAnalysis = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
+  };
+
   const analyze = async () => {
     if (!file || !token || isOffline || !consent || busy) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(true);
     setError('');
     try {
@@ -160,25 +173,27 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
           !workbookDataUrl.startsWith('data:application/octet-stream;base64,')) {
         throw new Error('نوع فایل Excel معتبر نیست. فایل را دوباره از برنامه Excel خروجی بگیرید.');
       }
-      const response = await fetch('/api/ai/workbooks/analyze', {
+      const payload = await mutateApiJson<WorkbookAnalysisResult>({
+        url: '/api/ai/workbooks/analyze',
         method: 'POST',
-        headers: {
-          Authorization: 'Bearer ' + token,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
+        token,
+        signal: controller.signal,
+        body: {
           workbookDataUrl: workbookDataUrl.replace(/^data:application\/octet-stream;base64,/, 'data:' + XLSX_MIME + ';base64,'),
           sourceName: file.name,
           confirmExternalAnalysis: true,
-        }),
+        },
       });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(payload.error || 'تحلیل فایل Excel ناموفق بود.');
-      setResult(payload as WorkbookAnalysisResult);
+      if (controller.signal.aborted) return;
+      setResult(payload);
     } catch (err) {
+      if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : 'خطای نامشخص در تحلیل Workbook.');
     } finally {
-      setBusy(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -203,7 +218,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
       }}
       maxWidthClass="max-w-[1100px]"
     >
-      <div className="space-y-4 max-h-[72vh] overflow-y-auto pr-1">
+      <div className="space-y-4 max-h-[72vh] overflow-y-auto pe-1">
         {!result ? (
           <>
             <GlassCard className="p-4 space-y-3">
@@ -278,6 +293,15 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
               {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
               {busy ? t('در حال کشف ساختار و تحلیل هوشمند…', 'Analyzing workbook structure…') : t('تحلیل هوشمند فایل', 'Analyze workbook')}
             </button>
+            {busy && (
+              <button
+                type="button"
+                onClick={cancelAnalysis}
+                className="min-h-[40px] w-full rounded-xl border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                {t('انصراف از تحلیل', 'Cancel analysis')}
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -342,7 +366,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                         <p className="text-sm font-bold">{sheet.name}</p>
                         <p className="text-xs text-[var(--brand-primary)] mt-0.5">{meaning?.businessRole ?? t('نقش نامشخص', 'Unknown role')}</p>
                       </div>
-                      <div className="text-left shrink-0">
+                      <div className="text-end shrink-0">
                         <p className="text-xs font-bold tabular-nums">{formatCount(sheet.estimatedDataRows)}</p>
                         <p className="text-[9px] text-[var(--text-secondary)]">{t('ردیف داده', 'data rows')}</p>
                       </div>
@@ -433,7 +457,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
             {interpretation?.recommendedNextSteps?.length ? (
               <GlassCard className="p-4 space-y-2">
                 <h3 className="text-sm font-bold">{t('قدم‌های پیشنهادی برای تبدیل به بریس', 'Suggested migration steps')}</h3>
-                <ol className="list-decimal pr-5 space-y-1.5">
+                <ol className="list-decimal ps-5space-y-1.5">
                   {interpretation.recommendedNextSteps.map((step, index) => <li key={index} className="text-xs leading-5">{step}</li>)}
                 </ol>
               </GlassCard>

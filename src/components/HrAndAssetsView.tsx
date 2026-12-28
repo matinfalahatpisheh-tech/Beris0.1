@@ -1,11 +1,43 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Building2, Calculator, CheckCircle2, Download, Landmark, Plus, Users } from 'lucide-react';
-import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
-import { formatToman, tomanToRial } from '../engine/money.ts';
-import { toPersianDigits } from '../engine/persian.ts';
+import { jalaliDateLabel, toJalali, todayIsoDate } from '../engine/jalali.ts';
+import { applyBasisPoints, formatToman, tomanToRial } from '../engine/money.ts';
+import { toAsciiDigits, toPersianDigits } from '../engine/persian.ts';
+import type { InvoiceRecord } from '../engine/types.ts';
 import type { PayrollRun } from '../engine/osContracts.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { ApiTimeoutError, createIdempotencyKey, mutateApiJson } from '../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
+
+/**
+ * Automatic commission base for ONE salesperson and ONE payroll period:
+ * confirmed sales minus confirmed sale returns issued in the period and created by that user.
+ * Without a linked user (the data model has no employee-to-user link yet) the result is 0 —
+ * the commission must then be entered manually; we never guess from names.
+ */
+export function computeEmployeeCommissionRial(params: {
+  invoices: Pick<InvoiceRecord, 'type' | 'status' | 'grandTotalRial' | 'issueDateIso' | 'createdBy'>[];
+  periodJalali: string;
+  salespersonUserId?: string;
+  ratePct?: number;
+}): number {
+  const { invoices, salespersonUserId, ratePct } = params;
+  if (!salespersonUserId || !ratePct || ratePct <= 0) return 0;
+  const period = toAsciiDigits(params.periodJalali.trim()).replace(/-/g, '/').split('/');
+  const jy = Number(period[0]);
+  const jm = Number(period[1]);
+  if (!Number.isInteger(jy) || !Number.isInteger(jm)) return 0;
+  let base = 0;
+  for (const inv of invoices) {
+    if (inv.status !== 'confirmed' || inv.createdBy !== salespersonUserId) continue;
+    if (inv.type !== 'sale' && inv.type !== 'sale_return') continue;
+    const j = toJalali(inv.issueDateIso);
+    if (j.jy !== jy || j.jm !== jm) continue;
+    base += inv.type === 'sale' ? inv.grandTotalRial : -inv.grandTotalRial;
+  }
+  if (base <= 0) return 0;
+  return applyBasisPoints(base, Math.min(10000, Math.round(ratePct * 100)));
+}
 
 export type PayrollAdjustmentsMap = Record<
   string,
@@ -127,26 +159,67 @@ export function HrAndAssetsView({
   const [loanRemaining, setLoanRemaining] = useState('18');
   const [loanNextDue, setLoanNextDue] = useState(todayIsoDate());
 
+  // One idempotency key per form attempt: a double click or a retry after a timeout reuses it;
+  // it is dropped only after the server accepted the request.
+  const idemKeys = useRef<Record<string, string>>({});
+  const abortRef = useRef<AbortController | null>(null);
+  const [formBusy, setFormBusy] = useState<'employee' | 'asset' | 'loan' | 'preview' | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    abortRef.current = controller;
+    return () => controller.abort();
+  }, []);
+
+  const submitForm = async <T,>(
+    name: 'employee' | 'asset' | 'loan' | 'preview',
+    url: string,
+    body: unknown,
+    failMessage: string,
+    idempotent = true
+  ): Promise<T | null> => {
+    if (formBusy) return null;
+    setFormBusy(name);
+    try {
+      if (idempotent && !idemKeys.current[name]) idemKeys.current[name] = createIdempotencyKey();
+      const data = await mutateApiJson<T>({
+        url,
+        method: 'POST',
+        token,
+        body,
+        idempotencyKey: idempotent ? idemKeys.current[name] : undefined,
+        signal: abortRef.current?.signal,
+      });
+      delete idemKeys.current[name];
+      return data;
+    } catch (err) {
+      if (abortRef.current?.signal.aborted) return null;
+      // Keep the key only when the outcome is unknown (timeout / network); a definite rejection ends the attempt.
+      if (!(err instanceof ApiTimeoutError) && !(err instanceof TypeError)) delete idemKeys.current[name];
+      const message = err instanceof Error && err.message ? err.message : failMessage;
+      onToast(`${failMessage}: ${message}`);
+      return null;
+    } finally {
+      setFormBusy(null);
+    }
+  };
+
   const handleAddEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!empName.trim()) return;
-    const res = await fetch('/api/hr/employees', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
+    const data = await submitForm<{ employee?: { id?: string } }>(
+      'employee',
+      '/api/hr/employees',
+      {
         fullName: empName.trim(),
         roleTitle: empRole.trim(),
         phone: empPhone.trim(),
         baseSalaryRial: tomanToRial(Math.max(0, parseInt(empSalaryToman, 10) || 0)),
         advancesRial: tomanToRial(Math.max(0, parseInt(empAdvancesToman, 10) || 0)),
         hireDateIso: todayIsoDate(),
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      onToast(data.error || 'خطا در ثبت همکار');
-      return;
-    }
+      },
+      'خطا در ثبت همکار'
+    );
+    if (!data) return;
     setEmpName('');
     setEmpPhone('');
     if (data.employee?.id) setPayslipEmpId(data.employee.id);
@@ -157,44 +230,38 @@ export function HrAndAssetsView({
   const handlePreviewPayslip = async () => {
     const targetId = payslipEmpId || workspace.employees[0]?.id;
     if (!targetId) return;
-    const res = await fetch('/api/hr/payslip-preview', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
+    const data = await submitForm<{ preview: PayslipPreviewResult }>(
+      'preview',
+      '/api/hr/payslip-preview',
+      {
         employeeId: targetId,
         overtimeRial: tomanToRial(Math.max(0, parseInt(overtimeToman, 10) || 0)),
         bonusRial: tomanToRial(Math.max(0, parseInt(bonusToman, 10) || 0)),
         applyInsurance7Pct: applyInsurance,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      onToast(data.error || 'خطا در محاسبه فیش');
-      return;
-    }
-    setPayslipPreview(data.preview);
+      },
+      'خطا در محاسبه فیش',
+      false
+    );
+    if (data) setPayslipPreview(data.preview);
   };
 
   const handleAddAsset = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!assetName.trim()) return;
-    const res = await fetch('/api/assets', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
+    const data = await submitForm(
+      'asset',
+      '/api/assets',
+      {
         name: assetName.trim(),
         category: assetCategory.trim(),
         purchaseDateIso: todayIsoDate(),
         purchaseCostRial: tomanToRial(Math.max(1, parseInt(assetCostToman, 10) || 0)),
         usefulLifeMonths: Math.max(1, parseInt(assetLifeMonths, 10) || 60),
         salvageValueRial: tomanToRial(Math.max(0, parseInt(assetSalvageToman, 10) || 0)),
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      onToast(data.error || 'خطا در ثبت دارایی');
-      return;
-    }
+      },
+      'خطا در ثبت دارایی'
+    );
+    if (!data) return;
     setAssetName('');
     await onRefreshWorkspace();
     onToast(t('دارایی ثابت ثبت شد ✓', 'Fixed asset recorded ✓'));
@@ -203,28 +270,27 @@ export function HrAndAssetsView({
   const handleAddLoan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!lenderName.trim()) return;
-    const res = await fetch('/api/loans', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
+    const data = await submitForm(
+      'loan',
+      '/api/loans',
+      {
         lenderName: lenderName.trim(),
         principalRial: tomanToRial(Math.max(1, parseInt(loanPrincipalToman, 10) || 0)),
         monthlyInstallmentRial: tomanToRial(Math.max(1, parseInt(loanInstallmentToman, 10) || 0)),
         remainingInstallments: Math.max(1, parseInt(loanRemaining, 10) || 1),
         nextDueDateIso: loanNextDue,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      onToast(data.error || 'خطا در ثبت تسهیلات');
-      return;
-    }
+      },
+      'خطا در ثبت تسهیلات'
+    );
+    if (!data) return;
     setLenderName('');
     await onRefreshWorkspace();
     onToast(t('تعهد وام و اقساط ثبت شد ✓', 'Loan obligation saved ✓'));
   };
 
-  const totalMonthlyInstallmentsRial = workspace.loans.reduce((s, l) => s + l.monthlyInstallmentRial, 0);
+  const totalMonthlyInstallmentsRial = workspace.loans
+    .filter((l) => l.remainingInstallments > 0)
+    .reduce((s, l) => s + l.monthlyInstallmentRial, 0);
   const totalMonthlyDepreciationRial = workspace.fixedAssets
     .filter((a) => a.status === 'active')
     .reduce((s, a) => s + Math.round((a.purchaseCostRial - a.salvageValueRial) / Math.max(1, a.usefulLifeMonths)), 0);
@@ -317,7 +383,8 @@ export function HrAndAssetsView({
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-semibold cursor-pointer"
+                  disabled={formBusy !== null}
+                  className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-semibold cursor-pointer disabled:opacity-50"
                 >
                   {t('ثبت همکار', 'Save Employee')}
                 </button>
@@ -395,7 +462,7 @@ export function HrAndAssetsView({
 
             <button
               type="button"
-              disabled={workspace.employees.length === 0}
+              disabled={workspace.employees.length === 0 || formBusy !== null}
               onClick={handlePreviewPayslip}
               className="w-full min-h-[42px] rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
             >
@@ -456,20 +523,18 @@ export function HrAndAssetsView({
                         const commRial = tomanToRial(Math.max(0, parseInt(runCommissionToman, 10) || 0));
                         const loanRial = tomanToRial(Math.max(0, parseInt(runLoanDeductionToman, 10) || 0));
                         const adjustments: PayrollAdjustmentsMap = {};
-                        const salesPolicy = (workspace.userPolicies ?? []).find(
-                          (p) => p.role === 'sales' && (p.commissionRatePct ?? 0) > 0
-                        );
-                        const totalSalesRial = workspace.invoices
-                          .filter((i) => i.type === 'sale' && i.status === 'confirmed')
-                          .reduce((s, i) => s + i.grandTotalRial, 0);
                         for (const emp of workspace.employees) {
-                          const isSalesEmp =
-                            /فروش/.test(emp.roleTitle) ||
-                            (salesPolicy && emp.fullName.includes(salesPolicy.fullName.split(' ')[0] || '__'));
-                          const autoCommRial =
-                            isSalesEmp && salesPolicy?.commissionRatePct
-                              ? Math.round(totalSalesRial * (salesPolicy.commissionRatePct / 100))
-                              : 0;
+                          // Only a real employee-to-user link may drive the automatic commission.
+                          const linkedUserId = (emp as { userId?: string }).userId;
+                          const policy = linkedUserId
+                            ? (workspace.userPolicies ?? []).find((p) => p.userId === linkedUserId)
+                            : undefined;
+                          const autoCommRial = computeEmployeeCommissionRial({
+                            invoices: workspace.invoices,
+                            periodJalali: payrollPeriod,
+                            salespersonUserId: linkedUserId,
+                            ratePct: policy?.commissionRatePct,
+                          });
                           adjustments[emp.id] = {
                             overtimePayRial: otRial,
                             commissionRial: commRial > 0 ? commRial : autoCommRial,
@@ -502,7 +567,10 @@ export function HrAndAssetsView({
                   />
                 </label>
                 <label className="space-y-1">
-                  <span className="text-[var(--text-secondary)]">پورسانت دستی (۰ = خودکار از سیاست فروشنده)</span>
+                  <span className="text-[var(--text-secondary)]">پورسانت دستی هر نفر (تومان)</span>
+                  <span className="block text-[11px] text-[var(--status-warning)]">
+                    همکاری که به کاربر فروشنده متصل نیست پورسانت خودکار ندارد؛ پورسانت را دستی وارد کنید.
+                  </span>
                   <input
                     type="number"
                     min={0}
@@ -684,7 +752,8 @@ export function HrAndAssetsView({
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-semibold cursor-pointer"
+                  disabled={formBusy !== null}
+                  className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-semibold cursor-pointer disabled:opacity-50"
                 >
                   ثبت دارایی ثابت
                 </button>
@@ -771,7 +840,8 @@ export function HrAndAssetsView({
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-semibold cursor-pointer"
+                  disabled={formBusy !== null}
+                  className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-semibold cursor-pointer disabled:opacity-50"
                 >
                   ثبت وام و اقساط
                 </button>

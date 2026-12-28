@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { AlertCircle, Image as ImageIcon, Plus, Trash2, Upload, X } from 'lucide-react';
 import { rialToToman, tomanToRial } from '../engine/money.ts';
@@ -127,8 +127,17 @@ export function ProductFormModal({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Reset the form only when the modal opens or the edited record changes, never on a mere
+  // identity change of `product` (a workspace refetch must not wipe what the user typed).
+  const initializedKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    const formKey = product?.id ?? '__new__';
+    if (initializedKeyRef.current === formKey) return;
+    initializedKeyRef.current = formKey;
     setError(null);
     setFormTab('basic');
     if (product) {
