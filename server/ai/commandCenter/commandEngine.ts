@@ -5,6 +5,7 @@ import { toPersianDigits } from '../../../src/engine/persian.ts';
 import type { AiMission } from '../../../src/types/workCenter.ts';
 import { appendAuditLog, db as defaultDb } from '../../db.ts';
 import { HttpServiceError } from '../../services/invoiceLifecycleService.ts';
+import { runInTransaction } from '../../services/transaction.ts';
 import { canViewAiMission, listAiMissions } from '../../services/workCenterService.ts';
 import { resolveBusinessContext } from './contextResolver.ts';
 import { parseCommandIntent } from './intentParser.ts';
@@ -66,6 +67,24 @@ function recordMetric(
       params.errorCode ?? null,
       new Date().toISOString()
     );
+}
+
+const pendingFailureMetrics = new WeakMap<object, Parameters<typeof recordMetric>[1]>();
+
+/**
+ * Call after the transaction that wrapped executeAiCommandMission has rolled back: records the
+ * 'fail' metric that the rollback discarded. Never throws; no-op for errors not raised by execution.
+ */
+export function persistFailedExecutionMetric(database: DatabaseSync, err: unknown): void {
+  if (typeof err !== 'object' || err === null) return;
+  const params = pendingFailureMetrics.get(err);
+  if (!params) return;
+  pendingFailureMetrics.delete(err);
+  try {
+    recordMetric(database, params);
+  } catch {
+    // Metrics are best-effort; the original error must still reach the caller.
+  }
 }
 
 function persistCommandMission(
@@ -150,7 +169,7 @@ export async function planAiCommand(
   }
 
   const registry = new ToolRegistry(database);
-  const { ctx, policy } = resolveBusinessContext(database, actor, input.uiContext);
+  const { ctx, policy } = resolveBusinessContext(database, actor, input.uiContext, { commandText: rawText });
   const parsed = await parseCommandIntent(rawText, ctx, { providerMode: input.providerMode });
   const { intent, providerMode, modelId, fallbackUsed } = parsed;
   const warnings: string[] = [];
@@ -367,6 +386,7 @@ export async function planAiCommand(
     step.output = runRes.output;
     const latencyMs = Date.now() - startedAt;
     const missionId = genId('msn');
+    runInTransaction(database, () => {
     persistCommandMission(database, {
       missionId,
       actor,
@@ -395,6 +415,7 @@ export async function planAiCommand(
       toolId: spec.id,
       status: 'completed',
       latencyMs,
+    });
     });
 
     return {
@@ -555,6 +576,7 @@ export async function planAiCommand(
 
     const missionId = genId('msn');
     const latencyMs = Date.now() - startedAt;
+    runInTransaction(database, () => {
     persistCommandMission(database, {
       missionId,
       actor,
@@ -587,6 +609,7 @@ export async function planAiCommand(
       toolId: execSpec.id,
       status: 'awaiting_approval',
       latencyMs,
+    });
     });
 
     return {
@@ -732,6 +755,7 @@ export async function planAiCommand(
 
     const missionId = genId('msn');
     const latencyMs = Date.now() - startedAt;
+    runInTransaction(database, () => {
     persistCommandMission(database, {
       missionId,
       actor,
@@ -760,6 +784,7 @@ export async function planAiCommand(
       toolId: execSpec.id,
       status: 'awaiting_approval',
       latencyMs,
+    });
     });
 
     return {
@@ -900,6 +925,7 @@ export async function planAiCommand(
 
   const missionId = genId('msn');
   const latencyMs = Date.now() - startedAt;
+  runInTransaction(database, () => {
   persistCommandMission(database, {
     missionId,
     actor,
@@ -928,6 +954,7 @@ export async function planAiCommand(
     toolId: execSpec.id,
     status: 'awaiting_approval',
     latencyMs,
+  });
   });
 
   return {
@@ -1078,12 +1105,12 @@ export function executeAiCommandMission(
     const finalState = res.verified ? 'completed' : 'failed';
     const latencyMs = Date.now() - startedAt;
 
-    database
+    const updateResult = database
       .prepare(
         `UPDATE ai_missions
          SET status = ?, command_state = ?, command_plan_json = ?, executed_steps_json = ?,
              output_refs_json = ?, latency_ms = ?, completed_at_iso = ?, updated_at_iso = ?
-         WHERE id = ? AND business_id = ?`
+         WHERE id = ? AND business_id = ? AND status = 'waiting_approval'`
       )
       .run(
         finalState,
@@ -1097,6 +1124,9 @@ export function executeAiCommandMission(
         params.missionId,
         actor.businessId
       );
+    if (Number(updateResult.changes) === 0) {
+      throw new HttpServiceError(409, 'وضعیت مأموریت هم‌زمان تغییر کرد و دیگر در انتظار تأیید نیست.');
+    }
 
     recordMetric(database, {
       businessId: actor.businessId,
@@ -1130,8 +1160,7 @@ export function executeAiCommandMission(
     };
   } catch (err) {
     const latencyMs = Date.now() - startedAt;
-    const message = err instanceof Error ? err.message : 'خطا در اجرای فرمان.';
-    recordMetric(database, {
+    const failMetric: Parameters<typeof recordMetric>[1] = {
       businessId: actor.businessId,
       missionId: params.missionId,
       userId: actor.userId,
@@ -1143,7 +1172,11 @@ export function executeAiCommandMission(
       latencyMs,
       approvalDecision: 'approved',
       errorCode: err instanceof HttpServiceError ? `HTTP_${err.statusCode}` : 'EXECUTION_ERROR',
-    });
+    };
+    // When an outer transaction rolls back on this rethrow, this write is lost with it; the caller
+    // re-persists it afterwards via persistFailedExecutionMetric().
+    if (typeof err === 'object' && err !== null) pendingFailureMetrics.set(err, failMetric);
+    recordMetric(database, failMetric);
     throw err;
   }
 }

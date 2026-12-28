@@ -307,7 +307,7 @@ export function updateOnboardingProgressTx(
     throw new HttpServiceError(403, 'فقط مالک یا حسابدار مجاز به تغییر وضعیت راه‌اندازی اولیه است.');
   }
 
-  return runInTransaction(db, () => {
+  runInTransaction(db, () => {
     const existing = db
       .prepare('SELECT * FROM business_onboarding_state WHERE business_id = ?')
       .get(actor.businessId) as
@@ -376,9 +376,10 @@ export function updateOnboardingProgressTx(
       targetId: actor.businessId,
       summary: `تغییر وضعیت مراحل راه‌اندازی اولیه (${completed.size} تکمیل، ${skipped.size} ردشده)`,
     });
-
-    return getOnboardingProgress(db, actor);
   });
+
+  // The workspace snapshot is built after the write lock is released.
+  return getOnboardingProgress(db, actor);
 }
 
 export function getDailyClosingBrief(
@@ -777,8 +778,10 @@ export function performDailyClosingActionTx(
   }
 
   // save_closing
+  // Build the (expensive) brief once, outside the write lock; it is reused for the saved
+  // snapshot and for the response (only savedLog is refreshed from the row we just wrote).
+  const brief = getDailyClosingBrief(db, actor, dateIso);
   runInTransaction(db, () => {
-    const brief = getDailyClosingBrief(db, actor, dateIso);
     const nowIso = new Date().toISOString();
     const noteText = String(params.noteText ?? '').trim().slice(0, 1500);
     const keptRiskIds = Array.isArray(params.keptRiskIds)
@@ -822,7 +825,32 @@ export function performDailyClosingActionTx(
     });
   });
 
-  return { ok: true, brief: getDailyClosingBrief(db, actor, dateIso) };
+  const savedRow = db
+    .prepare('SELECT * FROM daily_closing_logs WHERE business_id = ? AND user_id = ? AND date_iso = ?')
+    .get(actor.businessId, actor.userId, dateIso) as
+    | {
+        note_text: string;
+        kept_risk_ids_json: string;
+        deferred_task_ids_json: string;
+        completed_task_ids_json: string;
+        updated_at_iso: string;
+      }
+    | undefined;
+  return {
+    ok: true,
+    brief: {
+      ...brief,
+      savedLog: savedRow
+        ? {
+            noteText: savedRow.note_text,
+            keptRiskIds: safeJsonArray(savedRow.kept_risk_ids_json),
+            deferredTaskIds: safeJsonArray(savedRow.deferred_task_ids_json),
+            completedTaskIds: safeJsonArray(savedRow.completed_task_ids_json),
+            updatedAtIso: savedRow.updated_at_iso,
+          }
+        : null,
+    },
+  };
 }
 
 /**
@@ -868,8 +896,15 @@ export function getPodSlaClearingMetrics(
   let totalOverdue = 0;
   let totalCompleted = 0;
 
+  const handoffsByPod = new Map<string, typeof handoffRows>();
+  for (const h of handoffRows) {
+    const list = handoffsByPod.get(h.pod_id);
+    if (list) list.push(h);
+    else handoffsByPod.set(h.pod_id, [h]);
+  }
+
   const summaryPods: PodSlaSummaryRow[] = visiblePods.map((pod) => {
-    const items = handoffRows.filter((h) => h.pod_id === pod.id);
+    const items = handoffsByPod.get(pod.id) ?? [];
     const openItems = items.filter(
       (h) => h.stage !== 'posted' && h.stage !== 'reversed' && h.action_state !== 'completed' && h.action_state !== 'cancelled'
     );

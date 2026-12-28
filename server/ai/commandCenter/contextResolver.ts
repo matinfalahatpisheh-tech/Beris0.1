@@ -1,15 +1,41 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { UserPolicy } from '../../../src/engine/osContracts.ts';
-import { userRoleToRoleId } from '../../../src/engine/policies.ts';
+import { isWithinShiftWindow, userRoleToRoleId } from '../../../src/engine/policies.ts';
+import { normalizePersianText } from '../../../src/engine/persian.ts';
 import type { UserRole } from '../../../src/engine/types.ts';
 import { loadUserPolicyRow } from '../../db.ts';
 import type { ActiveUiContext, CommandActor, ResolvedBusinessContext } from './types.ts';
 
-function isWithinShift(policy: UserPolicy | null): boolean {
+/**
+ * No policy, an after-hours override, or no configured shift = allowed.
+ * Otherwise the shift window (shift.timezone, default Asia/Tehran) is enforced.
+ */
+function isWithinShift(policy: UserPolicy | null, now: Date = new Date()): boolean {
   if (!policy || policy.canOverrideAfterHours) return true;
   if (!policy.shift?.startTime || !policy.shift?.endTime) return true;
-  // Standard runtime fallback: keep shift window non-blocking unless explicitly invalid
-  return Boolean(policy.shift.startTime && policy.shift.endTime);
+  return isWithinShiftWindow(policy.shift, now);
+}
+
+const PARTY_SUMMARY_CAP = 120;
+const PARTY_CANDIDATE_CAP = 60;
+const MAX_NAME_TOKENS = 8;
+
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+/** Name fragments of the command text used to pre-select parties in SQL. */
+function extractNameTokens(commandText: string): string[] {
+  const tokens = normalizePersianText(commandText)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((t) => t.length >= 3);
+  return [...new Set(tokens)].slice(0, MAX_NAME_TOKENS);
+}
+
+/** Persian ↔ Arabic yeh/kaf variants, since stored names may use either. */
+function likeVariants(token: string): string[] {
+  const arabic = token.replace(/ی/g, 'ي').replace(/ک/g, 'ك');
+  return arabic === token ? [token] : [token, arabic];
 }
 
 /**
@@ -20,7 +46,8 @@ function isWithinShift(policy: UserPolicy | null): boolean {
 export function resolveBusinessContext(
   db: DatabaseSync,
   actor: CommandActor,
-  uiContext: ActiveUiContext = {}
+  uiContext: ActiveUiContext = {},
+  options: { commandText?: string; now?: Date } = {}
 ): { ctx: ResolvedBusinessContext; policy: UserPolicy | null } {
   const biz = db
     .prepare('SELECT id, name FROM businesses WHERE id = ?')
@@ -38,14 +65,58 @@ export function resolveBusinessContext(
     effectiveRole === 'hr' ||
     Boolean(policy?.canAccessPayroll);
 
-  const allPartiesRows = db
-    .prepare('SELECT id, name, type, assigned_salesperson_id FROM parties WHERE business_id = ? ORDER BY name LIMIT 120')
-    .all(actor.businessId) as Array<{
+  type PartyRow = {
     id: string;
     name: string;
     type: 'customer' | 'supplier' | 'both';
     assigned_salesperson_id: string | null;
-  }>;
+  };
+  const basePartiesRows = db
+    .prepare(
+      `SELECT id, name, type, assigned_salesperson_id FROM parties WHERE business_id = ? ORDER BY name LIMIT ${PARTY_SUMMARY_CAP}`
+    )
+    .all(actor.businessId) as PartyRow[];
+
+  // Parties beyond the summary cap must still be matchable: pre-select by name fragments of the
+  // command text (parameterised LIKE, tenant-filtered, same role scoping as the filter below).
+  let candidateRows: PartyRow[] = [];
+  const tokens = options.commandText ? extractNameTokens(options.commandText) : [];
+  if (tokens.length > 0) {
+    let scopeSql = '';
+    const scopeParams: string[] = [];
+    if (isPrivileged || isAccountant) {
+      scopeSql = '';
+    } else if (effectiveRole === 'sales' || effectiveRole === 'medical_plugin') {
+      scopeSql = " AND type IN ('customer', 'both') AND assigned_salesperson_id = ?";
+      scopeParams.push(actor.userId);
+    } else if (effectiveRole === 'buyer' || effectiveRole === 'warehouse') {
+      scopeSql = " AND type IN ('supplier', 'both')";
+    } else {
+      scopeSql = ' AND 0';
+    }
+    if (scopeSql !== ' AND 0') {
+      const scoreParts: string[] = [];
+      const scoreParams: string[] = [];
+      for (const t of tokens) {
+        const variants = likeVariants(t);
+        scoreParts.push(
+          `(CASE WHEN ${variants.map(() => "name LIKE ? ESCAPE '\\'").join(' OR ')} THEN 1 ELSE 0 END)`
+        );
+        for (const v of variants) scoreParams.push(`%${escapeLike(v)}%`);
+      }
+      const scoreExpr = scoreParts.join(' + ');
+      candidateRows = db
+        .prepare(
+          `SELECT id, name, type, assigned_salesperson_id FROM parties
+           WHERE business_id = ?${scopeSql} AND (${scoreExpr}) > 0
+           ORDER BY (${scoreExpr}) DESC, name LIMIT ${PARTY_CANDIDATE_CAP}`
+        )
+        .all(actor.businessId, ...scopeParams, ...scoreParams, ...scoreParams) as PartyRow[];
+    }
+  }
+  const seenPartyIds = new Set(basePartiesRows.map((p) => p.id));
+  const allPartiesRows = [...basePartiesRows, ...candidateRows.filter((p) => !seenPartyIds.has(p.id))];
+  if (candidateRows.length > 0) allPartiesRows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
   const partiesRows = allPartiesRows
     .filter((p) => {
@@ -117,7 +188,7 @@ export function resolveBusinessContext(
         canOverrideAfterHours: isPrivileged || Boolean(policy?.canOverrideAfterHours),
       },
       allowedPodIds: allowedPods.map((p) => p.id),
-      activeShift: isWithinShift(policy),
+      activeShift: isPrivileged || isWithinShift(policy, options.now),
       uiContext: cleanUi,
       partiesSummary: partiesRows,
       teamSummary: usersRows,

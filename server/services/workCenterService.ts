@@ -176,6 +176,14 @@ function getPodsMap(db: DatabaseSync, businessId: string): Map<string, { id: str
   );
 }
 
+/** Per-request lookups loaded once by getWorkCenterInbox and passed down to the list readers. */
+interface InboxReadCtx {
+  roleId: RoleId;
+  policy: UserPolicy | null;
+  usersMap: Map<string, { id: string; name: string; role: UserRole }>;
+  podsMap: Map<string, { id: string; nameFa: string; memberUserIds: string[] }>;
+}
+
 function sanitizeIsoDate(input?: string | null): string | undefined {
   if (!input) return undefined;
   const trimmed = String(input).trim();
@@ -484,9 +492,10 @@ export function canActOnTask(
   actor: LifecycleActor,
   roleId: RoleId,
   policy: UserPolicy | null,
-  params: { nextStatus: WorkTaskStatus; reassigning?: boolean }
+  params: { nextStatus: WorkTaskStatus; reassigning?: boolean },
+  memberPodIds?: ReadonlySet<string>
 ): boolean {
-  if (!canViewTask(task, actor, roleId, policy)) return false;
+  if (!canViewTask(task, actor, roleId, policy, memberPodIds)) return false;
   if (roleId === 'admin') return true;
   if (isPayrollRelatedTask(task) && !hasPayrollAccess(roleId, policy)) return false;
   if (params.reassigning) {
@@ -523,17 +532,31 @@ function getActorMemberPodIds(
 
 export function listWorkTasks(
   db: DatabaseSync,
-  actor: LifecycleActor
+  actor: LifecycleActor,
+  ctx?: InboxReadCtx
 ): WorkTask[] {
-  const { roleId, policy } = getEffectiveRoleId(db, actor);
-  const podsMap = getPodsMap(db, actor.businessId);
+  const { roleId, policy } = ctx ?? getEffectiveRoleId(db, actor);
+  const podsMap = ctx?.podsMap ?? getPodsMap(db, actor.businessId);
   const memberPodIds = getActorMemberPodIds(podsMap, actor.userId);
-  const rows = db
-    .prepare('SELECT * FROM work_tasks WHERE business_id = ? ORDER BY updated_at_iso DESC LIMIT 500')
-    .all(actor.businessId) as Array<Record<string, unknown>>;
-  return rows
-    .map((r) => mapTaskRow(r, podsMap))
-    .filter((t) => canViewTask(t, actor, roleId, policy, memberPodIds));
+  // Visibility depends on JSON/text rules, so page through rows until 500 VISIBLE tasks are collected
+  // (a LIMIT before the visibility filter hid visible tasks in busy businesses).
+  const PAGE = 500;
+  const visible: WorkTask[] = [];
+  const stmt = db.prepare(
+    'SELECT * FROM work_tasks WHERE business_id = ? ORDER BY updated_at_iso DESC, id DESC LIMIT ? OFFSET ?'
+  );
+  for (let offset = 0; visible.length < PAGE; offset += PAGE) {
+    const rows = stmt.all(actor.businessId, PAGE, offset) as Array<Record<string, unknown>>;
+    for (const r of rows) {
+      const t = mapTaskRow(r, podsMap);
+      if (canViewTask(t, actor, roleId, policy, memberPodIds)) {
+        visible.push(t);
+        if (visible.length >= PAGE) break;
+      }
+    }
+    if (rows.length < PAGE) break;
+  }
+  return visible;
 }
 
 export function createWorkTaskTx(
@@ -706,10 +729,20 @@ export function transitionWorkTaskStatusTx(
     const task = mapTaskRow(row, podsMap);
 
     const isReassigning = Boolean(params.assigneeId && params.assigneeId !== task.assigneeId);
-    if (!canViewTask(task, actor, roleId, policy)) {
+    const memberPodIds = getActorMemberPodIds(podsMap, actor.userId);
+    if (!canViewTask(task, actor, roleId, policy, memberPodIds)) {
       throw new HttpServiceError(403, 'دسترسی به این وظیفه خارج از محدوده مجاز شماست.');
     }
-    if (!canActOnTask(task, actor, roleId, policy, { nextStatus: params.nextStatus, reassigning: isReassigning })) {
+    if (
+      !canActOnTask(
+        task,
+        actor,
+        roleId,
+        policy,
+        { nextStatus: params.nextStatus, reassigning: isReassigning },
+        memberPodIds
+      )
+    ) {
       throw new HttpServiceError(403, 'شما مجوز انجام این تغییر روی این وظیفه را ندارید.');
     }
 
@@ -875,10 +908,10 @@ function canAccessHandoff(
   return Boolean(pod?.memberUserIds.includes(actor.userId));
 }
 
-export function listEnhancedHandoffs(db: DatabaseSync, actor: LifecycleActor): EnhancedPodHandoff[] {
-  const { roleId } = getEffectiveRoleId(db, actor);
-  const podsMap = getPodsMap(db, actor.businessId);
-  const usersMap = getUsersMap(db, actor.businessId);
+export function listEnhancedHandoffs(db: DatabaseSync, actor: LifecycleActor, ctx?: InboxReadCtx): EnhancedPodHandoff[] {
+  const { roleId } = ctx ?? getEffectiveRoleId(db, actor);
+  const podsMap = ctx?.podsMap ?? getPodsMap(db, actor.businessId);
+  const usersMap = ctx?.usersMap ?? getUsersMap(db, actor.businessId);
   const rows = db
     .prepare('SELECT * FROM pod_handoff_items WHERE business_id = ? ORDER BY updated_at DESC LIMIT 300')
     .all(actor.businessId) as Array<Record<string, unknown>>;
@@ -1070,10 +1103,10 @@ export function actOnHandoffTx(
   });
 }
 
-export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor): WorkApprovalItem[] {
-  const { roleId, policy } = getEffectiveRoleId(db, actor);
-  const usersMap = getUsersMap(db, actor.businessId);
-  const podsMap = getPodsMap(db, actor.businessId);
+export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor, ctx?: InboxReadCtx): WorkApprovalItem[] {
+  const { roleId, policy } = ctx ?? getEffectiveRoleId(db, actor);
+  const usersMap = ctx?.usersMap ?? getUsersMap(db, actor.businessId);
+  const podsMap = ctx?.podsMap ?? getPodsMap(db, actor.businessId);
   const withinShift = policy ? isWithinShiftWindow(policy.shift) : true;
   const list: WorkApprovalItem[] = [];
 
@@ -1635,8 +1668,8 @@ export function canRetryAiMission(
   return mission.initiatedByUserId === actor.userId && sensitivity === 'normal';
 }
 
-export function listAiMissions(db: DatabaseSync, actor: LifecycleActor): AiMission[] {
-  const { roleId, policy } = getEffectiveRoleId(db, actor);
+export function listAiMissions(db: DatabaseSync, actor: LifecycleActor, ctx?: InboxReadCtx): AiMission[] {
+  const { roleId, policy } = ctx ?? getEffectiveRoleId(db, actor);
   const rows = db
     .prepare('SELECT * FROM ai_missions WHERE business_id = ? ORDER BY updated_at_iso DESC LIMIT 100')
     .all(actor.businessId) as Array<Record<string, unknown>>;
@@ -1724,6 +1757,31 @@ export function retryAiMissionTx(
   actor: LifecycleActor,
   missionId: string
 ): { mission: AiMission } {
+  // Build the (read-only, permission-scoped) snapshot BEFORE taking the write lock: it is heavy and
+  // only feeds the summary text. Everything authoritative is re-validated inside the transaction.
+  let preSnapshot: ReturnType<typeof getUserScopedWorkspaceSnapshot> | null = null;
+  {
+    const preRow = db
+      .prepare('SELECT * FROM ai_missions WHERE id = ? AND business_id = ?')
+      .get(missionId, actor.businessId) as Record<string, unknown> | undefined;
+    const preMission = preRow ? mapMissionRow(preRow) : null;
+    // Only pay for the snapshot when the actor may actually retry; the transaction below still
+    // re-checks and is the one that reports 403/404.
+    const preAccess = preMission ? getEffectiveRoleId(db, actor) : null;
+    const preAllowed =
+      !!preMission &&
+      !!preAccess &&
+      !(preAccess.policy && !preAccess.policy.active) &&
+      canRetryAiMission(preMission, actor, preAccess.roleId, preAccess.policy);
+    if (preAllowed && preMission?.sourceAutomationId) {
+      const preAuto = db
+        .prepare('SELECT id FROM automations WHERE id = ? AND business_id = ?')
+        .get(preMission.sourceAutomationId, actor.businessId);
+      if (preAuto) {
+        preSnapshot = getUserScopedWorkspaceSnapshot(db, actor, { includeWorkTasks: false });
+      }
+    }
+  }
   return runInTransaction(db, () => {
     const { roleId, policy } = getEffectiveRoleId(db, actor);
     if (policy && !policy.active) {
@@ -1749,7 +1807,7 @@ export function retryAiMissionTx(
       throw new HttpServiceError(404, 'قانون اتوماسیون منبع یافت نشد.');
     }
 
-    const snapshot = getUserScopedWorkspaceSnapshot(db, actor, { includeWorkTasks: false });
+    const snapshot = preSnapshot ?? getUserScopedWorkspaceSnapshot(db, actor, { includeWorkTasks: false });
     const today = todayIsoDate();
     let resultSummary = '';
     if (autoRow.trigger_type === 'expiry_watch') {
@@ -1979,8 +2037,13 @@ export function markAllNotificationsReadTx(db: DatabaseSync, actor: LifecycleAct
   return Number(targeted.changes ?? 0) + broadcastUpdated;
 }
 
-export function listWorkActivity(db: DatabaseSync, actor: LifecycleActor, limit = 80): WorkActivityEvent[] {
-  const { roleId } = getEffectiveRoleId(db, actor);
+export function listWorkActivity(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  limit = 80,
+  ctx?: InboxReadCtx
+): WorkActivityEvent[] {
+  const { roleId } = ctx ?? getEffectiveRoleId(db, actor);
   const rows = db
     .prepare('SELECT * FROM audit_logs WHERE business_id = ? ORDER BY timestamp_iso DESC LIMIT ?')
     .all(actor.businessId, Math.min(200, Math.max(10, limit))) as Array<{
@@ -2055,6 +2118,7 @@ export function getWorkCenterInbox(
   const usersMap = getUsersMap(db, actor.businessId);
   const warehousesMap = getWarehousesMap(db, actor.businessId);
   const podsMap = getPodsMap(db, actor.businessId);
+  const readCtx: InboxReadCtx = { roleId, policy, usersMap, podsMap };
 
   let tasks: WorkTask[] = [];
   let approvals: WorkApprovalItem[] = [];
@@ -2078,12 +2142,12 @@ export function getWorkCenterInbox(
     }
   };
 
-  tasks = safeLoad('task', 'وظایف', () => listWorkTasks(db, actor), []);
-  approvals = safeLoad('approval', 'تأییدها', () => listWorkApprovals(db, actor), []);
-  handoffs = safeLoad('handoff', 'تحویل‌های کار', () => listEnhancedHandoffs(db, actor), []);
-  missions = safeLoad('ai_mission', 'مأموریت‌های AI', () => listAiMissions(db, actor), []);
+  tasks = safeLoad('task', 'وظایف', () => listWorkTasks(db, actor, readCtx), []);
+  approvals = safeLoad('approval', 'تأییدها', () => listWorkApprovals(db, actor, readCtx), []);
+  handoffs = safeLoad('handoff', 'تحویل‌های کار', () => listEnhancedHandoffs(db, actor, readCtx), []);
+  missions = safeLoad('ai_mission', 'مأموریت‌های AI', () => listAiMissions(db, actor, readCtx), []);
   notifications = safeLoad('notification', 'اعلان‌ها', () => listNotifications(db, actor), []);
-  activities = safeLoad('activity', 'تاریخچه فعالیت', () => listWorkActivity(db, actor, 50), []);
+  activities = safeLoad('activity', 'تاریخچه فعالیت', () => listWorkActivity(db, actor, 50, readCtx), []);
 
   for (const t of tasks) {
     const sla = computeSlaInfo({

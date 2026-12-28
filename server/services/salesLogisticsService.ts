@@ -23,7 +23,8 @@ function getWarehouseOnHandQtyTx(
   db: DatabaseSync,
   businessId: string,
   productId: string,
-  warehouseId: string
+  warehouseId: string,
+  knownDefaultWarehouseId?: string
 ): number {
   const product = db
     .prepare('SELECT track_batches FROM products WHERE id = ? AND business_id = ?')
@@ -40,7 +41,7 @@ function getWarehouseOnHandQtyTx(
     return Math.max(0, Number(row.qty) || 0);
   }
 
-  const defaultWarehouseId = getDefaultWarehouseId(db, businessId);
+  const defaultWarehouseId = knownDefaultWarehouseId ?? getDefaultWarehouseId(db, businessId);
   const row = db.prepare(
     `SELECT COALESCE(SUM(remaining_qty), 0) AS qty
      FROM stock_valuation_layers
@@ -114,41 +115,49 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
   }
 
   const isPrivileged = actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant';
-  const assignedPartyIds =
-    !isPrivileged && (roleId === 'sales' || roleId === 'medical_plugin')
-      ? new Set(
-          (
-            db
-              .prepare('SELECT id FROM parties WHERE business_id = ? AND assigned_salesperson_id = ?')
-              .all(actor.businessId, actor.userId) as Array<{ id: string }>
-          ).map((p) => p.id)
+  const partyScoped = !isPrivileged && (roleId === 'sales' || roleId === 'medical_plugin');
+
+  // Scope filters are applied in SQL (before LIMIT) so older in-scope rows are not
+  // pushed out by newer rows the user may not see. Fail-closed: an empty scope yields no rows.
+  const assignedPartySql =
+    'party_id IN (SELECT id FROM parties WHERE business_id = ? AND assigned_salesperson_id = ?)';
+  const allowedWarehouseIds = policy?.allowedWarehouseIds ?? [];
+  const warehouseScoped = !isPrivileged && !partyScoped;
+  const warehouseAllowed = (wid: string) =>
+    isWarehouseAllowedFailClosed('explicit_only', allowedWarehouseIds, wid);
+  const warehouseSql = `warehouse_id IN (${allowedWarehouseIds.map(() => '?').join(',') || "''"})`;
+  const noRows = warehouseScoped && !allowedWarehouseIds.some(warehouseAllowed);
+  const idPlaceholders = (ids: string[]) => ids.map(() => '?').join(',');
+
+  const visibleOrderRows = noRows
+    ? []
+    : (db
+        .prepare(
+          `SELECT * FROM sales_orders WHERE business_id = ?${
+            partyScoped ? ` AND ${assignedPartySql}` : warehouseScoped ? ` AND ${warehouseSql}` : ''
+          } ORDER BY created_at_iso DESC LIMIT 100`
         )
-      : null;
-
-  const allowWarehouse = (warehouseId: string) => {
-    if (isPrivileged || assignedPartyIds !== null) return true;
-    return isWarehouseAllowedFailClosed('explicit_only', policy?.allowedWarehouseIds ?? [], warehouseId);
-  };
-
-  const visibleOrderRows = (
-    db
-      .prepare('SELECT * FROM sales_orders WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
-      .all(actor.businessId) as Array<Record<string, unknown>>
-  ).filter((r) => {
-    const pid = String(r.party_id);
-    const wid = String(r.warehouse_id);
-    if (assignedPartyIds !== null && !assignedPartyIds.has(pid)) return false;
-    return allowWarehouse(wid);
-  });
-  const visibleOrderIds = new Set(visibleOrderRows.map((row) => String(row.id)));
-  const linkedInvoices = db
-    .prepare('SELECT id, number, sales_order_id FROM invoices WHERE business_id = ? AND sales_order_id IS NOT NULL')
-    .all(actor.businessId) as Array<{ id: string; number: string; sales_order_id: string }>;
-  const invoiceByOrderId = new Map(linkedInvoices.map((invoice) => [invoice.sales_order_id, invoice]));
-  const deliveryRowsForVisibleOrders = visibleOrderIds.size > 0
+        .all(
+          actor.businessId,
+          ...(partyScoped ? [actor.businessId, actor.userId] : warehouseScoped ? allowedWarehouseIds : [])
+        ) as Array<Record<string, unknown>>);
+  const visibleOrderIdList = visibleOrderRows.map((row) => String(row.id));
+  const linkedInvoices = visibleOrderIdList.length > 0
     ? (db
-        .prepare('SELECT sales_order_id, status FROM delivery_orders WHERE business_id = ? AND sales_order_id IS NOT NULL')
-        .all(actor.businessId) as Array<{ sales_order_id: string; status: string }>)
+        .prepare(
+          `SELECT id, number, sales_order_id FROM invoices
+           WHERE business_id = ? AND sales_order_id IN (${idPlaceholders(visibleOrderIdList)})`
+        )
+        .all(actor.businessId, ...visibleOrderIdList) as Array<{ id: string; number: string; sales_order_id: string }>)
+    : [];
+  const invoiceByOrderId = new Map(linkedInvoices.map((invoice) => [invoice.sales_order_id, invoice]));
+  const deliveryRowsForVisibleOrders = visibleOrderIdList.length > 0
+    ? (db
+        .prepare(
+          `SELECT sales_order_id, status FROM delivery_orders
+           WHERE business_id = ? AND sales_order_id IN (${idPlaceholders(visibleOrderIdList)})`
+        )
+        .all(actor.businessId, ...visibleOrderIdList) as Array<{ sales_order_id: string; status: string }>)
     : [];
   const deliveriesByOrderId = new Map<string, string[]>();
   for (const delivery of deliveryRowsForVisibleOrders) {
@@ -181,15 +190,26 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
     };
   });
 
-  const reservations = (
-    db
-      .prepare('SELECT * FROM inventory_reservations WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
-      .all(actor.businessId) as Array<Record<string, unknown>>
-  ).filter((r) =>
-    assignedPartyIds !== null
-      ? visibleOrderIds.has(String(r.sales_order_id))
-      : allowWarehouse(String(r.warehouse_id))
-  ).map((r) => ({
+  const reservationRows: Array<Record<string, unknown>> = (() => {
+    if (partyScoped) {
+      if (visibleOrderIdList.length === 0) return [];
+      return db
+        .prepare(
+          `SELECT * FROM inventory_reservations
+           WHERE business_id = ? AND sales_order_id IN (${idPlaceholders(visibleOrderIdList)})
+           ORDER BY created_at_iso DESC LIMIT 100`
+        )
+        .all(actor.businessId, ...visibleOrderIdList) as Array<Record<string, unknown>>;
+    }
+    if (noRows) return [];
+    return db
+      .prepare(
+        `SELECT * FROM inventory_reservations WHERE business_id = ?${warehouseScoped ? ` AND ${warehouseSql}` : ''}
+         ORDER BY created_at_iso DESC LIMIT 100`
+      )
+      .all(actor.businessId, ...(warehouseScoped ? allowedWarehouseIds : [])) as Array<Record<string, unknown>>;
+  })();
+  const reservations = reservationRows.map((r) => ({
     id: String(r.id),
     salesOrderId: String(r.sales_order_id),
     productId: String(r.product_id),
@@ -199,17 +219,28 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
     status: String(r.status),
   }));
 
-  const deliveries = (
-    db
-      .prepare('SELECT * FROM delivery_orders WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
-      .all(actor.businessId) as Array<Record<string, unknown>>
-  ).filter((r) => {
-    if (assignedPartyIds !== null) {
-      return assignedPartyIds.has(String(r.party_id)) &&
-        (!r.sales_order_id || visibleOrderIds.has(String(r.sales_order_id)));
+  const deliveryRows: Array<Record<string, unknown>> = (() => {
+    if (partyScoped) {
+      return db
+        .prepare(
+          `SELECT * FROM delivery_orders
+           WHERE business_id = ? AND ${assignedPartySql}
+             AND (COALESCE(sales_order_id, '') = ''${
+               visibleOrderIdList.length > 0 ? ` OR sales_order_id IN (${idPlaceholders(visibleOrderIdList)})` : ''
+             })
+           ORDER BY created_at_iso DESC LIMIT 100`
+        )
+        .all(actor.businessId, actor.businessId, actor.userId, ...visibleOrderIdList) as Array<Record<string, unknown>>;
     }
-    return allowWarehouse(String(r.warehouse_id));
-  }).map((r) => ({
+    if (noRows) return [];
+    return db
+      .prepare(
+        `SELECT * FROM delivery_orders WHERE business_id = ?${warehouseScoped ? ` AND ${warehouseSql}` : ''}
+         ORDER BY created_at_iso DESC LIMIT 100`
+      )
+      .all(actor.businessId, ...(warehouseScoped ? allowedWarehouseIds : [])) as Array<Record<string, unknown>>;
+  })();
+  const deliveries = deliveryRows.map((r) => ({
     id: String(r.id),
     number: String(r.number),
     salesOrderId: r.sales_order_id ? String(r.sales_order_id) : null,
@@ -291,10 +322,11 @@ export function createSalesOrderTx(
       .get(String(params.warehouseId), actor.businessId) as { id: string } | undefined;
     if (!wh) throw new HttpServiceError(404, 'انبار یافت نشد.');
 
+    const selectLineProduct = db.prepare(
+      'SELECT id, name, unit_price_rial FROM products WHERE id = ? AND business_id = ?'
+    );
     const resolvedLines: SalesOrderLine[] = params.lines.map((l) => {
-      const prod = db
-        .prepare('SELECT id, name, unit_price_rial FROM products WHERE id = ? AND business_id = ?')
-        .get(String(l.productId), actor.businessId) as
+      const prod = selectLineProduct.get(String(l.productId), actor.businessId) as
         | { id: string; name: string; unit_price_rial: number }
         | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
@@ -303,18 +335,30 @@ export function createSalesOrderTx(
         Number.isSafeInteger(Number(l.unitPriceRial)) && Number(l.unitPriceRial) >= 0
           ? Math.trunc(Number(l.unitPriceRial))
           : prod.unit_price_rial;
-      if (qty <= 0) throw new HttpServiceError(400, `تعداد کالا برای «${prod.name}» باید مثبت باشد.`);
+      if (!Number.isSafeInteger(qty) || qty <= 0) {
+        throw new HttpServiceError(400, `تعداد کالا برای «${prod.name}» باید عدد صحیح مثبت باشد.`);
+      }
+      if (!Number.isSafeInteger(unitPriceRial) || unitPriceRial < 0) {
+        throw new HttpServiceError(400, `قیمت واحد «${prod.name}» معتبر نیست.`);
+      }
+      const lineTotalRial = qty * unitPriceRial;
+      if (!Number.isSafeInteger(lineTotalRial)) {
+        throw new HttpServiceError(400, `مبلغ ردیف «${prod.name}» از محدوده مجاز بیشتر است.`);
+      }
       return {
         productId: prod.id,
         productName: prod.name,
         qty,
         unitPriceRial,
-        lineTotalRial: qty * unitPriceRial,
+        lineTotalRial,
         deliveredQty: 0,
       };
     });
 
     const totalAmountRial = resolvedLines.reduce((s, l) => s + l.lineTotalRial, 0);
+    if (!Number.isSafeInteger(totalAmountRial)) {
+      throw new HttpServiceError(400, 'مبلغ کل سفارش فروش از محدوده مجاز بیشتر است.');
+    }
     const id = genId('so');
     const number = nextDocNumber(db, 'sales_orders', 'SO', actor.businessId);
     const nowIso = new Date().toISOString();
@@ -384,12 +428,24 @@ export function reserveSalesOrderInventoryTx(
     const lines = safeParse<SalesOrderLine[]>(so.lines_json, []);
     const nowIso = new Date().toISOString();
 
+    const selectProduct = db.prepare('SELECT id, name FROM products WHERE id = ? AND business_id = ?');
+    const addReservedQty = db.prepare(
+      `UPDATE products SET reserved_qty = COALESCE(reserved_qty, 0) + ? WHERE id = ? AND business_id = ?`
+    );
+    const insertReservation = db.prepare(
+      `INSERT INTO inventory_reservations (
+        id, business_id, sales_order_id, product_id, warehouse_id,
+        reserved_qty, released_qty, status, created_at_iso, updated_at_iso
+      ) VALUES (?, ?, ?, ?, ?, ?, 0, 'active', ?, ?)`
+    );
+    const defaultWarehouseId = getDefaultWarehouseId(db, actor.businessId);
+
     for (const l of lines) {
-      const prod = db
-        .prepare('SELECT id, name FROM products WHERE id = ? AND business_id = ?')
-        .get(l.productId, actor.businessId) as { id: string; name: string } | undefined;
+      const prod = selectProduct.get(l.productId, actor.businessId) as { id: string; name: string } | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
-      const warehouseOnHand = getWarehouseOnHandQtyTx(db, actor.businessId, l.productId, so.warehouse_id);
+      const warehouseOnHand = getWarehouseOnHandQtyTx(
+        db, actor.businessId, l.productId, so.warehouse_id, defaultWarehouseId
+      );
       const reservedInWarehouse = getActiveWarehouseReservationsTx(
         db, actor.businessId, l.productId, so.warehouse_id
       );
@@ -401,16 +457,8 @@ export function reserveSalesOrderInventoryTx(
         );
       }
 
-      db.prepare(
-        `UPDATE products SET reserved_qty = COALESCE(reserved_qty, 0) + ? WHERE id = ? AND business_id = ?`
-      ).run(l.qty, prod.id, actor.businessId);
-
-      db.prepare(
-        `INSERT INTO inventory_reservations (
-          id, business_id, sales_order_id, product_id, warehouse_id,
-          reserved_qty, released_qty, status, created_at_iso, updated_at_iso
-        ) VALUES (?, ?, ?, ?, ?, ?, 0, 'active', ?, ?)`
-      ).run(genId('res'), actor.businessId, so.id, prod.id, so.warehouse_id, l.qty, nowIso, nowIso);
+      addReservedQty.run(l.qty, prod.id, actor.businessId);
+      insertReservation.run(genId('res'), actor.businessId, so.id, prod.id, so.warehouse_id, l.qty, nowIso, nowIso);
     }
 
     db.prepare(`UPDATE sales_orders SET status = 'reserved', updated_at_iso = ? WHERE id = ? AND business_id = ?`).run(
@@ -498,6 +546,29 @@ export function dispatchDeliveryOrderTx(
     };
     const dispatchedLines: DispatchLine[] = [];
 
+    const selectStock = db.prepare('SELECT stock_qty FROM products WHERE id = ? AND business_id = ?');
+    const selectActiveReservation = db.prepare(
+      `SELECT id, reserved_qty, released_qty FROM inventory_reservations
+       WHERE business_id = ? AND sales_order_id = ? AND product_id = ? AND status = 'active' LIMIT 1`
+    );
+    const updateReservation = db.prepare(
+      `UPDATE inventory_reservations SET released_qty = ?, status = ?, updated_at_iso = ? WHERE id = ?`
+    );
+    const updateStock = db.prepare(
+      `UPDATE products
+       SET stock_qty = stock_qty - ?,
+           reserved_qty = MAX(0, COALESCE(reserved_qty, 0) - ?),
+           cost_price_rial = ?
+       WHERE id = ? AND business_id = ? AND stock_qty >= ?`
+    );
+    const insertMovement = db.prepare(
+      `INSERT INTO inventory_movements (
+        id, business_id, product_id, warehouse_id, batch_id, movement_type,
+        qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, 'delivery_dispatch', ?, ?, 'delivery_order', ?, ?, ?, ?)`
+    );
+    const defaultWarehouseId = getDefaultWarehouseId(db, actor.businessId);
+
     for (const l of params.lines) {
       const qty = Number(l.qty);
       if (!Number.isSafeInteger(qty) || qty <= 0) {
@@ -510,11 +581,11 @@ export function dispatchDeliveryOrderTx(
         throw new HttpServiceError(400, `مقدار ارسالی برای «${soLine.productName}» از مانده سفارش (${remaining}) بیشتر است.`);
       }
 
-      const prod = db
-        .prepare('SELECT stock_qty FROM products WHERE id = ? AND business_id = ?')
-        .get(l.productId, actor.businessId) as { stock_qty: number } | undefined;
+      const prod = selectStock.get(l.productId, actor.businessId) as { stock_qty: number } | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالای سفارش در کسب‌وکار یافت نشد.');
-      const warehouseOnHand = getWarehouseOnHandQtyTx(db, actor.businessId, l.productId, so.warehouse_id);
+      const warehouseOnHand = getWarehouseOnHandQtyTx(
+        db, actor.businessId, l.productId, so.warehouse_id, defaultWarehouseId
+      );
       const otherReservations = getActiveWarehouseReservationsTx(
         db, actor.businessId, l.productId, so.warehouse_id, so.id
       );
@@ -535,12 +606,7 @@ export function dispatchDeliveryOrderTx(
         issueDateIso: todayIsoDate(),
       });
 
-      const resRow = db
-        .prepare(
-          `SELECT id, reserved_qty, released_qty FROM inventory_reservations
-           WHERE business_id = ? AND sales_order_id = ? AND product_id = ? AND status = 'active' LIMIT 1`
-        )
-        .get(actor.businessId, so.id, l.productId) as
+      const resRow = selectActiveReservation.get(actor.businessId, so.id, l.productId) as
         | { id: string; reserved_qty: number; released_qty: number }
         | undefined;
       let releaseAmt = 0;
@@ -549,18 +615,12 @@ export function dispatchDeliveryOrderTx(
         releaseAmt = Math.min(openRes, qty);
         const nextReleased = resRow.released_qty + releaseAmt;
         const nextResStatus = nextReleased >= resRow.reserved_qty ? 'released' : 'active';
-        db.prepare(
-          `UPDATE inventory_reservations SET released_qty = ?, status = ?, updated_at_iso = ? WHERE id = ?`
-        ).run(nextReleased, nextResStatus, nowIso, resRow.id);
+        updateReservation.run(nextReleased, nextResStatus, nowIso, resRow.id);
       }
 
-      const stockUpdate = db.prepare(
-        `UPDATE products
-         SET stock_qty = stock_qty - ?,
-             reserved_qty = MAX(0, COALESCE(reserved_qty, 0) - ?),
-             cost_price_rial = ?
-         WHERE id = ? AND business_id = ? AND stock_qty >= ?`
-      ).run(qty, releaseAmt, inventoryCost.nextCostPriceRial, l.productId, actor.businessId, qty);
+      const stockUpdate = updateStock.run(
+        qty, releaseAmt, inventoryCost.nextCostPriceRial, l.productId, actor.businessId, qty
+      );
       if (Number(stockUpdate.changes ?? 0) !== 1) {
         throw new HttpServiceError(409, 'موجودی کالا همزمان تغییر کرده است؛ حواله را دوباره بررسی کنید.');
       }
@@ -569,12 +629,7 @@ export function dispatchDeliveryOrderTx(
         ? inventoryCost.batchAllocations
         : [{ batchId: undefined, qty }];
       for (const batch of movementRows) {
-        db.prepare(
-          `INSERT INTO inventory_movements (
-            id, business_id, product_id, warehouse_id, batch_id, movement_type,
-            qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at
-          ) VALUES (?, ?, ?, ?, ?, 'delivery_dispatch', ?, ?, 'delivery_order', ?, ?, ?, ?)`
-        ).run(
+        insertMovement.run(
           genId('mov'),
           actor.businessId,
           l.productId,
@@ -647,6 +702,94 @@ export function dispatchDeliveryOrderTx(
     });
 
     return { id: deliveryId, number, status: 'in_transit', salesOrderStatus: nextSoStatus, lines: dispatchedLines };
+  });
+}
+
+/**
+ * Cancels a Sales Order that has not dispatched anything yet.
+ * Releases the order's active reservations and keeps products.reserved_qty consistent.
+ */
+export function cancelSalesOrderTx(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  salesOrderId: string
+) {
+  const roleId = getEffectiveRole(db, actor);
+  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales' && roleId !== 'warehouse') {
+    throw new HttpServiceError(403, 'مجوز لغو سفارش فروش را ندارید.');
+  }
+
+  return runInTransaction(db, () => {
+    const so = db
+      .prepare('SELECT id, number, status, party_id, lines_json FROM sales_orders WHERE id = ? AND business_id = ?')
+      .get(salesOrderId, actor.businessId) as
+      | { id: string; number: string; status: string; party_id: string; lines_json: string }
+      | undefined;
+    if (!so) throw new HttpServiceError(404, 'سفارش فروش یافت نشد.');
+
+    if (actor.role !== 'owner' && roleId === 'sales') {
+      const party = db
+        .prepare('SELECT assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?')
+        .get(so.party_id, actor.businessId) as { assigned_salesperson_id: string | null } | undefined;
+      if (party?.assigned_salesperson_id !== actor.userId) {
+        throw new HttpServiceError(403, 'این سفارش متعلق به مشتری تخصیص‌یافته به شما نیست.');
+      }
+    }
+
+    if (so.status === 'cancelled') {
+      throw new HttpServiceError(409, 'این سفارش فروش قبلاً لغو شده است.');
+    }
+    const soLines = safeParse<SalesOrderLine[]>(so.lines_json, []);
+    const anyDispatched = soLines.some((line) => (line.deliveredQty ?? 0) > 0);
+    if ((so.status !== 'draft' && so.status !== 'reserved') || anyDispatched) {
+      throw new HttpServiceError(409, 'سفارشی که حواله ارسال شده دارد قابل لغو نیست.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const active = db
+      .prepare(
+        `SELECT id, product_id, reserved_qty, released_qty FROM inventory_reservations
+         WHERE business_id = ? AND sales_order_id = ? AND status = 'active'`
+      )
+      .all(actor.businessId, so.id) as Array<{
+        id: string;
+        product_id: string;
+        reserved_qty: number;
+        released_qty: number;
+      }>;
+    const releaseReservation = db.prepare(
+      `UPDATE inventory_reservations SET released_qty = reserved_qty, status = 'released', updated_at_iso = ?
+       WHERE id = ? AND business_id = ?`
+    );
+    const decrementReserved = db.prepare(
+      `UPDATE products SET reserved_qty = MAX(0, COALESCE(reserved_qty, 0) - ?) WHERE id = ? AND business_id = ?`
+    );
+    let releasedTotal = 0;
+    for (const r of active) {
+      const open = Math.max(0, r.reserved_qty - r.released_qty);
+      releaseReservation.run(nowIso, r.id, actor.businessId);
+      decrementReserved.run(open, r.product_id, actor.businessId);
+      releasedTotal += open;
+    }
+
+    db.prepare(`UPDATE sales_orders SET status = 'cancelled', updated_at_iso = ? WHERE id = ? AND business_id = ?`).run(
+      nowIso,
+      so.id,
+      actor.businessId
+    );
+
+    insertAuditLogRow(db, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'لغو سفارش فروش',
+      targetType: 'sales_order',
+      targetId: so.id,
+      summary: `سفارش ${so.number} لغو شد؛ ${releasedTotal} عدد رزرو آزاد شد`,
+    });
+
+    return { ok: true, id: so.id, status: 'cancelled', releasedQty: releasedTotal };
   });
 }
 

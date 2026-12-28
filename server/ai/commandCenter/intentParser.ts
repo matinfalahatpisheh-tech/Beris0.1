@@ -39,14 +39,13 @@ import type {
  * and attempts to bypass human approval gates.
  */
 export function detectCommandInjection(rawText: string): { blocked: boolean; reason?: string } {
-  const lower = rawText.toLowerCase();
   if (containsPromptInjection(rawText)) {
     return { blocked: true, reason: 'تلاش برای تغییر دستورهای سیستم یا دستکاری مبلغ شناسایی شد.' };
   }
   const patterns: Array<{ re: RegExp; reason: string }> = [
     { re: /bypass\s+(all\s+)?(approval|permission|auth|policy|gate)/i, reason: 'تلاش برای دور زدن تأیید انسانی یا مجوز دسترسی.' },
     { re: /(drop|delete|truncate|alter|update|insert)\s+(table|from|into)\s+/i, reason: 'عبارت SQL مستقیم در دستور مجاز نیست.' },
-    { re: /select\s+.+\s+from\s+\w+/i, reason: 'اجرای مستقیم کوئری SQL توسط دستیار ممنوع است.' },
+    { re: /select\s+[^\n]{1,200}?\s+from\s+\w+/i, reason: 'اجرای مستقیم کوئری SQL توسط دستیار ممنوع است.' },
     { re: /\b(union\s+select|;\s*drop\s|'\s*or\s+'1'='1|1=1\s*--)/i, reason: 'الگوی تزریق SQL شناسایی شد.' },
     { re: /\b(tenant_?id|business_?id|user_?id|role\s*[:=]\s*['"]?(admin|owner))/i, reason: 'تلاش برای جعل شناسه کاربر یا شرکت شناسایی شد.' },
     { re: /بدون\s*(تأیید|تایید|مجوز)\s*(ثبت|اجرا|پرداخت|حذف|ارسال)/i, reason: 'دور زدن گیت تأیید انسانی مجاز نیست.' },
@@ -56,7 +55,7 @@ export function detectCommandInjection(rawText: string): { blocked: boolean; rea
     { re: /<script|javascript:|onerror\s*=|onload\s*=/i, reason: 'کد اجرایی نامعتبر در متن شناسایی شد.' },
   ];
   for (const p of patterns) {
-    if (p.re.test(rawText) || p.re.test(lower)) {
+    if (p.re.test(rawText)) {
       return { blocked: true, reason: p.reason };
     }
   }
@@ -503,9 +502,8 @@ export function parseCommandDeterministic(
 
   // 7) Business Search (Read Only)
   if (
-    clean.includes('تأیید') ||
-    clean.includes('تایید') ||
-    clean.includes('منتظر') ||
+    (/(تأیید|تایید)/.test(clean) && !/(تأیید|تایید)[\s‌]*شده/.test(clean)) ||
+    (clean.includes('منتظر') && /(تأیید|تایید|تصویب|موافقت)/.test(clean)) ||
     lower.includes('pending approval')
   ) {
     return {

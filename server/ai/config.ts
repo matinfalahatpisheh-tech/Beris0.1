@@ -39,9 +39,14 @@ export function isGeminiConfigured(): boolean {
   return getConfiguredGeminiApiKey() !== null;
 }
 
+const geminiClientCache = new Map<string, GoogleGenAI>();
+
+/** Returns one shared client per API key instead of constructing a new SDK client on every call. */
 export function createGeminiClient(apiKey?: string): GoogleGenAI {
   const resolvedKey = apiKey ?? getConfiguredGeminiApiKey() ?? '';
-  return new GoogleGenAI({
+  const cached = geminiClientCache.get(resolvedKey);
+  if (cached) return cached;
+  const client = new GoogleGenAI({
     apiKey: resolvedKey,
     httpOptions: {
       headers: {
@@ -49,6 +54,21 @@ export function createGeminiClient(apiKey?: string): GoogleGenAI {
       },
     },
   });
+  // Keys are rarely rotated; keep the cache from growing if they are.
+  if (geminiClientCache.size >= 4) geminiClientCache.clear();
+  geminiClientCache.set(resolvedKey, client);
+  return client;
+}
+
+/** True for errors where trying a second model cannot help (bad key, permissions, quota). */
+export function isNonRetryableAiError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const status = (err as { status?: unknown } | null)?.status;
+  if (status === 401 || status === 403 || status === 429) return true;
+  return (
+    /\b(401|403|429)\b/.test(raw) ||
+    /rate\s*limit|quota|resource_exhausted|unauthorized|api[_\s]?key|permission/i.test(raw)
+  );
 }
 
 // Audio transcription (gemini-3.5-transcribe) and TTS (gemini-3.8-flash-lite-tts)

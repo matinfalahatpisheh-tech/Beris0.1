@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { ensureAiAssistantConversationSchema } from './services/aiConversationService.ts';
 
-interface Migration {
+export interface Migration {
   id: number;
   name: string;
   run: (db: DatabaseSync) => void;
@@ -734,8 +734,8 @@ const MIGRATIONS: Migration[] = [
     run: (db) => {
       addColumnIfMissing(db, 'user_policies', 'can_access_payroll', 'INTEGER NOT NULL DEFAULT 0');
 
-      db.exec('BEGIN');
-      try {
+      // The runner wraps every migration in a single transaction; do not BEGIN/COMMIT here.
+      {
         // Explicit payroll access default for admin and hr only; accountant requires explicit grant
         db.exec("UPDATE user_policies SET can_access_payroll = 1 WHERE role IN ('admin', 'hr')");
 
@@ -799,11 +799,6 @@ const MIGRATIONS: Migration[] = [
           CREATE INDEX IF NOT EXISTS idx_ai_missions_initiator
             ON ai_missions(business_id, initiated_by_user_id);
         `);
-
-        db.exec('COMMIT');
-      } catch (err) {
-        db.exec('ROLLBACK');
-        throw err;
       }
     },
   },
@@ -1439,12 +1434,160 @@ const MIGRATIONS: Migration[] = [
     name: '022_ai_assistant_persistent_conversations',
     run: (db) => ensureAiAssistantConversationSchema(db),
   },
+  {
+    id: 23,
+    name: '023_tenant_query_indexes',
+    run: (db) => {
+      // Tenant list queries are `WHERE business_id = ? ORDER BY ...`; lead every index with business_id.
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_invoices_biz_issue
+          ON invoices(business_id, issue_date_iso DESC, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_invoices_biz_party
+          ON invoices(business_id, party_id);
+        CREATE INDEX IF NOT EXISTS idx_invoices_biz_status
+          ON invoices(business_id, status);
+
+        CREATE INDEX IF NOT EXISTS idx_journal_biz_date
+          ON journal_entries(business_id, date_iso DESC, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_journal_biz_reference
+          ON journal_entries(business_id, reference_id);
+
+        CREATE INDEX IF NOT EXISTS idx_audit_logs_biz_ts
+          ON audit_logs(business_id, timestamp_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_inventory_movements_biz_created
+          ON inventory_movements(business_id, created_at DESC);
+
+        CREATE INDEX IF NOT EXISTS idx_product_batches_biz_expiry
+          ON product_batches(business_id, expiry_date_iso);
+        CREATE INDEX IF NOT EXISTS idx_product_batches_biz_product
+          ON product_batches(business_id, product_id);
+
+        CREATE INDEX IF NOT EXISTS idx_checks_biz_due
+          ON checks(business_id, due_date_iso);
+        CREATE INDEX IF NOT EXISTS idx_expenses_biz_date
+          ON expenses(business_id, date_iso DESC, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_messages_biz_created
+          ON messages(business_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_review_queue_biz_created
+          ON review_queue(business_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_review_queue_biz_status
+          ON review_queue(business_id, status);
+
+        CREATE INDEX IF NOT EXISTS idx_parties_biz_name
+          ON parties(business_id, name);
+        CREATE INDEX IF NOT EXISTS idx_products_biz_name
+          ON products(business_id, name);
+        CREATE INDEX IF NOT EXISTS idx_party_activities_biz_date
+          ON party_activities(business_id, date_iso DESC, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_product_suppliers_biz_primary
+          ON product_suppliers(business_id, is_primary DESC, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_product_suppliers_biz_product
+          ON product_suppliers(business_id, product_id);
+        CREATE INDEX IF NOT EXISTS idx_warehouses_biz
+          ON warehouses(business_id, is_default DESC, name);
+        CREATE INDEX IF NOT EXISTS idx_institutional_contracts_biz_created
+          ON institutional_contracts(business_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_ai_memories_biz_updated
+          ON ai_memories(business_id, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_automations_biz_created
+          ON automations(business_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_payment_promises_biz_date
+          ON payment_promises(business_id, promised_date_iso, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_employees_biz_created
+          ON employees(business_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_fixed_assets_biz_purchase
+          ON fixed_assets(business_id, purchase_date_iso DESC, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_loans_biz_due
+          ON loans_obligations(business_id, next_due_date_iso);
+
+        -- idx_svl_biz_prod (008) already covers business_id + product_id + acquired_date_iso;
+        -- this one serves the snapshot's ORDER BY acquired_date_iso, created_at without a product filter.
+        CREATE INDEX IF NOT EXISTS idx_svl_biz_acquired
+          ON stock_valuation_layers(business_id, acquired_date_iso, created_at);
+        CREATE INDEX IF NOT EXISTS idx_pod_handoff_items_biz_updated
+          ON pod_handoff_items(business_id, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_work_tasks_biz_updated
+          ON work_tasks(business_id, updated_at_iso DESC);
+      `);
+      // users(business_id) is already served by the UNIQUE(business_id, phone_or_email) autoindex.
+    },
+  },
+  {
+    id: 24,
+    name: '024_enterprise_list_sort_indexes',
+    run: (db) => {
+      // Existing (business_id, status, created_at_iso) indexes cannot satisfy ORDER BY created_at_iso without a status filter.
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_pr_biz_created
+          ON purchase_requisitions(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_po_biz_created
+          ON purchase_orders(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_grn_biz_created
+          ON goods_receipt_notes(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_qc_biz_created
+          ON quality_inspections(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_3wm_biz_created
+          ON three_way_match_records(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_so_biz_created
+          ON sales_orders(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_delivery_biz_created
+          ON delivery_orders(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_inv_res_biz_created
+          ON inventory_reservations(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_tickets_biz_created
+          ON support_tickets(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_cust_ret_biz_created
+          ON customer_returns(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_ent_docs_biz_updated
+          ON enterprise_documents(business_id, updated_at_iso DESC);
+      `);
+    },
+  },
+  {
+    id: 25,
+    name: '025_document_sequences_and_invoice_number_unique',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS document_sequences (
+          business_id TEXT NOT NULL,
+          prefix TEXT NOT NULL,
+          next_value INTEGER NOT NULL,
+          PRIMARY KEY (business_id, prefix)
+        );
+      `);
+      // Only enforce uniqueness when existing data already satisfies it; never fail the migration.
+      const dup = db
+        .prepare('SELECT 1 FROM invoices GROUP BY business_id, number HAVING COUNT(*) > 1 LIMIT 1')
+        .get();
+      if (!dup) {
+        db.exec(`
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_unique_number
+            ON invoices(business_id, number);
+        `);
+      }
+    },
+  },
+  {
+    id: 26,
+    name: '026_housekeeping_indexes',
+    run: (db) => {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_idempotency_records_created
+          ON idempotency_records(created_at);
+        CREATE INDEX IF NOT EXISTS idx_rate_limit_hits_ts
+          ON rate_limit_hits(hit_ts);
+      `);
+    },
+  },
 ];
 
-export function runMigrations(db: DatabaseSync): string[] {
+export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {
+  // Pragmas must be set outside any transaction (foreign_keys / journal_mode are no-ops inside one).
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
     CREATE TABLE IF NOT EXISTS schema_migrations (
       id INTEGER PRIMARY KEY,
       name TEXT UNIQUE NOT NULL,
@@ -1459,10 +1602,22 @@ export function runMigrations(db: DatabaseSync): string[] {
   const newlyApplied: string[] = [];
   const insertMig = db.prepare('INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)');
 
-  for (const mig of MIGRATIONS) {
+  for (const mig of migrations) {
     if (existing.has(mig.name)) continue;
-    mig.run(db);
-    insertMig.run(mig.id, mig.name, new Date().toISOString());
+    // Exactly one transaction per migration: body + schema_migrations row commit or roll back together.
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      mig.run(db);
+      insertMig.run(mig.id, mig.name, new Date().toISOString());
+      db.exec('COMMIT');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // transaction already closed
+      }
+      throw err;
+    }
     newlyApplied.push(mig.name);
   }
 

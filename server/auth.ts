@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import type { NextFunction, Request, Response } from 'express';
 import type { UserRole, UserSessionRecord } from '../src/engine/types.ts';
 
@@ -262,6 +262,24 @@ export function isSessionActiveInDb(db: DatabaseSync, jti: string): boolean {
   }
 }
 
+// Prepared statements are cached per database handle, lazily on first use (tables may not exist
+// in minimal unit-test databases; a failed prepare is not cached and is retried next call).
+const authStatementCache = new WeakMap<DatabaseSync, Map<string, StatementSync>>();
+
+function getAuthStatement(db: DatabaseSync, sql: string): StatementSync {
+  let perDb = authStatementCache.get(db);
+  if (!perDb) {
+    perDb = new Map();
+    authStatementCache.set(db, perDb);
+  }
+  let stmt = perDb.get(sql);
+  if (!stmt) {
+    stmt = db.prepare(sql);
+    perDb.set(sql, stmt);
+  }
+  return stmt;
+}
+
 export function validateSessionIdentityInDb(
   db: DatabaseSync,
   payload: SessionPayload
@@ -269,8 +287,7 @@ export function validateSessionIdentityInDb(
   let hasSessionRow = false;
   if (payload.jti) {
     try {
-      const sesRow = db
-        .prepare('SELECT revoked_at, expires_at FROM user_sessions WHERE token_jti = ?')
+      const sesRow = getAuthStatement(db, 'SELECT revoked_at, expires_at FROM user_sessions WHERE token_jti = ?')
         .get(payload.jti) as { revoked_at: string | null; expires_at: string } | undefined;
       if (sesRow) {
         hasSessionRow = true;
@@ -288,8 +305,7 @@ export function validateSessionIdentityInDb(
   }
 
   try {
-    const userRow = db
-      .prepare('SELECT role FROM users WHERE id = ? AND business_id = ?')
+    const userRow = getAuthStatement(db, 'SELECT role FROM users WHERE id = ? AND business_id = ?')
       .get(payload.userId, payload.businessId) as { role: UserRole } | undefined;
     if (!userRow) {
       if (hasSessionRow) {
@@ -311,8 +327,7 @@ export function validateSessionIdentityInDb(
   }
 
   try {
-    const policyRow = db
-      .prepare('SELECT active FROM user_policies WHERE business_id = ? AND user_id = ?')
+    const policyRow = getAuthStatement(db, 'SELECT active FROM user_policies WHERE business_id = ? AND user_id = ?')
       .get(payload.businessId, payload.userId) as { active: number } | undefined;
     if (policyRow && Number(policyRow.active) === 0) {
       return {

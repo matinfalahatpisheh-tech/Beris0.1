@@ -1,12 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  buildLedgerAggregate,
   computeLiquiditySummary,
   computePartyBalances,
   computeProfitAndLoss,
 } from '../../../src/engine/accounting.ts';
 import { addDaysIso, jalaliDateLabel, todayIsoDate } from '../../../src/engine/jalali.ts';
 import { formatToman } from '../../../src/engine/money.ts';
-import { normalizePersianText, persianMatch, sanitizeUntrustedDocumentText, toPersianDigits } from '../../../src/engine/persian.ts';
+import { createPersianMatcher, normalizePersianText, persianMatch, sanitizeUntrustedDocumentText, toPersianDigits } from '../../../src/engine/persian.ts';
 import type { PodHandoffItem, UserPolicy } from '../../../src/engine/osContracts.ts';
 import { appendAuditLog, db } from '../../db.ts';
 import { createInvoiceTx, HttpServiceError } from '../../services/invoiceLifecycleService.ts';
@@ -171,17 +172,21 @@ function buildTools(database: DatabaseSync): ToolSpec[] {
       execute: (ctx, actor, clean) => {
         const snapshot = getUserScopedWorkspaceSnapshot(database, actor);
         const q = String(clean.query ?? '').trim();
+        const matches = createPersianMatcher(q);
+        const matched = snapshot.parties
+          .filter((p) => !q || matches(p.name) || matches(p.phone || ''))
+          .slice(0, 15);
+        // Balances only for the (<= 15) returned parties, from one shared ledger aggregate.
         const balances = computePartyBalances(
-          snapshot.parties,
+          matched,
           snapshot.invoices,
           snapshot.checks,
           snapshot.journalEntries,
-          todayIsoDate()
+          todayIsoDate(),
+          buildLedgerAggregate(snapshot.journalEntries)
         );
         const balMap = new Map(balances.map((b) => [b.partyId, b]));
-        const items = snapshot.parties
-          .filter((p) => !q || persianMatch(p.name, q) || persianMatch(p.phone || '', q))
-          .slice(0, 15)
+        const items = matched
           .map((p) => {
             const b = balMap.get(p.id);
             return {
@@ -234,8 +239,9 @@ function buildTools(database: DatabaseSync): ToolSpec[] {
       execute: (_ctx, actor, clean) => {
         const snapshot = getUserScopedWorkspaceSnapshot(database, actor);
         const q = String(clean.query ?? '').trim();
+        const matches = createPersianMatcher(q);
         const items = snapshot.products
-          .filter((p) => !q || persianMatch(p.name, q) || persianMatch(p.sku, q))
+          .filter((p) => !q || matches(p.name) || matches(p.sku))
           .slice(0, 15)
           .map((p) => ({
             id: p.id,
@@ -462,7 +468,8 @@ function buildTools(database: DatabaseSync): ToolSpec[] {
           snapshot.invoices,
           snapshot.checks,
           snapshot.journalEntries,
-          todayIsoDate()
+          todayIsoDate(),
+          buildLedgerAggregate(snapshot.journalEntries)
         );
         const partyId = clean.partyId ? String(clean.partyId) : undefined;
         const debtors = balances
@@ -554,13 +561,15 @@ function buildTools(database: DatabaseSync): ToolSpec[] {
       execute: (_ctx, actor) => {
         const snapshot = getUserScopedWorkspaceSnapshot(database, actor);
         const today = todayIsoDate();
+        const ledger = buildLedgerAggregate(snapshot.journalEntries);
         const liq = computeLiquiditySummary(
           snapshot.journalEntries,
           snapshot.invoices,
           snapshot.checks,
-          today
+          today,
+          ledger
         );
-        const pnl = computeProfitAndLoss(snapshot.journalEntries);
+        const pnl = computeProfitAndLoss(snapshot.journalEntries, ledger);
         const lowStockCount = snapshot.products.filter(
           (p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)
         ).length;

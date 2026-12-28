@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { revokeAllUserSessions } from '../auth.ts';
-import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { insertAuditLogRow, loadUserPolicyRow, prepareCached } from '../db.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -772,34 +772,36 @@ export function resolveEffectiveUserAuthorities(
   positions: Array<{ id: string; title: string; permissionRole: string }>;
 } {
   const today = todayIsoDate();
-  const rows = db
-    .prepare(
-      `SELECT p.id, p.title, p.permission_role, p.approval_limit_rial
+  const rows = prepareCached(
+    db,
+    `SELECT p.id, p.title, p.permission_role, p.approval_limit_rial
        FROM position_assignments pa
        JOIN org_positions p ON p.id = pa.position_id AND p.business_id = pa.business_id
        WHERE pa.business_id = ? AND pa.user_id = ? AND pa.active = 1 AND p.active = 1
          AND pa.effective_from_iso <= ?
          AND (pa.effective_to_iso IS NULL OR pa.effective_to_iso >= ?)`
-    )
-    .all(businessId, userId, today, today) as Array<{
+  ).all(businessId, userId, today, today) as Array<{
     id: string;
     title: string;
     permission_role: string;
     approval_limit_rial: number;
   }>;
 
-  const delegRows = db
-    .prepare(
-      `SELECT d.from_user_id, d.scope_role, d.max_amount_rial
+  // The delegator's user_policies.active flag is fetched in the same query (no per-delegation lookup).
+  // delegator_active is NULL when the delegator has no policy row (delegation still honored).
+  const delegRows = prepareCached(
+    db,
+    `SELECT d.from_user_id, d.scope_role, d.max_amount_rial, up.active AS delegator_active
        FROM permission_delegations d
        JOIN users fu ON fu.id = d.from_user_id AND fu.business_id = d.business_id
+       LEFT JOIN user_policies up ON up.user_id = d.from_user_id AND up.business_id = d.business_id
        WHERE d.business_id = ? AND d.to_user_id = ? AND d.active = 1
          AND d.starts_at_iso <= ? AND d.ends_at_iso >= ?`
-    )
-    .all(businessId, userId, today, today) as Array<{
+  ).all(businessId, userId, today, today) as Array<{
     from_user_id: string;
     scope_role: string;
     max_amount_rial: number;
+    delegator_active: number | null;
   }>;
 
   const roles = new Set<string>();
@@ -810,8 +812,7 @@ export function resolveEffectiveUserAuthorities(
   }
   for (const d of delegRows) {
     // Only honor delegation if the delegator account is still active
-    const delegatorPolicy = loadUserPolicyRow(db, businessId, d.from_user_id);
-    if (delegatorPolicy && !delegatorPolicy.active) continue;
+    if (d.delegator_active !== null && d.delegator_active !== 1) continue;
     roles.add(d.scope_role);
     if (d.max_amount_rial > maxLimit) maxLimit = d.max_amount_rial;
   }

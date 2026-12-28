@@ -3,7 +3,7 @@ import { getRequestContext } from '../services/requestContext.ts';
 
 /**
  * Ensures /api/* routes never return HTML error pages (such as Express's default 413 HTML
- * or Vite SPA fallback) when body parsing fails, payload exceeds 10MB, or a route throws.
+ * or Vite SPA fallback) when body parsing fails, payload exceeds the body limit, or a route throws.
  */
 export function apiNotFoundHandler(req: Request, res: Response, next: NextFunction): void {
   if (req.path.startsWith('/api/') || req.path === '/api') {
@@ -30,12 +30,16 @@ export function apiErrorHandler(
     statusCode?: number;
     code?: string;
     message?: string;
+    limit?: number;
   };
 
   if (errObj.type === 'entity.too.large' || errObj.status === 413 || errObj.statusCode === 413) {
+    // body-parser reports the limit that was actually exceeded (bytes); 16 MB is the largest we configure.
+    const limitBytes = typeof errObj.limit === 'number' && errObj.limit > 0 ? errObj.limit : 16 * 1024 * 1024;
+    const limitMb = Math.max(1, Math.round(limitBytes / (1024 * 1024)));
+    const limitMbFa = String(limitMb).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
     res.status(413).json({
-      error:
-        'حجم عکس یا فایل ارسالی بیش از حد مجاز سرور (۱۰ مگابایت) است. لطفاً تصویر را دوباره انتخاب کنید تا به‌صورت خودکار فشرده شود.',
+      error: `حجم عکس یا فایل ارسالی بیش از حد مجاز سرور (${limitMbFa} مگابایت) است. لطفاً تصویر را دوباره انتخاب کنید تا به‌صورت خودکار فشرده شود.`,
       code: 'PAYLOAD_TOO_LARGE',
       requestId,
     });

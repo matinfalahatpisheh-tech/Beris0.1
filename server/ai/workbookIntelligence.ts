@@ -127,6 +127,7 @@ const MAX_TOTAL_ROWS = 150_000;
 const MAX_POPULATED_CELLS = 1_500_000;
 const MAX_COLUMNS = 100;
 const MAX_AI_EVIDENCE_CHARS = 90_000;
+const WORKBOOK_AI_TOTAL_DEADLINE_MS = 90_000;
 
 function xmlDecode(value: string): string {
   return value
@@ -135,9 +136,16 @@ function xmlDecode(value: string): string {
     .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 }
+// One precompiled (non-global, stateless) regex per attribute name.
+const XML_ATTRIBUTE_REGEXES = new Map<string, RegExp>();
 function getXmlAttribute(attributes: string, name: string): string | null {
-  const escaped = name.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
-  const match = attributes.match(new RegExp('(?:^|\\s)' + escaped + '="([^"]*)"'));
+  let re = XML_ATTRIBUTE_REGEXES.get(name);
+  if (!re) {
+    const escaped = name.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+    re = new RegExp('(?:^|\\s)' + escaped + '="([^"]*)"');
+    XML_ATTRIBUTE_REGEXES.set(name, re);
+  }
+  const match = re.exec(attributes);
   return match ? xmlDecode(match[1]) : null;
 }
 function columnIndexFromReference(reference: string): number | null {
@@ -218,11 +226,18 @@ function safeXmlText(buffer: Buffer): string {
   if (/<!DOCTYPE|<!ENTITY/i.test(value)) throw new Error('تعریف XML خارجی در فایل Excel مجاز نیست.');
   return value;
 }
+const TEXT_NODE_RE = /<t\b[^>]*>([\s\S]*?)<\/t>/g;
+/** Concatenates decoded <t> nodes without building intermediate arrays. */
+function joinTextNodes(fragment: string): string {
+  let out = '';
+  for (const m of fragment.matchAll(TEXT_NODE_RE)) out += xmlDecode(m[1]);
+  return out;
+}
 function parseSharedStrings(xml: string | undefined): string[] {
   if (!xml) return [];
   const values: string[] = [];
   for (const item of xml.matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)) {
-    values.push([...item[1].matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) => xmlDecode(m[1])).join('').slice(0, 2_000));
+    values.push(joinTextNodes(item[1]).slice(0, 2_000));
     if (values.length > 500_000) throw new Error('فهرست متن‌های فایل Excel بیش از حد بزرگ است.');
   }
   return values;
@@ -261,19 +276,24 @@ function parseRelationshipTargets(xml: string): Map<string, string> {
   }
   return result;
 }
+const CELL_FORMULA_RE = /<f\b[^>]*>([\s\S]*?)<\/f>/;
+const CELL_EMPTY_FORMULA_RE = /<f\b[^>]*\/>/;
+const CELL_VALUE_RE = /<v\b[^>]*>([\s\S]*?)<\/v>/;
 function parseCellBody(body: string, type: string, strings: string[]): { value: string; formula: string; isError: boolean } {
-  const formulaMatch = body.match(/<f\b[^>]*>([\s\S]*?)<\/f>/);
-  const hasEmptyFormula = /<f\b[^>]*\/>/.test(body);
+  // Every pattern below needs a literal "<f" / "<v" (most cells have no formula): skip the regex otherwise.
+  const hasFormulaTag = body.includes('<f');
+  const formulaMatch = hasFormulaTag ? CELL_FORMULA_RE.exec(body) : null;
+  const hasEmptyFormula = hasFormulaTag && CELL_EMPTY_FORMULA_RE.test(body);
   const formula = formulaMatch
     ? xmlDecode(formulaMatch[1]).replace(/"(?:""|[^"])*"/g, '"[literal]"').slice(0, 600)
     : hasEmptyFormula ? '[formula]' : '';
-  const valueNode = body.match(/<v\b[^>]*>([\s\S]*?)<\/v>/)?.[1];
+  const valueNode = body.includes('<v') ? CELL_VALUE_RE.exec(body)?.[1] : undefined;
   let value = valueNode === undefined ? '' : xmlDecode(valueNode);
   if (type === 's' && value !== '') {
     const index = Number(value);
     value = Number.isSafeInteger(index) && index >= 0 && index < strings.length ? strings[index] : '';
   } else if (type === 'inlineStr') {
-    value = [...body.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) => xmlDecode(m[1])).join('');
+    value = joinTextNodes(body);
   } else if (type === 'b') {
     value = value === '1' ? 'TRUE' : value === '0' ? 'FALSE' : value;
   }
@@ -522,9 +542,10 @@ export function extractWorkbookEvidence(buffer: Buffer, fileName: string): Workb
   for (const sheet of metadata.sheets) {
     const target = relations.get(sheet.relationshipId);
     if (!target) { warnings.add('مسیر شیت «' + sheet.name + '» در فایل پیدا نشد.'); continue; }
-    const xml = getTextEntry(target);
+    let xml = getTextEntry(target);
     if (!xml) { warnings.add('محتوای شیت «' + sheet.name + '» قابل‌خواندن نبود.'); continue; }
     const evidence = buildSheetEvidence(sheet.name, sheet.visibility, xml, sharedStrings);
+    xml = undefined; // release the (potentially tens of MB) sheet XML before the next sheet is read
     totalRows += evidence.estimatedDataRows;
     if (totalRows > MAX_TOTAL_ROWS) throw new Error('تعداد کل ردیف‌ها از سقف پردازش امن بیشتر است.');
     formulaCount += evidence.formulaCount;
@@ -763,7 +784,13 @@ export async function analyzeWorkbookWithAi(buffer: Buffer, fileName: string): P
   try {
     const client = createGeminiClient(apiKey);
     let lastError: unknown, selectedModel = AI_MODELS.agent, outputText = '';
+    const deadlineAt = Date.now() + WORKBOOK_AI_TOTAL_DEADLINE_MS;
     for (const modelId of [AI_MODELS.agent, AI_MODELS.fastMultimodal]) {
+      const remainingMs = deadlineAt - Date.now();
+      if (remainingMs <= 0) {
+        lastError = lastError ?? new Error('WORKBOOK_ANALYSIS_DEADLINE_EXCEEDED');
+        break;
+      }
       selectedModel = modelId;
       try {
         const interaction = await runWithAiTimeout(client.interactions.create({
@@ -773,7 +800,7 @@ export async function analyzeWorkbookWithAi(buffer: Buffer, fileName: string): P
           generation_config: { thinking_level: 'low' },
           response_format: { type: 'text', mime_type: 'application/json', schema },
           store: false,
-        }), 60_000, 'WORKBOOK_ANALYSIS_TIMEOUT_' + modelId);
+        }), Math.min(60_000, remainingMs), 'WORKBOOK_ANALYSIS_TIMEOUT_' + modelId);
         outputText = (interaction as { output_text?: string }).output_text ?? '';
         if (outputText.trim()) break;
         lastError = new Error('پاسخ خالی از مدل تحلیل Workbook دریافت شد.');

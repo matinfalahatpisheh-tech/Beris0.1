@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import {
   computeInvoiceTotals,
   generateJournalForCheckReceipt,
@@ -41,6 +41,7 @@ import {
 } from '../src/engine/policies.ts';
 import { hashPassword, setSessionDatabase } from './auth.ts';
 import { getRequestContext } from './services/requestContext.ts';
+import { runInTransaction } from './services/transaction.ts';
 
 import { runMigrations } from './migrations.ts';
 import {
@@ -56,6 +57,26 @@ if (!fs.existsSync(DATA_DIR)) {
 
 const DB_PATH = path.join(DATA_DIR, 'business.db');
 export const db = new DatabaseSync(DB_PATH);
+
+const statementCache = new WeakMap<DatabaseSync, Map<string, StatementSync>>();
+
+/**
+ * node:sqlite has no statement cache. Use this for STATIC SQL text on hot paths
+ * (never for SQL assembled from dynamic fragments). Cached per database handle.
+ */
+export function prepareCached(targetDb: DatabaseSync, sql: string): StatementSync {
+  let perDb = statementCache.get(targetDb);
+  if (!perDb) {
+    perDb = new Map();
+    statementCache.set(targetDb, perDb);
+  }
+  let stmt = perDb.get(sql);
+  if (!stmt) {
+    stmt = targetDb.prepare(sql);
+    perDb.set(sql, stmt);
+  }
+  return stmt;
+}
 
 export function ensureOpeningValuationLayers(targetDb: DatabaseSync): void {
   const existingProducts = targetDb
@@ -74,23 +95,29 @@ export function ensureOpeningValuationLayers(targetDb: DatabaseSync): void {
   const nowIso = new Date().toISOString();
   const todayDate = todayIsoDate();
 
-  for (const p of existingProducts) {
-    if (!hasLayerStmt.get(p.business_id, p.id)) {
-      insertLayerStmt.run(
-        `svl_open_${p.id}`,
-        p.business_id,
-        p.id,
-        Math.max(0, p.cost_price_rial),
-        p.stock_qty,
-        p.stock_qty,
-        todayDate,
-        nowIso
-      );
+  runInTransaction(targetDb, () => {
+    for (const p of existingProducts) {
+      if (!hasLayerStmt.get(p.business_id, p.id)) {
+        insertLayerStmt.run(
+          `svl_open_${p.id}`,
+          p.business_id,
+          p.id,
+          Math.max(0, p.cost_price_rial),
+          p.stock_qty,
+          p.stock_qty,
+          todayDate,
+          nowIso
+        );
+      }
     }
-  }
+  });
 }
 
 export function ensureDefaultPoliciesAndPods(targetDb: DatabaseSync, onlyBusinessId?: string): void {
+  runInTransaction(targetDb, () => ensureDefaultPoliciesAndPodsInner(targetDb, onlyBusinessId));
+}
+
+function ensureDefaultPoliciesAndPodsInner(targetDb: DatabaseSync, onlyBusinessId?: string): void {
   const bizRows = (
     onlyBusinessId
       ? targetDb.prepare('SELECT id FROM businesses WHERE id = ?').all(onlyBusinessId)
@@ -109,13 +136,19 @@ export function ensureDefaultPoliciesAndPods(targetDb: DatabaseSync, onlyBusines
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
+  const selectWarehouses = targetDb.prepare('SELECT id FROM warehouses WHERE business_id = ?');
+  const selectUsers = targetDb.prepare('SELECT id, name, role FROM users WHERE business_id = ?');
+  const countPods = targetDb.prepare('SELECT COUNT(*) as c FROM work_pods WHERE business_id = ?');
+  const insertPod = targetDb.prepare(
+    `INSERT OR IGNORE INTO work_pods (
+      id, business_id, name_fa, member_user_ids_json, allowed_kinds_json,
+      auto_draft_for_target_role, pinned_notes_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`
+  );
+
   for (const biz of bizRows) {
-    const whIds = (
-      targetDb.prepare('SELECT id FROM warehouses WHERE business_id = ?').all(biz.id) as Array<{ id: string }>
-    ).map((w) => w.id);
-    const users = targetDb
-      .prepare('SELECT id, name, role FROM users WHERE business_id = ?')
-      .all(biz.id) as Array<{ id: string; name: string; role: UserRole }>;
+    const whIds = (selectWarehouses.all(biz.id) as Array<{ id: string }>).map((w) => w.id);
+    const users = selectUsers.all(biz.id) as Array<{ id: string; name: string; role: UserRole }>;
 
     for (const u of users) {
       const def = createDefaultUserPolicy(u, whIds);
@@ -137,9 +170,7 @@ export function ensureDefaultPoliciesAndPods(targetDb: DatabaseSync, onlyBusines
       );
     }
 
-    const podCount = (
-      targetDb.prepare('SELECT COUNT(*) as c FROM work_pods WHERE business_id = ?').get(biz.id) as { c: number }
-    ).c;
+    const podCount = (countPods.get(biz.id) as { c: number }).c;
 
     if (podCount === 0) {
       const podSupplyId = `pod_supply_${biz.id}`;
@@ -152,14 +183,7 @@ export function ensureDefaultPoliciesAndPods(targetDb: DatabaseSync, onlyBusines
       const supplyMembers = Array.from(new Set([buyerUser?.id, whUser?.id, users[0]?.id].filter(Boolean) as string[]));
       const salesMembers = Array.from(new Set([salesUser?.id, accUser?.id, users[0]?.id].filter(Boolean) as string[]));
 
-      targetDb
-        .prepare(
-          `INSERT OR IGNORE INTO work_pods (
-            id, business_id, name_fa, member_user_ids_json, allowed_kinds_json,
-            auto_draft_for_target_role, pinned_notes_json, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`
-        )
-        .run(
+      insertPod.run(
           podSupplyId,
           biz.id,
           'تامین ↔ انبار',
@@ -170,14 +194,7 @@ export function ensureDefaultPoliciesAndPods(targetDb: DatabaseSync, onlyBusines
           nowIso
         );
 
-      targetDb
-        .prepare(
-          `INSERT OR IGNORE INTO work_pods (
-            id, business_id, name_fa, member_user_ids_json, allowed_kinds_json,
-            auto_draft_for_target_role, pinned_notes_json, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`
-        )
-        .run(
+      insertPod.run(
           podSalesId,
           biz.id,
           'فروش ↔ حسابداری',
@@ -260,8 +277,7 @@ export function loadUserPolicyRow(
   businessId: string,
   userId: string
 ): UserPolicy | null {
-  const r = targetDb
-    .prepare('SELECT * FROM user_policies WHERE business_id = ? AND user_id = ?')
+  const r = prepareCached(targetDb, 'SELECT * FROM user_policies WHERE business_id = ? AND user_id = ?')
     .get(businessId, userId) as
     | {
         user_id: string;
@@ -1083,7 +1099,7 @@ function seedInitialData(): void {
 }
 
 export function getBusinessById(businessId: string): (Business & { demoUnlocked: boolean }) | null {
-  const row = db.prepare('SELECT * FROM businesses WHERE id = ?').get(businessId) as
+  const row = prepareCached(db, 'SELECT * FROM businesses WHERE id = ?').get(businessId) as
     | {
         id: string;
         name: string;
@@ -1109,7 +1125,7 @@ export function getBusinessById(businessId: string): (Business & { demoUnlocked:
 
 export function listAllBusinesses(): Array<Business & { demoUnlocked: boolean }> {
   const isProd = process.env.NODE_ENV === 'production';
-  const rows = db.prepare('SELECT * FROM businesses ORDER BY created_at ASC').all() as Array<{
+  const rows = prepareCached(db, 'SELECT * FROM businesses ORDER BY created_at ASC').all() as Array<{
     id: string;
     name: string;
     trade_segment: string;
@@ -1130,8 +1146,7 @@ export function listAllBusinesses(): Array<Business & { demoUnlocked: boolean }>
 }
 
 export function listBusinessUsers(businessId: string): UserAccount[] {
-  const rows = db
-    .prepare('SELECT id, business_id, name, phone_or_email, role, created_at FROM users WHERE business_id = ?')
+  const rows = prepareCached(db, 'SELECT id, business_id, name, phone_or_email, role, created_at FROM users WHERE business_id = ?')
     .all(businessId) as Array<{
     id: string;
     business_id: string;
@@ -1198,13 +1213,14 @@ export function appendAuditLog(entry: Omit<AuditLogEntry, 'id' | 'timestampIso'>
 
 export function getWorkspaceSnapshot(
   businessId: string,
-  currentUser?: { id: string; role: UserRole }
+  currentUser?: { id: string; role: UserRole },
+  options: { includeAllBusinesses?: boolean } = {}
 ) {
   const business = getBusinessById(businessId);
   if (!business) return null;
 
   const parties = (
-    db.prepare('SELECT * FROM parties WHERE business_id = ? ORDER BY name ASC').all(businessId) as Array<{
+    prepareCached(db, 'SELECT * FROM parties WHERE business_id = ? ORDER BY name ASC').all(businessId) as Array<{
       id: string;
       business_id: string;
       name: string;
@@ -1268,7 +1284,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const products = (
-    db.prepare('SELECT * FROM products WHERE business_id = ? ORDER BY name ASC').all(businessId) as Array<{
+    prepareCached(db, 'SELECT * FROM products WHERE business_id = ? ORDER BY name ASC').all(businessId) as Array<{
       id: string;
       business_id: string;
       sku: string;
@@ -1348,8 +1364,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const productSuppliers = (
-    db
-      .prepare('SELECT * FROM product_suppliers WHERE business_id = ? ORDER BY is_primary DESC, updated_at DESC')
+    prepareCached(db, 'SELECT * FROM product_suppliers WHERE business_id = ? ORDER BY is_primary DESC, updated_at DESC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1384,8 +1399,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const partyActivities = (
-    db
-      .prepare('SELECT * FROM party_activities WHERE business_id = ? ORDER BY date_iso DESC, created_at DESC LIMIT 250')
+    prepareCached(db, 'SELECT * FROM party_activities WHERE business_id = ? ORDER BY date_iso DESC, created_at DESC LIMIT 250')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1412,7 +1426,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const warehouses = (
-    db.prepare('SELECT * FROM warehouses WHERE business_id = ? ORDER BY is_default DESC, name ASC').all(businessId) as Array<{
+    prepareCached(db, 'SELECT * FROM warehouses WHERE business_id = ? ORDER BY is_default DESC, name ASC').all(businessId) as Array<{
       id: string;
       business_id: string;
       name: string;
@@ -1432,8 +1446,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const batches = (
-    db
-      .prepare('SELECT * FROM product_batches WHERE business_id = ? ORDER BY expiry_date_iso ASC')
+    prepareCached(db, 'SELECT * FROM product_batches WHERE business_id = ? ORDER BY expiry_date_iso ASC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1466,8 +1479,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const inventoryMovements = (
-    db
-      .prepare('SELECT * FROM inventory_movements WHERE business_id = ? ORDER BY created_at DESC LIMIT 250')
+    prepareCached(db, 'SELECT * FROM inventory_movements WHERE business_id = ? ORDER BY created_at DESC LIMIT 250')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1500,8 +1512,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const contracts = (
-    db
-      .prepare('SELECT * FROM institutional_contracts WHERE business_id = ? ORDER BY created_at DESC')
+    prepareCached(db, 'SELECT * FROM institutional_contracts WHERE business_id = ? ORDER BY created_at DESC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1532,8 +1543,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const invoices = (
-    db
-      .prepare('SELECT data_json, version, doc_kind FROM invoices WHERE business_id = ? ORDER BY issue_date_iso DESC, created_at DESC')
+    prepareCached(db, 'SELECT data_json, version, doc_kind FROM invoices WHERE business_id = ? ORDER BY issue_date_iso DESC, created_at DESC')
       .all(businessId) as Array<{ data_json: string; version?: number; doc_kind?: InvoiceRecord['docKind'] }>
   ).map((r) => {
     const parsed = JSON.parse(r.data_json) as InvoiceRecord;
@@ -1543,8 +1553,7 @@ export function getWorkspaceSnapshot(
   });
 
   const checks = (
-    db
-      .prepare('SELECT * FROM checks WHERE business_id = ? ORDER BY due_date_iso ASC')
+    prepareCached(db, 'SELECT * FROM checks WHERE business_id = ? ORDER BY due_date_iso ASC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1589,8 +1598,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const expenses = (
-    db
-      .prepare('SELECT * FROM expenses WHERE business_id = ? ORDER BY date_iso DESC, created_at DESC')
+    prepareCached(db, 'SELECT * FROM expenses WHERE business_id = ? ORDER BY date_iso DESC, created_at DESC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1617,8 +1625,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const journalEntries = (
-    db
-      .prepare('SELECT * FROM journal_entries WHERE business_id = ? ORDER BY date_iso DESC, created_at DESC')
+    prepareCached(db, 'SELECT * FROM journal_entries WHERE business_id = ? ORDER BY date_iso DESC, created_at DESC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1647,8 +1654,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const reviewQueue = (
-    db
-      .prepare('SELECT data_json, status, verified_fields_json FROM review_queue WHERE business_id = ? ORDER BY created_at DESC')
+    prepareCached(db, 'SELECT data_json, status, verified_fields_json FROM review_queue WHERE business_id = ? ORDER BY created_at DESC')
       .all(businessId) as Array<{
       data_json: string;
       status: OcrReviewItem['status'];
@@ -1669,8 +1675,7 @@ export function getWorkspaceSnapshot(
   });
 
   const auditLogs = (
-    db
-      .prepare('SELECT * FROM audit_logs WHERE business_id = ? ORDER BY timestamp_iso DESC LIMIT 120')
+    prepareCached(db, 'SELECT * FROM audit_logs WHERE business_id = ? ORDER BY timestamp_iso DESC LIMIT 120')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1707,8 +1712,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const messages = (
-    db
-      .prepare('SELECT * FROM messages WHERE business_id = ? ORDER BY created_at DESC')
+    prepareCached(db, 'SELECT * FROM messages WHERE business_id = ? ORDER BY created_at DESC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1729,8 +1733,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const aiMemories = (
-    db
-      .prepare('SELECT * FROM ai_memories WHERE business_id = ? ORDER BY updated_at DESC')
+    prepareCached(db, 'SELECT * FROM ai_memories WHERE business_id = ? ORDER BY updated_at DESC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1753,8 +1756,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const automations = (
-    db
-      .prepare('SELECT * FROM automations WHERE business_id = ? ORDER BY created_at DESC')
+    prepareCached(db, 'SELECT * FROM automations WHERE business_id = ? ORDER BY created_at DESC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1781,8 +1783,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const paymentPromises = (
-    db
-      .prepare('SELECT * FROM payment_promises WHERE business_id = ? ORDER BY promised_date_iso ASC, created_at DESC')
+    prepareCached(db, 'SELECT * FROM payment_promises WHERE business_id = ? ORDER BY promised_date_iso ASC, created_at DESC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1809,8 +1810,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const employees = (
-    db
-      .prepare('SELECT * FROM employees WHERE business_id = ? ORDER BY created_at DESC')
+    prepareCached(db, 'SELECT * FROM employees WHERE business_id = ? ORDER BY created_at DESC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1837,8 +1837,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const fixedAssets = (
-    db
-      .prepare('SELECT * FROM fixed_assets WHERE business_id = ? ORDER BY purchase_date_iso DESC, created_at DESC')
+    prepareCached(db, 'SELECT * FROM fixed_assets WHERE business_id = ? ORDER BY purchase_date_iso DESC, created_at DESC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1867,8 +1866,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const loans = (
-    db
-      .prepare('SELECT * FROM loans_obligations WHERE business_id = ? ORDER BY next_due_date_iso ASC')
+    prepareCached(db, 'SELECT * FROM loans_obligations WHERE business_id = ? ORDER BY next_due_date_iso ASC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1893,8 +1891,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const stockValuationLayers: StockValuationLayer[] = (
-    db
-      .prepare('SELECT * FROM stock_valuation_layers WHERE business_id = ? ORDER BY acquired_date_iso ASC, created_at ASC')
+    prepareCached(db, 'SELECT * FROM stock_valuation_layers WHERE business_id = ? ORDER BY acquired_date_iso ASC, created_at ASC')
       .all(businessId) as Array<{
       id: string;
       business_id: string;
@@ -1925,8 +1922,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const userPolicies: UserPolicy[] = (
-    db
-      .prepare('SELECT * FROM user_policies WHERE business_id = ? ORDER BY full_name ASC')
+    prepareCached(db, 'SELECT * FROM user_policies WHERE business_id = ? ORDER BY full_name ASC')
       .all(businessId) as Array<{
       user_id: string;
       full_name: string;
@@ -1959,8 +1955,7 @@ export function getWorkspaceSnapshot(
       r.role === 'admin' || r.role === 'hr' ? true : Number(r.can_access_payroll ?? 0) === 1,
   }));
 
-  const handoffRows = db
-    .prepare('SELECT * FROM pod_handoff_items WHERE business_id = ? ORDER BY updated_at DESC')
+  const handoffRows = prepareCached(db, 'SELECT * FROM pod_handoff_items WHERE business_id = ? ORDER BY updated_at DESC')
     .all(businessId) as Array<{
     id: string;
     pod_id: string;
@@ -1976,9 +1971,15 @@ export function getWorkspaceSnapshot(
     updated_at_jalali: string;
   }>;
 
+  const handoffRowsByPod = new Map<string, typeof handoffRows>();
+  for (const h of handoffRows) {
+    const list = handoffRowsByPod.get(h.pod_id);
+    if (list) list.push(h);
+    else handoffRowsByPod.set(h.pod_id, [h]);
+  }
+
   const workPods: WorkPod[] = (
-    db
-      .prepare('SELECT * FROM work_pods WHERE business_id = ? ORDER BY created_at ASC')
+    prepareCached(db, 'SELECT * FROM work_pods WHERE business_id = ? ORDER BY created_at ASC')
       .all(businessId) as Array<{
       id: string;
       name_fa: string;
@@ -1994,8 +1995,7 @@ export function getWorkspaceSnapshot(
     allowedKinds: JSON.parse(pod.allowed_kinds_json) as PodHandoffItem['kind'][],
     autoDraftForTargetRole: pod.auto_draft_for_target_role === 1,
     pinnedNotes: JSON.parse(pod.pinned_notes_json) as string[],
-    items: handoffRows
-      .filter((h) => h.pod_id === pod.id)
+    items: (handoffRowsByPod.get(pod.id) ?? [])
       .map((h) => ({
         id: h.id,
         podId: h.pod_id,
@@ -2013,8 +2013,7 @@ export function getWorkspaceSnapshot(
   }));
 
   const payrollRuns: PayrollRun[] = (
-    db
-      .prepare('SELECT * FROM payroll_runs WHERE business_id = ? ORDER BY created_at DESC')
+    prepareCached(db, 'SELECT * FROM payroll_runs WHERE business_id = ? ORDER BY created_at DESC')
       .all(businessId) as Array<{
       id: string;
       period_jalali: string;
@@ -2044,7 +2043,8 @@ export function getWorkspaceSnapshot(
 
   return {
     business,
-    businesses: listAllBusinesses(),
+    // Scoped callers never expose other tenants and pass includeAllBusinesses: false.
+    businesses: options.includeAllBusinesses === false ? [business] : listAllBusinesses(),
     users: listBusinessUsers(businessId),
     parties,
     partyActivities,

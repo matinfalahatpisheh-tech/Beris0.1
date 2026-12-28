@@ -232,9 +232,13 @@ export function stageOnboardingImportTx(
     const nowIso = new Date().toISOString();
     const sourceName = cleanText(params.sourceName, 180) || 'onboarding-import';
     const sourceFormat = cleanText(params.sourceFormat, 40) || 'normalized-json';
+    // Serialize each raw row once; the batch hash is built from the same pieces (identical to
+    // JSON.stringify({ kind, rows })) and the per-row insert reuses them.
+    const rawRowJson = params.rows.map((raw) => JSON.stringify(raw ?? null));
     const sourceHash = createHash('sha256')
-      .update(JSON.stringify({ kind: params.kind, rows: params.rows }))
+      .update(`{"kind":${JSON.stringify(params.kind)},"rows":[${rawRowJson.join(',')}]}`)
       .digest('hex');
+    const importResults = params.rows.map((raw, index) => normalizeImportRow(params.kind, raw, index + 1, batchId));
 
     const existingParties = params.kind === 'parties'
       ? (db.prepare('SELECT id, name, phone FROM parties WHERE business_id = ?').all(actor.businessId) as Array<{id:string;name:string;phone:string}>)
@@ -242,14 +246,26 @@ export function stageOnboardingImportTx(
     const existingProducts = params.kind === 'products'
       ? (db.prepare('SELECT id, name, sku FROM products WHERE business_id = ?').all(actor.businessId) as Array<{id:string;name:string;sku:string}>)
       : [];
-    const existingStatements = params.kind === 'bank_statements'
+    // Only statements inside the date range present in the input can be duplicates.
+    const statementDates = params.kind === 'bank_statements'
+      ? importResults.flatMap((r) => (r.normalized ? [(r.normalized as NormalizedBankStatementRow).txDateIso] : []))
+          .sort()
+      : [];
+    const existingStatements = statementDates.length > 0
       ? (db.prepare(
-          'SELECT id, bank_account_id, tx_date_iso, direction, amount_rial, reference_number FROM bank_statements WHERE business_id = ?'
-        ).all(actor.businessId) as Array<{
+          `SELECT id, bank_account_id, tx_date_iso, direction, amount_rial, reference_number
+           FROM bank_statements WHERE business_id = ? AND tx_date_iso >= ? AND tx_date_iso <= ?`
+        ).all(actor.businessId, statementDates[0], statementDates[statementDates.length - 1]) as Array<{
           id: string; bank_account_id: string; tx_date_iso: string; direction: 'in' | 'out';
           amount_rial: number; reference_number: string;
         }>)
       : [];
+    const activeBankAccountIds = params.kind === 'bank_statements'
+      ? new Set(
+          (db.prepare('SELECT id FROM bank_accounts WHERE business_id = ? AND active = 1')
+            .all(actor.businessId) as Array<{ id: string }>).map((a) => a.id)
+        )
+      : new Set<string>();
 
     const partyNames = new Map<string, string>();
     const partyPhones = new Map<string, string>();
@@ -316,7 +332,7 @@ export function stageOnboardingImportTx(
 
     params.rows.forEach((raw, index) => {
       const rowIndex = index + 1;
-      const result = normalizeImportRow(params.kind, raw, rowIndex, batchId);
+      const result = importResults[index];
       const normalized = result.normalized;
       let matchedEntityId: string | null = null;
       let status: ImportRowStatus = result.errors.length ? 'invalid' : 'ready';
@@ -350,10 +366,7 @@ export function stageOnboardingImportTx(
         }
       } else if (normalized && params.kind === 'bank_statements') {
         const statement = normalized as NormalizedBankStatementRow;
-        const account = db.prepare(
-          'SELECT id FROM bank_accounts WHERE id = ? AND business_id = ? AND active = 1'
-        ).get(statement.bankAccountId, actor.businessId) as { id: string } | undefined;
-        if (!account) {
+        if (!activeBankAccountIds.has(statement.bankAccountId)) {
           status = 'invalid';
           result.errors.push('حساب بانکی در این سازمان یافت نشد یا غیرفعال است.');
         } else {
@@ -379,7 +392,7 @@ export function stageOnboardingImportTx(
         batchId,
         rowIndex,
         `${sourceName}#${rowIndex}`,
-        JSON.stringify(raw ?? null),
+        rawRowJson[index],
         JSON.stringify(normalized),
         status,
         JSON.stringify(result.warnings),
@@ -653,10 +666,62 @@ export function commitOnboardingImportTx(
 
     let importedCount = 0;
     let reviewRequiredCount = 0;
+    let lateDuplicateCount = 0;
     const reviewRows: Array<{rowIndex:number;name:string;openingStockQty:number;reason:string[]}> = [];
+
+    // Re-check duplicates created between stage and commit; such rows are skipped, not fatal.
+    const partyNames = new Map<string, string>();
+    const partyPhones = new Map<string, string>();
+    const productNames = new Map<string, string>();
+    const productSkus = new Map<string, string>();
+    if (batch.entity_kind === 'parties') {
+      for (const p of db.prepare('SELECT id, name, phone FROM parties WHERE business_id = ?')
+        .all(actor.businessId) as Array<{ id: string; name: string; phone: string }>) {
+        partyNames.set(normalizePersianText(p.name), p.id);
+        const phone = normalizePhone(p.phone);
+        if (phone) partyPhones.set(phone, p.id);
+      }
+    } else if (batch.entity_kind === 'products') {
+      for (const p of db.prepare('SELECT id, name, sku FROM products WHERE business_id = ?')
+        .all(actor.businessId) as Array<{ id: string; name: string; sku: string }>) {
+        productNames.set(normalizePersianText(p.name), p.id);
+        const sku = cleanText(p.sku).toLowerCase();
+        if (sku) productSkus.set(sku, p.id);
+      }
+    }
+    const findStatement = db.prepare(
+      `SELECT id FROM bank_statements
+       WHERE business_id = ? AND bank_account_id = ? AND tx_date_iso = ? AND direction = ?
+         AND amount_rial = ? AND lower(trim(COALESCE(reference_number, ''))) = ? LIMIT 1`
+    );
+    const markDuplicate = db.prepare(
+      `UPDATE data_import_rows SET status = 'duplicate', matched_entity_id = ?, updated_at_iso = ?
+       WHERE id = ? AND business_id = ?`
+    );
 
     for (const row of rows) {
       const normalized = JSON.parse(row.normalized_json) as NormalizedImportRow;
+      let lateDuplicateId: string | undefined;
+      if (batch.entity_kind === 'parties') {
+        const party = normalized as NormalizedPartyRow;
+        lateDuplicateId = partyNames.get(normalizePersianText(party.name)) ??
+          (party.phone ? partyPhones.get(party.phone) : undefined);
+      } else if (batch.entity_kind === 'products') {
+        const product = normalized as NormalizedProductRow;
+        lateDuplicateId = productNames.get(normalizePersianText(product.name)) ??
+          productSkus.get(product.sku.toLowerCase());
+      } else {
+        const st = normalized as NormalizedBankStatementRow;
+        lateDuplicateId = (findStatement.get(
+          actor.businessId, st.bankAccountId, st.txDateIso, st.direction,
+          st.amountRial, st.referenceNumber.trim().toLowerCase()
+        ) as { id: string } | undefined)?.id;
+      }
+      if (lateDuplicateId) {
+        markDuplicate.run(lateDuplicateId, nowIso, row.id, actor.businessId);
+        lateDuplicateCount++;
+        continue;
+      }
       let targetId = '';
       let rowStatus: ImportRowStatus = 'imported';
       if (batch.entity_kind === 'parties') {
@@ -697,9 +762,13 @@ export function commitOnboardingImportTx(
     db.prepare(
       `UPDATE data_import_batches SET
         status = 'committed', imported_rows = ?, review_required_rows = ?,
+        ready_rows = MAX(0, ready_rows - ?), duplicate_rows = duplicate_rows + ?,
         committed_by_user_id = ?, committed_at_iso = ?, updated_at_iso = ?
        WHERE id = ? AND business_id = ? AND status = 'staged'`
-    ).run(importedCount, reviewRequiredCount, actor.userId, nowIso, nowIso, batchId, actor.businessId);
+    ).run(
+      importedCount, reviewRequiredCount, lateDuplicateCount, lateDuplicateCount,
+      actor.userId, nowIso, nowIso, batchId, actor.businessId
+    );
 
     insertAuditLogRow(db, {
       businessId: actor.businessId,
@@ -717,7 +786,7 @@ export function commitOnboardingImportTx(
       batchId,
       status: 'committed' as const,
       importedCount,
-      duplicatesSkipped: batch.duplicate_rows,
+      duplicatesSkipped: batch.duplicate_rows + lateDuplicateCount,
       invalidSkipped: batch.invalid_rows,
       reviewRequiredCount,
       reviewRows,

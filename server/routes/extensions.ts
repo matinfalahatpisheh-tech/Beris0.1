@@ -1,12 +1,13 @@
 import crypto from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 import type { Express } from 'express';
 import {
   ACCOUNT_NAMES,
   assertJournalBalanced,
   assertPeriodNotLocked,
+  buildLedgerAggregate,
   computeBalanceSheet,
   computeProfitAndLoss,
-  computeTrialBalance,
 } from '../../src/engine/accounting.ts';
 import {
   findExpiringBatches,
@@ -28,7 +29,9 @@ import type {
   JournalLine,
   LoanObligation,
   PaymentPromise,
+  Product,
   ProductBatch,
+  UserRole,
   Warehouse,
 } from '../../src/engine/types.ts';
 import {
@@ -39,12 +42,607 @@ import {
 import { isGeminiConfigured } from '../ai/config.ts';
 import { synthesizeBriefAudio } from '../ai/provider.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
-import { appendAuditLog, db, getBusinessById, getInternalBusinessSnapshot, insertAuditLogRow } from '../db.ts';
+import { appendAuditLog, db, getBusinessById, insertAuditLogRow } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
 import { convertDocumentToInvoiceTx, HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import { executeIdempotentMutation, runInTransaction } from '../services/transaction.ts';
 import { recordAutomationMissionTx } from '../services/workCenterService.ts';
 import { getUserScopedWorkspaceSnapshot } from '../services/workspaceScopeService.ts';
+
+type Actor = { userId: string; businessId: string; name: string; role: UserRole };
+
+// ---------------------------------------------------------------------------
+// Transactional helpers (exported so they can be tested against an in-memory database)
+// ---------------------------------------------------------------------------
+
+export function createBusinessMemoryTx(
+  database: DatabaseSync,
+  actor: Actor,
+  input: { title: string; content: string; scope: AiMemoryItem['scope'] }
+): AiMemoryItem {
+  const memory: AiMemoryItem = {
+    id: `mem_${crypto.randomUUID()}`,
+    businessId: actor.businessId,
+    scope: input.scope,
+    title: input.title,
+    content: input.content,
+    source: 'user',
+    createdBy: actor.userId,
+    updatedAt: new Date().toISOString(),
+  };
+  return runInTransaction(database, () => {
+    database
+      .prepare(
+        `INSERT INTO ai_memories (id, business_id, scope, title, content, source, created_by, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        memory.id,
+        memory.businessId,
+        memory.scope,
+        memory.title,
+        memory.content,
+        memory.source,
+        memory.createdBy,
+        memory.updatedAt
+      );
+    insertAuditLogRow(database, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'ثبت حافظه کسب‌وکار',
+      targetType: 'ai_memory',
+      targetId: memory.id,
+      summary: `افزودن حافظه: ${memory.title}`,
+    });
+    return memory;
+  });
+}
+
+function listBusinessWarehouses(database: DatabaseSync, businessId: string): Array<{ id: string; isDefault: boolean }> {
+  return (
+    database
+      .prepare('SELECT id, is_default FROM warehouses WHERE business_id = ? ORDER BY is_default DESC, created_at ASC, id ASC')
+      .all(businessId) as Array<{ id: string; is_default: number }>
+  ).map((w) => ({ id: w.id, isDefault: w.is_default === 1 }));
+}
+
+/**
+ * Stock of one product in one warehouse, from the movement ledger (same meaning as
+ * computeWarehouseStockMap). Stock that is not explained by any movement (legacy / opening stock
+ * kept only in products.stock_qty) is attributed to the default warehouse.
+ */
+function warehouseStockQty(
+  database: DatabaseSync,
+  businessId: string,
+  productId: string,
+  warehouseId: string,
+  defaultWarehouseId: string,
+  productStockQty: number
+): number {
+  const row = database
+    .prepare(
+      `SELECT COALESCE(SUM(qty_delta), 0) AS total,
+              COALESCE(SUM(CASE WHEN warehouse_id = ? THEN qty_delta ELSE 0 END), 0) AS wh
+       FROM inventory_movements WHERE business_id = ? AND product_id = ?`
+    )
+    .get(warehouseId, businessId, productId) as { total: number; wh: number };
+  const residual = warehouseId === defaultWarehouseId ? productStockQty - row.total : 0;
+  return row.wh + residual;
+}
+
+export function transferStockTx(
+  database: DatabaseSync,
+  actor: Actor,
+  input: { productId: string; fromWarehouseId: string; toWarehouseId: string; qty: number; notes?: string }
+): { ok: true; referenceId: string } {
+  const { productId, fromWarehouseId, toWarehouseId, qty } = input;
+  const notes = input.notes ?? '';
+  return runInTransaction(database, () => {
+    const prod = database
+      .prepare('SELECT id, name, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
+      .get(productId, actor.businessId) as
+      | { id: string; name: string; stock_qty: number; cost_price_rial: number }
+      | undefined;
+    if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
+
+    const warehouses = listBusinessWarehouses(database, actor.businessId);
+    if (!warehouses.some((w) => w.id === fromWarehouseId) || !warehouses.some((w) => w.id === toWarehouseId)) {
+      throw new HttpServiceError(404, 'انبار مبدأ یا مقصد در این کسب‌وکار یافت نشد.');
+    }
+    const defaultWhId = warehouses.find((w) => w.isDefault)?.id ?? warehouses[0].id;
+    const available = warehouseStockQty(database, actor.businessId, prod.id, fromWarehouseId, defaultWhId, prod.stock_qty);
+    if (available < input.qty) {
+      throw new HttpServiceError(400, `موجودی انبار مبدأ (${available}) برای انتقال ${input.qty} عدد کافی نیست.`);
+    }
+
+    const nowIso = new Date().toISOString();
+    const refId = `trf_${crypto.randomUUID()}`;
+    const insertMov = database.prepare(
+      `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
+       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 'transfer', ?, ?, ?, ?)`
+    );
+    insertMov.run(
+      `mov_out_${crypto.randomUUID()}`,
+      actor.businessId,
+      prod.id,
+      fromWarehouseId,
+      'transfer_out',
+      -qty,
+      prod.cost_price_rial,
+      refId,
+      `انتقال خروجی: ${notes}`,
+      actor.userId,
+      nowIso
+    );
+    insertMov.run(
+      `mov_in_${crypto.randomUUID()}`,
+      actor.businessId,
+      prod.id,
+      toWarehouseId,
+      'transfer_in',
+      qty,
+      prod.cost_price_rial,
+      refId,
+      `انتقال ورودی: ${notes}`,
+      actor.userId,
+      nowIso
+    );
+
+    const srcBatches = database
+      .prepare(
+        "SELECT id, qty_on_hand FROM product_batches WHERE business_id = ? AND product_id = ? AND warehouse_id = ? AND recall_status = 'active' AND qty_on_hand > 0 ORDER BY expiry_date_iso ASC"
+      )
+      .all(actor.businessId, prod.id, fromWarehouseId) as Array<{ id: string; qty_on_hand: number }>;
+    let rem = qty;
+    for (const b of srcBatches) {
+      if (rem <= 0) break;
+      const move = Math.min(rem, b.qty_on_hand);
+      if (move === b.qty_on_hand) {
+        database
+          .prepare('UPDATE product_batches SET warehouse_id = ? WHERE id = ? AND business_id = ?')
+          .run(toWarehouseId, b.id, actor.businessId);
+      } else {
+        database
+          .prepare('UPDATE product_batches SET qty_on_hand = qty_on_hand - ? WHERE id = ? AND business_id = ?')
+          .run(move, b.id, actor.businessId);
+      }
+      rem -= move;
+    }
+
+    insertAuditLogRow(database, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'انتقال بین انبارها',
+      targetType: 'product',
+      targetId: prod.id,
+      summary: `انتقال ${qty} عدد ${prod.name}`,
+    });
+    return { ok: true as const, referenceId: refId };
+  });
+}
+
+export function recallBatchTx(
+  database: DatabaseSync,
+  actor: Actor,
+  batchId: string,
+  nextStatus: 'active' | 'quarantined' | 'recalled',
+  reason: string
+) {
+  return runInTransaction(database, () => {
+    const row = database
+      .prepare('SELECT * FROM product_batches WHERE id = ? AND business_id = ?')
+      .get(batchId, actor.businessId) as
+      | {
+          id: string;
+          business_id: string;
+          product_id: string;
+          warehouse_id: string;
+          lot_number: string;
+          mfg_date_iso: string;
+          expiry_date_iso: string;
+          qty_on_hand: number;
+          cost_price_rial: number;
+          supplier_id: string | null;
+          created_at: string;
+        }
+      | undefined;
+    if (!row) throw new HttpServiceError(404, 'بچ یافت نشد.');
+
+    database
+      .prepare('UPDATE product_batches SET recall_status = ?, recall_notes = ? WHERE id = ? AND business_id = ?')
+      .run(nextStatus, reason, row.id, actor.businessId);
+
+    const batch: ProductBatch = {
+      id: row.id,
+      businessId: row.business_id,
+      productId: row.product_id,
+      warehouseId: row.warehouse_id,
+      lotNumber: row.lot_number,
+      mfgDateIso: row.mfg_date_iso,
+      expiryDateIso: row.expiry_date_iso,
+      qtyOnHand: row.qty_on_hand,
+      costPriceRial: row.cost_price_rial,
+      supplierId: row.supplier_id ?? undefined,
+      recallStatus: nextStatus,
+      recallNotes: reason,
+      createdAt: row.created_at,
+    };
+
+    // Only invoices whose JSON mentions this batch id or lot number can have matching allocations.
+    const invoiceRows = database
+      .prepare(
+        'SELECT data_json FROM invoices WHERE business_id = ? AND (INSTR(data_json, ?) > 0 OR INSTR(data_json, ?) > 0)'
+      )
+      .all(actor.businessId, JSON.stringify(row.id), JSON.stringify(row.lot_number)) as Array<{ data_json: string }>;
+    const invoices = invoiceRows.map((r) => JSON.parse(r.data_json) as InvoiceRecord);
+    const productRow = database
+      .prepare('SELECT id, name FROM products WHERE id = ? AND business_id = ?')
+      .get(row.product_id, actor.businessId) as { id: string; name: string } | undefined;
+    const trace = traceBatchRecallImpact(batch, productRow ? ([productRow] as unknown as Product[]) : [], invoices);
+
+    insertAuditLogRow(database, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'فراخوان / قرنطینه بچ',
+      targetType: 'batch',
+      targetId: batch.id,
+      summary: `تغییر وضعیت لات ${batch.lotNumber} به ${nextStatus} (${trace.affectedInvoices.length} فاکتور متأثر)`,
+    });
+    return { batch, trace };
+  });
+}
+
+export function stocktakeTx(
+  database: DatabaseSync,
+  actor: Actor,
+  input: { warehouseId?: unknown; counts: unknown[]; notes: string }
+): { updatedItems: Array<{ productId: string; name: string; oldQty: number; countedQty: number; delta: number }> } {
+  const rows = input.counts.map((raw) => {
+    const row = (raw ?? {}) as { productId?: unknown; countedQty?: unknown };
+    const productId = String(row.productId || '');
+    const countedQty = Number(row.countedQty);
+    if (!productId || row.countedQty === null || row.countedQty === '' || !Number.isSafeInteger(countedQty) || countedQty < 0) {
+      throw new HttpServiceError(400, 'تعداد شمارش‌شده باید عدد صحیح نامنفی باشد.');
+    }
+    return { productId, countedQty };
+  });
+
+  return runInTransaction(database, () => {
+    const warehouses = listBusinessWarehouses(database, actor.businessId);
+    const multiWarehouse = warehouses.length > 1;
+    const requestedId = input.warehouseId ? String(input.warehouseId) : '';
+    const defaultWhId = warehouses.find((w) => w.isDefault)?.id ?? warehouses[0]?.id ?? 'wh_default';
+    let targetWhId: string;
+    if (multiWarehouse) {
+      if (!requestedId || !warehouses.some((w) => w.id === requestedId)) {
+        throw new HttpServiceError(400, 'در کسب‌وکار با چند انبار، انتخاب انبارِ شمارش‌شده الزامی است.');
+      }
+      targetWhId = requestedId;
+    } else {
+      targetWhId = requestedId && warehouses.some((w) => w.id === requestedId) ? requestedId : defaultWhId;
+    }
+
+    const nowIso = new Date().toISOString();
+    const stocktakeId = `stk_${crypto.randomUUID()}`;
+    const updatedItems: Array<{ productId: string; name: string; oldQty: number; countedQty: number; delta: number }> = [];
+    for (const { productId, countedQty } of rows) {
+      const prod = database
+        .prepare('SELECT id, name, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
+        .get(productId, actor.businessId) as
+        | { id: string; name: string; stock_qty: number; cost_price_rial: number }
+        | undefined;
+      if (!prod) continue;
+
+      // With several warehouses the count is compared with (and adjusts) that warehouse only.
+      const oldQty = multiWarehouse
+        ? warehouseStockQty(database, actor.businessId, prod.id, targetWhId, defaultWhId, prod.stock_qty)
+        : prod.stock_qty;
+      const delta = countedQty - oldQty;
+      if (delta !== 0) {
+        if (multiWarehouse) {
+          database
+            .prepare('UPDATE products SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ? AND business_id = ?')
+            .run(delta, nowIso, prod.id, actor.businessId);
+        } else {
+          database
+            .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?')
+            .run(countedQty, nowIso, prod.id, actor.businessId);
+        }
+        database
+          .prepare(
+            `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
+             VALUES (?, ?, ?, ?, NULL, 'stocktake', ?, ?, 'stocktake', ?, ?, ?, ?)`
+          )
+          .run(
+            `mov_stk_${crypto.randomUUID()}`,
+            actor.businessId,
+            prod.id,
+            targetWhId,
+            delta,
+            prod.cost_price_rial,
+            stocktakeId,
+            `${input.notes.trim()} (از ${oldQty} به ${countedQty})`,
+            actor.userId,
+            nowIso
+          );
+      }
+      updatedItems.push({ productId: prod.id, name: prod.name, oldQty, countedQty, delta });
+    }
+
+    const changedCount = updatedItems.filter((i) => i.delta !== 0).length;
+    insertAuditLogRow(database, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'ثبت انبارگردانی (شمارش دوره‌ای)',
+      targetType: 'inventory',
+      targetId: targetWhId,
+      summary: `شمارش ${updatedItems.length} کالا (${changedCount} مورد مغایرت اصلاح شد)`,
+    });
+    return { updatedItems };
+  });
+}
+
+export function createManualJournalTx(
+  database: DatabaseSync,
+  actor: Actor,
+  input: { dateIso: string; description: string; lines: Array<Record<string, unknown>>; lockedUntilIso?: string | null }
+): JournalEntry {
+  assertPeriodNotLocked(input.dateIso, input.lockedUntilIso ?? null);
+  const partyExists = database.prepare('SELECT 1 FROM parties WHERE id = ? AND business_id = ?');
+  const cleanLines: JournalLine[] = input.lines.map((l) => {
+    const code = String(l.accountCode) as AccountCode;
+    if (!ACCOUNT_NAMES[code]) {
+      throw new Error(`کد حساب نامعتبر است: ${code}`);
+    }
+    const debitRial = Number(l.debitRial) || 0;
+    const creditRial = Number(l.creditRial) || 0;
+    if (!Number.isSafeInteger(debitRial) || !Number.isSafeInteger(creditRial) || debitRial < 0 || creditRial < 0) {
+      throw new Error('مبالغ بدهکار و بستانکار باید عدد صحیح نامنفی (ریال) باشند.');
+    }
+    if ((debitRial > 0 && creditRial > 0) || (debitRial === 0 && creditRial === 0)) {
+      throw new Error('هر ردیف سند باید فقط بدهکار یا فقط بستانکار غیرصفر باشد.');
+    }
+    const partyId = l.partyId ? String(l.partyId) : undefined;
+    if (partyId && !partyExists.get(partyId, actor.businessId)) {
+      throw new Error('طرف‌حساب انتخاب‌شده در این کسب‌وکار یافت نشد.');
+    }
+    return { accountCode: code, accountName: ACCOUNT_NAMES[code], partyId, debitRial, creditRial };
+  });
+  assertJournalBalanced(cleanLines);
+
+  const entry: JournalEntry = {
+    id: `jrn_man_${crypto.randomUUID()}`,
+    businessId: actor.businessId,
+    dateIso: input.dateIso,
+    referenceType: 'opening',
+    referenceId: `manual_${crypto.randomUUID()}`,
+    description: input.description,
+    lines: cleanLines,
+    createdBy: actor.userId,
+    createdAt: new Date().toISOString(),
+  };
+  const totalDebit = cleanLines.reduce((acc, l) => acc + l.debitRial, 0);
+
+  return runInTransaction(database, () => {
+    database
+      .prepare(
+        `INSERT INTO journal_entries (id, business_id, date_iso, reference_type, reference_id, description, lines_json, created_by, created_at, is_reversal, reverses_entry_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)`
+      )
+      .run(
+        entry.id,
+        entry.businessId,
+        entry.dateIso,
+        entry.referenceType,
+        entry.referenceId,
+        entry.description,
+        JSON.stringify(entry.lines),
+        entry.createdBy,
+        entry.createdAt
+      );
+    insertAuditLogRow(database, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'ثبت سند دستی تراز',
+      targetType: 'journal',
+      targetId: entry.id,
+      summary: `سند دستی «${entry.description}» به مبلغ ${formatToman(totalDebit)}`,
+    });
+    return entry;
+  });
+}
+
+export function mergePartiesTx(
+  database: DatabaseSync,
+  actor: Actor,
+  primary: { id: string; name: string },
+  duplicate: { id: string; name: string }
+): void {
+  const nowIso = new Date().toISOString();
+  runInTransaction(database, () => {
+    const invRows = database
+      .prepare('SELECT id, data_json FROM invoices WHERE business_id = ? AND party_id = ?')
+      .all(actor.businessId, duplicate.id) as Array<{ id: string; data_json: string }>;
+    const updateInvoice = database.prepare(
+      'UPDATE invoices SET party_id = ?, party_name = ?, data_json = ?, updated_at = ? WHERE id = ? AND business_id = ?'
+    );
+    for (const r of invRows) {
+      const inv = JSON.parse(r.data_json) as InvoiceRecord;
+      inv.partyId = primary.id;
+      inv.partyName = primary.name;
+      inv.updatedAt = nowIso;
+      updateInvoice.run(primary.id, primary.name, JSON.stringify(inv), nowIso, r.id, actor.businessId);
+    }
+
+    database
+      .prepare('UPDATE checks SET party_id = ?, party_name = ?, updated_at = ? WHERE business_id = ? AND party_id = ?')
+      .run(primary.id, primary.name, nowIso, actor.businessId, duplicate.id);
+    database
+      .prepare(
+        'UPDATE checks SET endorsed_to_party_id = ?, endorsed_to_party_name = ?, updated_at = ? WHERE business_id = ? AND endorsed_to_party_id = ?'
+      )
+      .run(primary.id, primary.name, nowIso, actor.businessId, duplicate.id);
+    database
+      .prepare('UPDATE messages SET party_id = ? WHERE business_id = ? AND party_id = ?')
+      .run(primary.id, actor.businessId, duplicate.id);
+    database
+      .prepare('UPDATE institutional_contracts SET party_id = ?, party_name = ? WHERE business_id = ? AND party_id = ?')
+      .run(primary.id, primary.name, actor.businessId, duplicate.id);
+    database
+      .prepare('UPDATE payment_promises SET party_id = ?, party_name = ? WHERE business_id = ? AND party_id = ?')
+      .run(primary.id, primary.name, actor.businessId, duplicate.id);
+
+    // Only entries whose lines mention the duplicate party id can change; filter in SQL.
+    const jRows = database
+      .prepare('SELECT id, lines_json FROM journal_entries WHERE business_id = ? AND INSTR(lines_json, ?) > 0')
+      .all(actor.businessId, JSON.stringify(duplicate.id)) as Array<{ id: string; lines_json: string }>;
+    const updateJournal = database.prepare('UPDATE journal_entries SET lines_json = ? WHERE id = ? AND business_id = ?');
+    for (const j of jRows) {
+      const lines = JSON.parse(j.lines_json) as JournalLine[];
+      let changed = false;
+      for (const line of lines) {
+        if (line.partyId === duplicate.id) {
+          line.partyId = primary.id;
+          changed = true;
+        }
+      }
+      if (changed) updateJournal.run(JSON.stringify(lines), j.id, actor.businessId);
+    }
+
+    database.prepare('DELETE FROM parties WHERE id = ? AND business_id = ?').run(duplicate.id, actor.businessId);
+
+    insertAuditLogRow(database, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'ادغام طرف‌حساب تکراری',
+      targetType: 'party',
+      targetId: primary.id,
+      summary: `ادغام «${duplicate.name}» در پرونده «${primary.name}» با انتقال کامل فاکتورها، چک‌ها و اسناد`,
+    });
+  });
+}
+
+// Same payroll detection as the scoped workspace snapshot (accountants without payroll access).
+const SHARED_PAYROLL_TEXT_RE = /حقوق|دستمزد|payroll|فیش\s*حقوق|مساعده|بیمه\s*تامین/i;
+function isPayrollJournalEntry(entry: JournalEntry): boolean {
+  if (SHARED_PAYROLL_TEXT_RE.test(entry.description)) return true;
+  if (entry.referenceId && entry.referenceId.startsWith('pr_')) return true;
+  return entry.lines.some((l) => l.accountCode === '6100' && /حقوق|دستمزد/.test(l.accountName));
+}
+
+export const SHARED_REPORT_MAX_JOURNALS = 500;
+const SHARED_REPORT_CACHE_MS = 30_000;
+const sharedReportCache = new Map<string, { expiresAt: number; payload: unknown }>();
+
+export function clearSharedAccountantReportCache(): void {
+  sharedReportCache.clear();
+}
+
+export function buildSharedAccountantReport(
+  database: DatabaseSync,
+  token: string,
+  share: { business_id: string; label: string; expires_at: string },
+  today: string,
+  nowMs: number = Date.now()
+): unknown | null {
+  const cached = sharedReportCache.get(token);
+  if (cached && cached.expiresAt > nowMs) return cached.payload;
+
+  const biz = database
+    .prepare('SELECT name, trade_segment FROM businesses WHERE id = ?')
+    .get(share.business_id) as { name: string; trade_segment: string } | undefined;
+  if (!biz) return null;
+
+  const entries = (
+    database
+      .prepare(
+        `SELECT id, business_id, date_iso, reference_type, reference_id, description, lines_json, created_by, created_at, is_reversal, reverses_entry_id
+         FROM journal_entries WHERE business_id = ? ORDER BY date_iso DESC, created_at DESC`
+      )
+      .all(share.business_id) as Array<{
+      id: string;
+      business_id: string;
+      date_iso: string;
+      reference_type: JournalEntry['referenceType'];
+      reference_id: string;
+      description: string;
+      lines_json: string;
+      created_by: string;
+      created_at: string;
+      is_reversal: number;
+      reverses_entry_id: string | null;
+    }>
+  )
+    .map(
+      (r): JournalEntry => ({
+        id: r.id,
+        businessId: r.business_id,
+        dateIso: r.date_iso,
+        referenceType: r.reference_type,
+        referenceId: r.reference_id,
+        description: r.description,
+        lines: JSON.parse(r.lines_json) as JournalLine[],
+        createdBy: r.created_by,
+        createdAt: r.created_at,
+        isReversal: r.is_reversal === 1,
+        reversesEntryId: r.reverses_entry_id ?? undefined,
+      })
+    )
+    // The external accountant has no payroll access: same exclusion as the scoped snapshot.
+    .filter((e) => !isPayrollJournalEntry(e));
+
+  const productRows = database
+    .prepare('SELECT stock_qty, cost_price_rial FROM products WHERE business_id = ?')
+    .all(share.business_id) as Array<{ stock_qty: number; cost_price_rial: number }>;
+  const products = productRows.map((p) => ({ stockQty: p.stock_qty, costPriceRial: p.cost_price_rial })) as unknown as Product[];
+
+  const ledger = buildLedgerAggregate(entries);
+  const bs = computeBalanceSheet(entries, products, today, ledger);
+  const payload = {
+    businessName: biz.name,
+    tradeSegment: biz.trade_segment,
+    shareLabel: share.label,
+    expiresAt: share.expires_at,
+    generatedAt: today,
+    trialBalance: ledger.trialBalance,
+    pnlSummary: computeProfitAndLoss(entries, ledger),
+    balanceSheetSummary: {
+      totalAssetsRial: bs.assets.totalAssetsRial,
+      totalLiabilitiesRial: bs.liabilities.totalLiabilitiesRial,
+      totalEquityRial: bs.equity.totalEquityRial,
+      balanced: bs.balanced,
+    },
+    journalsTotal: entries.length,
+    journalsTruncated: entries.length > SHARED_REPORT_MAX_JOURNALS,
+    journals: entries.slice(0, SHARED_REPORT_MAX_JOURNALS).map((j: JournalEntry) => ({
+      id: j.id,
+      dateIso: j.dateIso,
+      description: j.description,
+      isReversal: Boolean(j.isReversal),
+      lines: j.lines.map((l: JournalLine) => ({
+        accountCode: l.accountCode,
+        accountName: l.accountName,
+        debitRial: l.debitRial,
+        creditRial: l.creditRial,
+      })),
+    })),
+  };
+  if (sharedReportCache.size >= 200) sharedReportCache.clear();
+  sharedReportCache.set(token, { expiresAt: nowMs + SHARED_REPORT_CACHE_MS, payload });
+  return payload;
+}
 
 const aiAgentLimiter = createRateLimiter({
   windowMs: 60_000,
@@ -145,16 +743,23 @@ export function registerExtensionRoutes(app: Express): void {
       return;
     }
 
-    const result = await runBusinessAgent({
-      question: String(question),
-      history: Array.isArray(history) ? history : [],
-      snapshot,
-      session: { userId: s.userId, role: s.role },
-      providerMode: providerMode === 'local' ? 'local' : undefined,
-      lang: lang === 'en' ? 'en' : snapshot.business.settings.language ?? 'fa',
-    });
-
-    res.json({ agent: result });
+    // Express 4 does not catch async rejections: always answer, never leave the request hanging.
+    try {
+      const result = await runBusinessAgent({
+        question: String(question),
+        history: Array.isArray(history) ? history : [],
+        snapshot,
+        session: { userId: s.userId, role: s.role },
+        providerMode: providerMode === 'local' ? 'local' : undefined,
+        lang: lang === 'en' ? 'en' : snapshot.business.settings.language ?? 'fa',
+      });
+      res.json({ agent: result });
+    } catch (err) {
+      console.error('[ai-agent] request failed:', err instanceof Error ? err.name : 'Error');
+      if (!res.headersSent) {
+        res.status(500).json({ error: 'دستیار هوشمند موقتاً قادر به پاسخ نیست. لطفاً دوباره تلاش کنید.' });
+      }
+    }
   });
 
   // 3. Editable Tenant-Isolated Business Memory
@@ -175,43 +780,20 @@ export function registerExtensionRoutes(app: Express): void {
         ? (String(scope) as AiMemoryItem['scope'])
         : 'business';
 
-      const memory: AiMemoryItem = {
-        id: `mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        businessId: s.businessId,
-        scope: cleanScope,
-        title: String(title).trim().slice(0, 80),
-        content: String(content).trim().slice(0, 600),
-        source: 'user',
-        createdBy: s.userId,
-        updatedAt: new Date().toISOString(),
-      };
-
-      db.prepare(
-        `INSERT INTO ai_memories (id, business_id, scope, title, content, source, created_by, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        memory.id,
-        memory.businessId,
-        memory.scope,
-        memory.title,
-        memory.content,
-        memory.source,
-        memory.createdBy,
-        memory.updatedAt
-      );
-
-      appendAuditLog({
-        businessId: s.businessId,
-        userId: s.userId,
-        userName: s.name,
-        userRole: s.role,
-        action: 'ثبت حافظه کسب‌وکار',
-        targetType: 'ai_memory',
-        targetId: memory.id,
-        summary: `افزودن حافظه: ${memory.title}`,
-      });
-
-      res.json({ memory });
+      try {
+        const memory = createBusinessMemoryTx(
+          db,
+          { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+          {
+            title: String(title).trim().slice(0, 80),
+            content: String(content).trim().slice(0, 600),
+            scope: cleanScope,
+          }
+        );
+        res.json({ memory });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'خطا در ثبت حافظه.' });
+      }
     }
   );
 
@@ -295,7 +877,7 @@ export function registerExtensionRoutes(app: Express): void {
     }
   );
 
-  app.post('/api/automations/:id/run', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/automations/:id/run', requireAuth, requireRole(['owner', 'accountant']), (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const row = db
       .prepare('SELECT * FROM automations WHERE id = ? AND business_id = ?')
@@ -561,81 +1143,13 @@ export function registerExtensionRoutes(app: Express): void {
       }
 
       try {
-        const result = runInTransaction(db, () => {
-          const prod = db
-            .prepare('SELECT id, name, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
-            .get(String(productId), s.businessId) as { id: string; name: string; cost_price_rial: number } | undefined;
-          if (!prod) {
-            throw new HttpServiceError(404, 'کالا یافت نشد.');
-          }
-
-          const nowIso = new Date().toISOString();
-          const refId = `trf_${Date.now()}`;
-          const insertMov = db.prepare(
-            `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
-             VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 'transfer', ?, ?, ?, ?)`
-          );
-          insertMov.run(
-            `mov_out_${Date.now()}`,
-            s.businessId,
-            prod.id,
-            String(fromWarehouseId),
-            'transfer_out',
-            -qtyInt,
-            prod.cost_price_rial,
-            refId,
-            `انتقال خروجی: ${notes}`,
-            s.userId,
-            nowIso
-          );
-          insertMov.run(
-            `mov_in_${Date.now() + 1}`,
-            s.businessId,
-            prod.id,
-            String(toWarehouseId),
-            'transfer_in',
-            qtyInt,
-            prod.cost_price_rial,
-            refId,
-            `انتقال ورودی: ${notes}`,
-            s.userId,
-            nowIso
-          );
-
-          const srcBatches = db
-            .prepare(
-              "SELECT * FROM product_batches WHERE business_id = ? AND product_id = ? AND warehouse_id = ? AND recall_status = 'active' AND qty_on_hand > 0 ORDER BY expiry_date_iso ASC"
-            )
-            .all(s.businessId, prod.id, String(fromWarehouseId)) as Array<{
-            id: string;
-            qty_on_hand: number;
-          }>;
-          let rem = qtyInt;
-          for (const b of srcBatches) {
-            if (rem <= 0) break;
-            const move = Math.min(rem, b.qty_on_hand);
-            if (move === b.qty_on_hand) {
-              db.prepare('UPDATE product_batches SET warehouse_id = ? WHERE id = ?').run(String(toWarehouseId), b.id);
-            } else {
-              db.prepare('UPDATE product_batches SET qty_on_hand = qty_on_hand - ? WHERE id = ?').run(move, b.id);
-            }
-            rem -= move;
-          }
-
-          insertAuditLogRow(db, {
-            businessId: s.businessId,
-            userId: s.userId,
-            userName: s.name,
-            userRole: s.role,
-            action: 'انتقال بین انبارها',
-            targetType: 'product',
-            targetId: prod.id,
-            summary: `انتقال ${qtyInt} عدد ${prod.name}`,
-          });
-
-          return { ok: true, referenceId: refId };
+        const result = transferStockTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, {
+          productId: String(productId),
+          fromWarehouseId: String(fromWarehouseId),
+          toWarehouseId: String(toWarehouseId),
+          qty: qtyInt,
+          notes: String(notes),
         });
-
         res.json(result);
       } catch (err) {
         if (err instanceof HttpServiceError) {
@@ -655,34 +1169,15 @@ export function registerExtensionRoutes(app: Express): void {
       const s = req.session!;
       const { status = 'recalled', reason = 'فراخوان کیفی / قرنطینه' } = req.body ?? {};
       const nextStatus = status === 'active' || status === 'quarantined' ? status : 'recalled';
-
-      db.prepare('UPDATE product_batches SET recall_status = ?, recall_notes = ? WHERE id = ? AND business_id = ?').run(
-        nextStatus,
-        String(reason),
-        String(req.params.id),
-        s.businessId
-      );
-
-      const snapshot = getInternalBusinessSnapshot(s.businessId)!;
-      const batch = snapshot.batches.find((b) => b.id === String(req.params.id));
-      if (!batch) {
-        res.status(404).json({ error: 'بچ یافت نشد.' });
-        return;
+      try {
+        res.json(recallBatchTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, String(req.params.id), nextStatus, String(reason)));
+      } catch (err) {
+        if (err instanceof HttpServiceError) {
+          res.status(err.statusCode).json({ error: err.message });
+          return;
+        }
+        res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در ثبت فراخوان بچ.' });
       }
-      const trace = traceBatchRecallImpact(batch, snapshot.products, snapshot.invoices);
-
-      appendAuditLog({
-        businessId: s.businessId,
-        userId: s.userId,
-        userName: s.name,
-        userRole: s.role,
-        action: 'فراخوان / قرنطینه بچ',
-        targetType: 'batch',
-        targetId: batch.id,
-        summary: `تغییر وضعیت لات ${batch.lotNumber} به ${nextStatus} (${trace.affectedInvoices.length} فاکتور متأثر)`,
-      });
-
-      res.json({ batch, trace });
     }
   );
 
@@ -810,71 +1305,12 @@ export function registerExtensionRoutes(app: Express): void {
       }
 
       try {
-        assertPeriodNotLocked(String(dateIso), biz.settings.lockedUntilIso);
-        const cleanLines: JournalLine[] = lines.map((l: Record<string, unknown>) => {
-          const code = String(l.accountCode) as AccountCode;
-          if (!ACCOUNT_NAMES[code]) {
-            throw new Error(`کد حساب نامعتبر است: ${code}`);
-          }
-          const debitRial = Number(l.debitRial) || 0;
-          const creditRial = Number(l.creditRial) || 0;
-          if (!Number.isSafeInteger(debitRial) || !Number.isSafeInteger(creditRial) || debitRial < 0 || creditRial < 0) {
-            throw new Error('مبالغ بدهکار و بستانکار باید عدد صحیح نامنفی (ریال) باشند.');
-          }
-          if ((debitRial > 0 && creditRial > 0) || (debitRial === 0 && creditRial === 0)) {
-            throw new Error('هر ردیف سند باید فقط بدهکار یا فقط بستانکار غیرصفر باشد.');
-          }
-          return {
-            accountCode: code,
-            accountName: ACCOUNT_NAMES[code],
-            partyId: l.partyId ? String(l.partyId) : undefined,
-            debitRial,
-            creditRial,
-          };
-        });
-
-        assertJournalBalanced(cleanLines);
-
-        const nowIso = new Date().toISOString();
-        const entry: JournalEntry = {
-          id: `jrn_man_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-          businessId: s.businessId,
+        const entry = createManualJournalTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, {
           dateIso: String(dateIso),
-          referenceType: 'opening',
-          referenceId: `manual_${Date.now()}`,
           description: String(description).trim(),
-          lines: cleanLines,
-          createdBy: s.userId,
-          createdAt: nowIso,
-        };
-
-        db.prepare(
-          `INSERT INTO journal_entries (id, business_id, date_iso, reference_type, reference_id, description, lines_json, created_by, created_at, is_reversal, reverses_entry_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)`
-        ).run(
-          entry.id,
-          entry.businessId,
-          entry.dateIso,
-          entry.referenceType,
-          entry.referenceId,
-          entry.description,
-          JSON.stringify(entry.lines),
-          entry.createdBy,
-          entry.createdAt
-        );
-
-        const totalDebit = cleanLines.reduce((acc, l) => acc + l.debitRial, 0);
-        appendAuditLog({
-          businessId: s.businessId,
-          userId: s.userId,
-          userName: s.name,
-          userRole: s.role,
-          action: 'ثبت سند دستی تراز',
-          targetType: 'journal',
-          targetId: entry.id,
-          summary: `سند دستی «${entry.description}» به مبلغ ${formatToman(totalDebit)}`,
+          lines,
+          lockedUntilIso: biz.settings.lockedUntilIso,
         });
-
         res.json({ entry });
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در ثبت سند حسابداری.' });
@@ -997,85 +1433,16 @@ export function registerExtensionRoutes(app: Express): void {
         return;
       }
 
-      const snapshot = getInternalBusinessSnapshot(s.businessId);
-      if (!snapshot) {
-        res.status(404).json({ error: 'کسب‌وکار یافت نشد.' });
-        return;
-      }
-      const targetWhId =
-        warehouseId && snapshot.warehouses.some((w) => w.id === String(warehouseId))
-          ? String(warehouseId)
-          : snapshot.warehouses.find((w) => w.isDefault)?.id ?? snapshot.warehouses[0]?.id ?? 'wh_default';
-
-      const nowIso = new Date().toISOString();
-      const updatedItems: Array<{ productId: string; name: string; oldQty: number; countedQty: number; delta: number }> = [];
-
       try {
-        runInTransaction(db, () => {
-          for (const row of counts) {
-            const productId = String(row.productId || '');
-            const countedQty = Number(row.countedQty);
-            if (!productId || !Number.isSafeInteger(countedQty) || countedQty < 0) {
-              throw new Error('تعداد شمارش‌شده باید عدد صحیح نامنفی باشد.');
-            }
-            const prod = db
-              .prepare('SELECT id, name, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
-              .get(productId, s.businessId) as
-              | { id: string; name: string; stock_qty: number; cost_price_rial: number }
-              | undefined;
-            if (!prod) continue;
-
-            const delta = countedQty - prod.stock_qty;
-            if (delta !== 0) {
-              db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
-                countedQty,
-                nowIso,
-                prod.id,
-                s.businessId
-              );
-              db.prepare(
-                `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
-                 VALUES (?, ?, ?, ?, NULL, 'stocktake', ?, ?, 'stocktake', ?, ?, ?, ?)`
-              ).run(
-                `mov_stk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                s.businessId,
-                prod.id,
-                targetWhId,
-                delta,
-                prod.cost_price_rial,
-                `stk_${Date.now()}`,
-                `${String(notes).trim()} (از ${prod.stock_qty} به ${countedQty})`,
-                s.userId,
-                nowIso
-              );
-            }
-            updatedItems.push({
-              productId: prod.id,
-              name: prod.name,
-              oldQty: prod.stock_qty,
-              countedQty,
-              delta,
-            });
-          }
-        });
+        const { updatedItems } = stocktakeTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, { warehouseId, counts, notes: String(notes) });
+        res.json({ ok: true, updatedItems });
       } catch (err) {
+        if (err instanceof HttpServiceError) {
+          res.status(err.statusCode).json({ error: err.message });
+          return;
+        }
         res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در ثبت انبارگردانی.' });
-        return;
       }
-
-      const changedCount = updatedItems.filter((i) => i.delta !== 0).length;
-      appendAuditLog({
-        businessId: s.businessId,
-        userId: s.userId,
-        userName: s.name,
-        userRole: s.role,
-        action: 'ثبت انبارگردانی (شمارش دوره‌ای)',
-        targetType: 'inventory',
-        targetId: targetWhId,
-        summary: `شمارش ${updatedItems.length} کالا (${changedCount} مورد مغایرت اصلاح شد)`,
-      });
-
-      res.json({ ok: true, updatedItems });
     }
   );
 
@@ -1104,89 +1471,12 @@ export function registerExtensionRoutes(app: Express): void {
         return;
       }
 
-      const nowIso = new Date().toISOString();
       try {
-        runInTransaction(db, () => {
-          const invRows = db
-            .prepare('SELECT id, data_json FROM invoices WHERE business_id = ? AND party_id = ?')
-            .all(s.businessId, duplicate.id) as Array<{ id: string; data_json: string }>;
-          for (const r of invRows) {
-            const inv = JSON.parse(r.data_json) as InvoiceRecord;
-            inv.partyId = primary.id;
-            inv.partyName = primary.name;
-            inv.updatedAt = nowIso;
-            db.prepare('UPDATE invoices SET party_id = ?, party_name = ?, data_json = ?, updated_at = ? WHERE id = ?').run(
-              primary.id,
-              primary.name,
-              JSON.stringify(inv),
-              nowIso,
-              r.id
-            );
-          }
-
-          db.prepare('UPDATE checks SET party_id = ?, party_name = ?, updated_at = ? WHERE business_id = ? AND party_id = ?').run(
-            primary.id,
-            primary.name,
-            nowIso,
-            s.businessId,
-            duplicate.id
-          );
-          db.prepare(
-            'UPDATE checks SET endorsed_to_party_id = ?, endorsed_to_party_name = ?, updated_at = ? WHERE business_id = ? AND endorsed_to_party_id = ?'
-          ).run(primary.id, primary.name, nowIso, s.businessId, duplicate.id);
-
-          db.prepare('UPDATE messages SET party_id = ? WHERE business_id = ? AND party_id = ?').run(
-            primary.id,
-            s.businessId,
-            duplicate.id
-          );
-          db.prepare('UPDATE institutional_contracts SET party_id = ?, party_name = ? WHERE business_id = ? AND party_id = ?').run(
-            primary.id,
-            primary.name,
-            s.businessId,
-            duplicate.id
-          );
-          db.prepare('UPDATE payment_promises SET party_id = ?, party_name = ? WHERE business_id = ? AND party_id = ?').run(
-            primary.id,
-            primary.name,
-            s.businessId,
-            duplicate.id
-          );
-
-          const jRows = db
-            .prepare('SELECT id, lines_json FROM journal_entries WHERE business_id = ?')
-            .all(s.businessId) as Array<{ id: string; lines_json: string }>;
-          for (const j of jRows) {
-            const lines = JSON.parse(j.lines_json) as JournalLine[];
-            let changed = false;
-            for (const line of lines) {
-              if (line.partyId === duplicate.id) {
-                line.partyId = primary.id;
-                changed = true;
-              }
-            }
-            if (changed) {
-              db.prepare('UPDATE journal_entries SET lines_json = ? WHERE id = ?').run(JSON.stringify(lines), j.id);
-            }
-          }
-
-          db.prepare('DELETE FROM parties WHERE id = ? AND business_id = ?').run(duplicate.id, s.businessId);
-        });
+        mergePartiesTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, primary, duplicate);
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'خطا در ادغام طرف‌حساب.' });
         return;
       }
-
-      appendAuditLog({
-        businessId: s.businessId,
-        userId: s.userId,
-        userName: s.name,
-        userRole: s.role,
-        action: 'ادغام طرف‌حساب تکراری',
-        targetType: 'party',
-        targetId: primary.id,
-        summary: `ادغام «${duplicate.name}» در پرونده «${primary.name}» با انتقال کامل فاکتورها، چک‌ها و اسناد`,
-      });
 
       res.json({ ok: true, primaryPartyId: primary.id });
     }
@@ -1632,44 +1922,11 @@ export function registerExtensionRoutes(app: Express): void {
       return;
     }
 
-    const snapshot = getInternalBusinessSnapshot(share.business_id);
-    if (!snapshot) {
+    const payload = buildSharedAccountantReport(db, token, share, todayIsoDate());
+    if (!payload) {
       res.status(404).json({ error: 'کسب‌وکار یافت نشد.' });
       return;
     }
-
-    const today = todayIsoDate();
-    const trialBalance = computeTrialBalance(snapshot.journalEntries);
-    const pnlSummary = computeProfitAndLoss(snapshot.journalEntries);
-    const bs = computeBalanceSheet(snapshot.journalEntries, snapshot.products, today);
-    const balanceSheetSummary = {
-      totalAssetsRial: bs.assets.totalAssetsRial,
-      totalLiabilitiesRial: bs.liabilities.totalLiabilitiesRial,
-      totalEquityRial: bs.equity.totalEquityRial,
-      balanced: bs.balanced,
-    };
-
-    res.json({
-      businessName: snapshot.business.name,
-      tradeSegment: snapshot.business.tradeSegment,
-      shareLabel: share.label,
-      expiresAt: share.expires_at,
-      generatedAt: today,
-      trialBalance,
-      pnlSummary,
-      balanceSheetSummary,
-      journals: snapshot.journalEntries.map((j: JournalEntry) => ({
-        id: j.id,
-        dateIso: j.dateIso,
-        description: j.description,
-        isReversal: Boolean(j.isReversal),
-        lines: j.lines.map((l: JournalLine) => ({
-          accountCode: l.accountCode,
-          accountName: l.accountName,
-          debitRial: l.debitRial,
-          creditRial: l.creditRial,
-        })),
-      })),
-    });
+    res.json(payload);
   });
 }

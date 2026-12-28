@@ -31,16 +31,34 @@ export function toAsciiDigits(input: string): string {
   return input.replace(/[٠-٩۰-۹]/g, (ch) => ARABIC_DIGITS_MAP[ch] ?? ch);
 }
 
+/**
+ * Single-character substitutions of normalizePersianText, applied in ONE regex pass. Equivalent
+ * to the former chain of sequential replaces (Arabic/Persian digits -> ASCII, ZWNJ/ZWSP/NBSP ->
+ * space, Arabic yeh/alef maksura -> Persian yeh, Arabic kaf -> Persian kaf, teh marbuta -> heh,
+ * hamza-alef -> alef, waw-hamza -> waw, yeh-hamza -> Persian yeh, Arabic diacritics removed):
+ * no substitution output is the input of another substitution, so order does not matter.
+ * Verified against the sequential version in __tests__/perf_refactor_catalog_persian.test.ts.
+ */
+const NORMALIZE_CHAR_MAP: Record<string, string> = {
+  ...ARABIC_DIGITS_MAP,
+  '\u200c': ' ',
+  '\u200b': ' ',
+  '\u00a0': ' ',
+  '\u064a': '\u06cc',
+  '\u0649': '\u06cc',
+  '\u0643': '\u06a9',
+  '\u0629': '\u0647',
+  '\u0623': '\u0627',
+  '\u0625': '\u0627',
+  '\u0624': '\u0648',
+  '\u0626': '\u06cc',
+};
+// Characters not in the map (U+064B-U+065F, U+0670) are Arabic diacritics and are removed.
+const NORMALIZE_CHAR_RE = /[\u0660-\u0669\u06f0-\u06f9\u200c\u200b\u00a0\u064a\u0649\u0643\u0629\u0623\u0625\u0624\u0626\u064B-\u065F\u0670]/g;
+
 export function normalizePersianText(input: string): string {
-  return toAsciiDigits(input)
-    .replace(/[\u200c\u200b\u00a0]/g, ' ') // ZWNJ / NBSP to space for matching
-    .replace(/[يیى]/g, 'ی')
-    .replace(/[كک]/g, 'ک')
-    .replace(/[ةه]/g, 'ه')
-    .replace(/[أإ]/g, 'ا')
-    .replace(/ؤ/g, 'و')
-    .replace(/ئ/g, 'ی')
-    .replace(/[\u064B-\u065F\u0670]/g, '') // Arabic diacritics
+  return input
+    .replace(NORMALIZE_CHAR_RE, (ch) => NORMALIZE_CHAR_MAP[ch] ?? '')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
@@ -50,12 +68,24 @@ export function normalizePersianTight(input: string): string {
   return normalizePersianText(input).replace(/\s+/g, '');
 }
 
-export function persianMatch(haystack: string, needle: string): boolean {
+/**
+ * Returns a predicate equivalent to `(haystack) => persianMatch(haystack, needle)`, with the
+ * needle normalised once. Use it when filtering a list with the same search text.
+ */
+export function createPersianMatcher(needle: string): (haystack: string) => boolean {
   const normNeedle = normalizePersianText(needle);
-  if (!normNeedle) return true;
-  const normHaystack = normalizePersianText(haystack);
-  if (normHaystack.includes(normNeedle)) return true;
-  return normalizePersianTight(haystack).includes(normalizePersianTight(needle));
+  if (!normNeedle) return () => true;
+  const tightNeedle = normNeedle.replace(/\s+/g, '');
+  return (haystack: string) => {
+    const normHaystack = normalizePersianText(haystack);
+    if (normHaystack.includes(normNeedle)) return true;
+    // normalizePersianTight(x) === normalizePersianText(x) without whitespace
+    return normHaystack.replace(/\s+/g, '').includes(tightNeedle);
+  };
+}
+
+export function persianMatch(haystack: string, needle: string): boolean {
+  return createPersianMatcher(needle)(haystack);
 }
 
 export function formatNumberFa(value: number): string {

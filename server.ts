@@ -1,8 +1,8 @@
 import 'dotenv/config';
 import { createHash, randomUUID } from 'node:crypto';
-import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import compression from 'compression';
 import express from 'express';
 import {
   assertPeriodNotLocked,
@@ -63,7 +63,6 @@ import {
   db,
   ensureDefaultPoliciesAndPods,
   getBusinessById,
-  getInternalBusinessSnapshot,
   initDatabase,
   insertAuditLogRow,
   listAllBusinesses,
@@ -141,8 +140,27 @@ const aiRateLimiter = createRateLimiter({
 });
 
 const app = express();
-// XLSX base64 uploads need room for the original file plus base64 expansion.
-app.use(express.json({ limit: '16mb' }));
+app.use(compression());
+// Most JSON bodies are small. Only routes that accept base64 files/images/audio or bulk rows
+// (XLSX base64 needs the original file plus base64 expansion) get the 16 MB limit.
+const LARGE_BODY_PATH_PREFIXES = [
+  '/api/onboarding/import',
+  '/api/ai/transcribe-command',
+  '/api/ai/historical-documents',
+  '/api/ai/ocr-invoice',
+  '/api/ai/ocr-check',
+  '/api/ai/workbooks',
+  '/api/enterprise/treasury/statements',
+  '/api/products',
+];
+const defaultJsonParser = express.json({ limit: '1mb' });
+const largeJsonParser = express.json({ limit: '16mb' });
+app.use((req, res, next) => {
+  const isLarge = LARGE_BODY_PATH_PREFIXES.some(
+    (prefix) => req.path === prefix || req.path.startsWith(`${prefix}/`)
+  );
+  (isLarge ? largeJsonParser : defaultJsonParser)(req, res, next);
+});
 app.use(attachRequestContext);
 
 // Silence direct /favicon.ico requests with 204
@@ -1461,12 +1479,9 @@ app.post(
       return Number.isSafeInteger(n) && n >= 0 ? n : null;
     };
 
-    const countRow = db
-      .prepare('SELECT COUNT(*) as c FROM products WHERE business_id = ?')
-      .get(s.businessId) as { c: number };
-
     const id = `prd_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-    const finalSku = String(sku).trim() || `K-${101 + countRow.c}`;
+    const providedSku = String(sku).trim();
+    let finalSku = providedSku;
     const nowIso = new Date().toISOString();
 
     const cleanSpecs = Array.isArray(technicalSpecs)
@@ -1499,6 +1514,16 @@ app.post(
       : [];
 
     runInTransaction(db, () => {
+      if (!providedSku) {
+        // Default SKU is derived inside the transaction and probed until unused (deletions break COUNT-based numbering).
+        const countRow = db
+          .prepare('SELECT COUNT(*) as c FROM products WHERE business_id = ?')
+          .get(s.businessId) as { c: number };
+        const skuTaken = db.prepare('SELECT 1 FROM products WHERE business_id = ? AND sku = ? LIMIT 1');
+        let n = 101 + countRow.c;
+        while (skuTaken.get(s.businessId, `K-${n}`)) n += 1;
+        finalSku = `K-${n}`;
+      }
       db.prepare(
         `INSERT INTO products (
           id, business_id, sku, barcode, name, unit, purchase_unit, sale_unit, units_per_box, boxes_per_carton, packaging_type,
@@ -2822,8 +2847,27 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        immutable: true,
+        maxAge: '1y',
+        setHeaders: (res) => {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        },
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (path.basename(filePath) === 'index.html') {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

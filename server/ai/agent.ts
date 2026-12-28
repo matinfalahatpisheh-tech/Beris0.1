@@ -15,6 +15,8 @@ import {
 } from './applicationKnowledge.ts';
 import {
   analyzeSupplierPriceHistory,
+  buildLedgerAggregate,
+  type LedgerAggregate,
   computeBalanceSheet,
   computeCashFlowForecast,
   computeCashFlowStatement,
@@ -29,6 +31,7 @@ import { findExpiringBatches } from '../../src/engine/inventory.ts';
 import { addDaysIso, resolveRelativePersianDate, todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import {
+  createPersianMatcher,
   normalizePersianText,
   parsePersianSpokenQuantity,
   persianMatch,
@@ -47,7 +50,7 @@ import type {
 import type { WorkspaceSnapshot } from '../../src/types/workspace.ts';
 import { appendAuditLog, db } from '../db.ts';
 import {
-  listAiUserMemories,
+  listAllAiUserMemoriesForRanking,
   rankAiUserMemories,
   saveAiUserMemory,
 } from '../services/aiUserMemoryService.ts';
@@ -112,6 +115,19 @@ export interface MorningBriefing {
     expiringBatchesCount: number;
     lowStockCount: number;
   };
+}
+
+const ledgerCache = new WeakMap<object, LedgerAggregate>();
+
+/** One ledger aggregate per journal-entries array (the snapshot is immutable for a request). */
+function ledgerFor(snapshot: WorkspaceSnapshot): LedgerAggregate {
+  const key = snapshot.journalEntries as unknown as object;
+  let ledger = ledgerCache.get(key);
+  if (!ledger) {
+    ledger = buildLedgerAggregate(snapshot.journalEntries);
+    ledgerCache.set(key, ledger);
+  }
+  return ledger;
 }
 
 export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = todayIsoDate()): AnomalyAlert[] {
@@ -206,7 +222,8 @@ export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = tod
     snapshot.invoices,
     snapshot.checks,
     snapshot.journalEntries,
-    asOfIso
+    asOfIso,
+    ledgerFor(snapshot)
   );
   for (const b of balances) {
     if (b.netReceivableRial > 0 && b.maxOverdueDays >= 15) {
@@ -265,8 +282,9 @@ export function generateMorningBriefing(
   asOfIso = todayIsoDate(),
   lang: AppLanguage = 'fa'
 ): MorningBriefing {
-  const liquidity = computeLiquiditySummary(snapshot.journalEntries, snapshot.invoices, snapshot.checks, asOfIso);
-  const pnl = computeProfitAndLoss(snapshot.journalEntries);
+  const ledger = ledgerFor(snapshot);
+  const liquidity = computeLiquiditySummary(snapshot.journalEntries, snapshot.invoices, snapshot.checks, asOfIso, ledger);
+  const pnl = computeProfitAndLoss(snapshot.journalEntries, ledger);
   const anomalies = scanBusinessAnomalies(snapshot, asOfIso);
   const expiring = findExpiringBatches(snapshot.batches, snapshot.products, snapshot.warehouses, asOfIso, 45);
   const lowStockCount = snapshot.products.filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)).length;
@@ -351,10 +369,12 @@ function executeDeterministicTool(
         snapshot.invoices,
         snapshot.checks,
         snapshot.journalEntries,
-        today
+        today,
+        ledgerFor(snapshot)
       );
+      const partyMatches = createPersianMatcher(q);
       const filtered = q
-        ? balances.filter((b) => persianMatch(b.partyName, q))
+        ? balances.filter((b) => partyMatches(b.partyName))
         : balances.slice(0, 10);
       return {
         count: filtered.length,
@@ -377,7 +397,10 @@ function executeDeterministicTool(
       const q = String(args.query ?? '').trim();
       const onlyLowStock = Boolean(args.onlyLowStock);
       let items = snapshot.products;
-      if (q) items = items.filter((p) => persianMatch(p.name, q) || persianMatch(p.sku, q) || (p.brand && persianMatch(p.brand, q)));
+      if (q) {
+        const productMatches = createPersianMatcher(q);
+        items = items.filter((p) => productMatches(p.name) || productMatches(p.sku) || (p.brand && productMatches(p.brand)));
+      }
       if (onlyLowStock) items = items.filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold));
       const expiring = findExpiringBatches(snapshot.batches, snapshot.products, snapshot.warehouses, today, 60);
       return {
@@ -407,9 +430,10 @@ function executeDeterministicTool(
     case 'get_financial_snapshot': {
       if (!hasPermission('finance.reports.read')) return denied();
       const horizon = args.horizonDays === 60 || args.horizonDays === 90 ? args.horizonDays : 30;
-      const liquidity = computeLiquiditySummary(snapshot.journalEntries, snapshot.invoices, snapshot.checks, today);
-      const pnl = computeProfitAndLoss(snapshot.journalEntries);
-      const bs = computeBalanceSheet(snapshot.journalEntries, snapshot.products, today);
+      const ledger = ledgerFor(snapshot);
+      const liquidity = computeLiquiditySummary(snapshot.journalEntries, snapshot.invoices, snapshot.checks, today, ledger);
+      const pnl = computeProfitAndLoss(snapshot.journalEntries, ledger);
+      const bs = computeBalanceSheet(snapshot.journalEntries, snapshot.products, today, ledger);
       const cfStmt = computeCashFlowStatement(snapshot.journalEntries);
       const forecast = computeCashFlowForecast(
         snapshot.journalEntries,
@@ -418,7 +442,9 @@ function executeDeterministicTool(
         snapshot.parties,
         today,
         horizon,
-        'baseline'
+        'baseline',
+        undefined,
+        ledger
       );
       return {
         cashAndBankToman: Math.round(liquidity.totalLiquidRial / 10),
@@ -442,9 +468,10 @@ function executeDeterministicTool(
       if (!hasPermission('sales.customer.read', 'procurement.supplier.read', 'finance.journal.read', 'finance.reports.read')) return denied();
       const statusFilter = String(args.status ?? '').trim();
       const partyQuery = String(args.partyQuery ?? '').trim();
+      const invoicePartyMatches = createPersianMatcher(partyQuery);
       const filtered = snapshot.invoices.filter((inv) => {
         if (statusFilter && inv.status !== statusFilter) return false;
-        if (partyQuery && !persianMatch(inv.partyName, partyQuery)) return false;
+        if (partyQuery && !invoicePartyMatches(inv.partyName)) return false;
         return true;
       });
       return {
@@ -593,7 +620,8 @@ function executeDeterministicTool(
         snapshot.invoices,
         snapshot.checks,
         today,
-        args.checkId ? String(args.checkId) : undefined
+        args.checkId ? String(args.checkId) : undefined,
+        ledgerFor(snapshot)
       );
       return {
         targetCheckSerial: report.targetCheckSerial,
@@ -621,7 +649,8 @@ function executeDeterministicTool(
       if (!hasPermission('procurement.supplier.read', 'finance.reports.read')) return denied();
       const q = String(args.productQuery ?? '').trim();
       const deltas = analyzeSupplierPriceHistory(snapshot.invoices, snapshot.products);
-      const filtered = q ? deltas.filter((d) => persianMatch(d.productName, q)) : deltas.slice(0, 8);
+      const supplierProductMatches = createPersianMatcher(q);
+      const filtered = q ? deltas.filter((d) => supplierProductMatches(d.productName)) : deltas.slice(0, 8);
       return {
         count: filtered.length,
         items: filtered.map((d) => ({
@@ -789,6 +818,8 @@ const AGENT_TOOLS = [
   },
 ];
 
+const AGENT_DEADLINE_MS = 40_000;
+
 export async function runBusinessAgent(params: {
   question: string;
   history?: Array<{ role: 'user' | 'assistant'; text: string }>;
@@ -802,7 +833,7 @@ export async function runBusinessAgent(params: {
   const apiKey = getConfiguredGeminiApiKey();
   const explicitMemoryRequest = /(به خاطر بسپار|یادت (?:باشه|بمونه)|یادت نره|این را ذخیره کن|این رو ذخیره کن|در حافظه(?:‌| )ات ثبت کن|ثبتش کن تو حافظه|remember this|remember that|save (?:this|that) to memory)/i.test(question);
   const privateMemories = rankAiUserMemories(
-    listAiUserMemories(db, { businessId: snapshot.business.id, userId: session.userId }, 40),
+    listAllAiUserMemoriesForRanking(db, { businessId: snapshot.business.id, userId: session.userId }),
     question,
     8
   );
@@ -850,6 +881,8 @@ export async function runBusinessAgent(params: {
 
   const executionMetrics = { modelRoundTrips: 0, modelExecutionMs: 0, toolExecutionMs: 0, toolCalls: 0 };
 
+  let modelSavedMemory = false;
+  let deadlineSignal: AbortSignal | undefined;
   try {
     const client = createGeminiClient(apiKey);
 
@@ -915,7 +948,10 @@ export async function runBusinessAgent(params: {
     ];
 
     let finalReply = '';
+    // Overall wall-clock budget for the whole tool loop; the SDK request options accept an AbortSignal.
+    deadlineSignal = AbortSignal.timeout(AGENT_DEADLINE_MS);
     for (let step = 0; step < 4; step++) {
+      if (deadlineSignal.aborted) throw new Error('TIMEOUT_agent_deadline');
       const modelStartedAt = performance.now();
       const interaction = await client.interactions.create({
         model: AI_MODELS.agent,
@@ -934,7 +970,7 @@ export async function runBusinessAgent(params: {
           return true;
         }) as Parameters<typeof client.interactions.create>[0]['tools'],
         store: false,
-      });
+      }, { signal: deadlineSignal });
       executionMetrics.modelRoundTrips += 1;
       executionMetrics.modelExecutionMs += Math.max(0, Math.round(performance.now() - modelStartedAt));
 
@@ -966,6 +1002,7 @@ export async function runBusinessAgent(params: {
             if (!saved.ok) {
               output = { saved: false, error: saved.message };
             } else {
+              modelSavedMemory = true;
               appendAuditLog({
                 businessId: snapshot.business.id,
                 userId: session.userId,
@@ -1064,8 +1101,20 @@ export async function runBusinessAgent(params: {
           ? suggestedActions.slice(0, 3)
           : [{ label: lang === 'en' ? 'Go to Home' : 'نمای کلی امروز', targetSection: 'home' }],
     };
-  } catch (err) {
-    const localRes = runLocalDeterministicAgent(question, snapshot, session, state, lang);
+  } catch (rawErr) {
+    const err = deadlineSignal?.aborted ? new Error('TIMEOUT_agent_deadline') : rawErr;
+    // Log only the error class, status and a redacted, truncated message (never prompts or keys).
+    const status = (err as { status?: unknown } | null)?.status;
+    const msg = (err instanceof Error ? err.message : String(err ?? ''))
+      .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[redacted]')
+      .slice(0, 160);
+    console.error(
+      `[ai-agent] Gemini agent failed, using local fallback: ${err instanceof Error ? err.name : 'Error'}` +
+        `${typeof status === 'number' ? ` status=${status}` : ''} ${msg}`
+    );
+    const localRes = runLocalDeterministicAgent(question, snapshot, session, state, lang, {
+      skipMemorySave: modelSavedMemory,
+    });
     const aiStatus = recordAiFallback(AI_MODELS.agent, err);
     return {
       ...localRes,
@@ -1074,20 +1123,41 @@ export async function runBusinessAgent(params: {
   }
 }
 
-function runLocalDeterministicAgent(
+export function runLocalDeterministicAgent(
   question: string,
   snapshot: WorkspaceSnapshot,
   session: { userId: string; role: UserRole; name?: string },
   state: { preparedDraft?: AgentDraftPreview; memorySaved?: AiMemoryItem; navigationTarget?: AssistantNavigationTarget },
-  lang: AppLanguage
+  lang: AppLanguage,
+  options: { skipMemorySave?: boolean } = {}
 ): BusinessAgentResponse {
   const clean = normalizePersianText(question);
   const lower = question.toLowerCase();
   const toolsUsed: string[] = [];
+  const isDenied = (res: unknown): boolean =>
+    !res || typeof res !== 'object' || (res as { unavailable?: unknown }).unavailable === true;
+  const noAccess = (): BusinessAgentResponse => ({
+    providerName: 'دستیار قطعی بومی (آفلاین)',
+    reply:
+      lang === 'en'
+        ? 'This information is not available within your current access.'
+        : 'این اطلاعات در دسترسی فعلی شما مجاز نیست. برای دسترسی با مدیر کسب‌وکار هماهنگ کنید.',
+    toolsUsed,
+    suggestedActions: [{ label: lang === 'en' ? 'Go to Home' : 'نمای کلی امروز', targetSection: 'home' }],
+  });
 
   // Memory intent
   if (/(به خاطر بسپار|یادت (?:باشه|بمونه)|یادت نره|یادداشت کن|این را ذخیره کن|این رو ذخیره کن|remember)/i.test(question)) {
     toolsUsed.push('save_user_memory');
+    if (options.skipMemorySave) {
+      // The cloud model already stored this memory before it failed; never save a duplicate.
+      return {
+        providerName: 'دستیار قطعی بومی (حافظه شخصی)',
+        reply: lang === 'en' ? 'Your personal memory was saved.' : 'این مورد در حافظه شخصی شما ثبت شد.',
+        toolsUsed,
+        suggestedActions: [{ label: 'مرور حافظه من', targetSection: 'assistant' }],
+      };
+    }
     const cleanText = question
       .replace(/به خاطر بسپار|یادت (?:باشه|بمونه)|یادت نره|یادداشت کن|این را ذخیره کن|این رو ذخیره کن|remember/gi, '')
       .trim();
@@ -1125,7 +1195,10 @@ function runLocalDeterministicAgent(
   }
 
   if (/(چی (?:از من|ازم) می(?:دونی|شناسی)|چه چیز(?:ی|هایی) از من می(?:دونی|شناسی)|حافظه من|چی تو حافظه(?:‌| )ات داری|what do you remember about me)/.test(clean.toLowerCase())) {
-    const memories = listAiUserMemories(db, { businessId: snapshot.business.id, userId: session.userId }, 20);
+    const memories = listAllAiUserMemoriesForRanking(
+      db,
+      { businessId: snapshot.business.id, userId: session.userId }
+    ).slice(0, 20);
     return {
       providerName: 'دستیار قطعی بومی (حافظه شخصی)',
       reply: memories.length
@@ -1187,7 +1260,9 @@ function runLocalDeterministicAgent(
     lower.includes('alert')
   ) {
     toolsUsed.push('detect_anomalies');
-    const res = executeDeterministicTool('detect_anomalies', {}, snapshot, session, state) as {
+    const rawRes = executeDeterministicTool('detect_anomalies', {}, snapshot, session, state);
+    if (isDenied(rawRes)) return noAccess();
+    const res = rawRes as {
       count: number;
       anomalies: Array<{ title: string; description: string }>;
     };
@@ -1220,9 +1295,9 @@ function runLocalDeterministicAgent(
     lower.includes('bounce')
   ) {
     toolsUsed.push('simulate_check_bounce');
-    const sim = executeDeterministicTool('simulate_check_bounce', {}, snapshot, session, state) as {
-      summaryFa: string;
-    };
+    const rawSim = executeDeterministicTool('simulate_check_bounce', {}, snapshot, session, state);
+    if (isDenied(rawSim)) return noAccess();
+    const sim = rawSim as { summaryFa: string };
     return {
       providerName: 'دستیار قطعی بومی (آفلاین)',
       reply: sim.summaryFa,
@@ -1238,13 +1313,15 @@ function runLocalDeterministicAgent(
   if (clean.includes('قیمت خرید') || clean.includes('بالا رفته') || clean.includes('گرون شده')) {
     toolsUsed.push('analyze_supplier_prices');
     const matchedProd = snapshot.products.find((pr) => persianMatch(clean, pr.name));
-    const res = executeDeterministicTool(
+    const rawRes = executeDeterministicTool(
       'analyze_supplier_prices',
       { productQuery: matchedProd?.name ?? '' },
       snapshot,
       session,
       state
-    ) as {
+    );
+    if (isDenied(rawRes)) return noAccess();
+    const res = rawRes as {
       items: Array<{
         productName: string;
         latestSupplierName: string;
@@ -1375,7 +1452,9 @@ function runLocalDeterministicAgent(
   });
   if (matchedParty) {
     toolsUsed.push('search_parties');
-    const res = executeDeterministicTool('search_parties', { query: matchedParty.name }, snapshot, session, state) as {
+    const rawRes = executeDeterministicTool('search_parties', { query: matchedParty.name }, snapshot, session, state);
+    if (isDenied(rawRes)) return noAccess();
+    const res = rawRes as {
       parties: Array<{ name: string; netReceivableFormatted: string; maxOverdueDays: number; riskLevel: string }>;
     };
     const p = res.parties[0];
@@ -1392,7 +1471,9 @@ function runLocalDeterministicAgent(
   // Inventory lookup
   if (clean.includes('انبار') || clean.includes('موجودی') || clean.includes('کالا') || lower.includes('stock') || lower.includes('inventory')) {
     toolsUsed.push('search_products_and_stock');
-    const res = executeDeterministicTool('search_products_and_stock', { onlyLowStock: true }, snapshot, session, state) as {
+    const rawRes = executeDeterministicTool('search_products_and_stock', { onlyLowStock: true }, snapshot, session, state);
+    if (isDenied(rawRes)) return noAccess();
+    const res = rawRes as {
       count: number;
       products: Array<{ name: string; stockQty: number; unit: string }>;
       expiringBatchesNext60Days: Array<{ lotNumber: string; productName: string; daysUntilExpiry: number }>;
@@ -1409,7 +1490,9 @@ function runLocalDeterministicAgent(
 
   // Default: full financial snapshot
   toolsUsed.push('get_financial_snapshot');
-  const fin = executeDeterministicTool('get_financial_snapshot', { horizonDays: 30 }, snapshot, session, state) as {
+  const rawFin = executeDeterministicTool('get_financial_snapshot', { horizonDays: 30 }, snapshot, session, state);
+  if (isDenied(rawFin)) return noAccess();
+  const fin = rawFin as {
     cashAndBankFormatted: string;
     operatingProfitFormatted: string;
     receivables7dFormatted: string;

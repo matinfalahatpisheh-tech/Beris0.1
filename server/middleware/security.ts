@@ -11,52 +11,39 @@ export function createRateLimiter(options: {
   db?: DatabaseSync;
   bucketPrefix?: string;
 }) {
+  // In-memory sliding window. The server is a single process and no code or test depends on the
+  // rate_limit_hits table contents, so the per-request SQLite DELETE/COUNT/INSERT was dropped.
+  // `options.db` is accepted for API compatibility but no longer used.
   const hits = new Map<string, number[]>();
+  const SWEEP_INTERVAL_MS = 60_000;
+  let lastSweepAt = 0;
 
   return (req: Request, res: Response, next: NextFunction): void => {
-    const key = `${options.bucketPrefix ?? 'rl'}:${req.ip || 'unknown'}:${req.path}`;
+    // Bucket per matched route pattern (":id" stays literal) so varying ids cannot mint new buckets.
+    const routePath = typeof req.route?.path === 'string' ? req.route.path : req.path;
+    const key = `${options.bucketPrefix ?? 'rl'}:${req.ip || 'unknown'}:${routePath}`;
     const now = Date.now();
     const windowStart = now - options.windowMs;
 
-    if (options.db) {
-      try {
-        options.db
-          .prepare('DELETE FROM rate_limit_hits WHERE bucket_key = ? AND hit_ts <= ?')
-          .run(key, windowStart);
-        const row = options.db
-          .prepare('SELECT COUNT(*) as cnt FROM rate_limit_hits WHERE bucket_key = ? AND hit_ts > ?')
-          .get(key, windowStart) as { cnt: number };
-        if (row.cnt >= options.maxRequests) {
-          res.status(429).json({ error: options.message });
-          return;
+    if (now - lastSweepAt >= SWEEP_INTERVAL_MS) {
+      lastSweepAt = now;
+      for (const [k, timestamps] of hits.entries()) {
+        if (timestamps.length === 0 || timestamps[timestamps.length - 1] <= windowStart) {
+          hits.delete(k);
         }
-        options.db
-          .prepare('INSERT INTO rate_limit_hits (bucket_key, hit_ts) VALUES (?, ?)')
-          .run(key, now);
-        next();
-        return;
-      } catch {
-        // Fallback cleanly to in-memory map if rate_limit_hits table is unavailable
       }
     }
 
     const recent = (hits.get(key) ?? []).filter((ts) => ts > windowStart);
 
     if (recent.length >= options.maxRequests) {
+      hits.set(key, recent);
       res.status(429).json({ error: options.message });
       return;
     }
 
     recent.push(now);
     hits.set(key, recent);
-
-    if (hits.size > 5000) {
-      for (const [k, timestamps] of hits.entries()) {
-        if (timestamps.every((ts) => ts <= windowStart)) {
-          hits.delete(k);
-        }
-      }
-    }
 
     next();
   };

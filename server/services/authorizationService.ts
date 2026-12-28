@@ -7,18 +7,17 @@ import {
   type GranularPermission,
   type ScopeCheckTarget,
 } from '../../src/engine/authorization.ts';
-import type { RoleId } from '../../src/engine/osContracts.ts';
+import type { RoleId, UserPolicy } from '../../src/engine/osContracts.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import type { EnabledModule, UserRole } from '../../src/engine/types.ts';
 import type { AuthenticatedRequest } from '../auth.ts';
-import { db as defaultDb, insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { db as defaultDb, insertAuditLogRow, loadUserPolicyRow, prepareCached } from '../db.ts';
 import type { LifecycleActor } from './invoiceLifecycleService.ts';
 import { resolveEffectiveUserAuthorities } from './organizationService.ts';
 
 function readEnabledModules(database: DatabaseSync, businessId: string): EnabledModule[] {
   try {
-    const row = database
-      .prepare('SELECT settings_json FROM businesses WHERE id = ?')
+    const row = prepareCached(database, 'SELECT settings_json FROM businesses WHERE id = ?')
       .get(businessId) as { settings_json?: string } | undefined;
     if (!row?.settings_json) return [];
     const parsed = JSON.parse(row.settings_json) as { enabledModules?: EnabledModule[] };
@@ -38,11 +37,18 @@ function readEnabledModules(database: DatabaseSync, businessId: string): Enabled
  */
 export function resolveEffectiveAuthContext(
   database: DatabaseSync,
-  actor: Pick<LifecycleActor, 'userId' | 'businessId' | 'role'>
+  actor: Pick<LifecycleActor, 'userId' | 'businessId' | 'role'>,
+  /**
+   * Optional values the caller has ALREADY resolved from the same database in the same request
+   * (verified user role, loaded policy, enabled modules). Skips the duplicate lookups only;
+   * authorities (positions/delegations) are always resolved here.
+   */
+  preResolved?: { userRole: UserRole; policy: UserPolicy | null; enabledModules: EnabledModule[] }
 ): EffectivePermissionContext {
-  const userRow = database
-    .prepare('SELECT id, role FROM users WHERE id = ? AND business_id = ?')
-    .get(actor.userId, actor.businessId) as { id: string; role: UserRole } | undefined;
+  const userRow: { id: string; role: UserRole } | undefined = preResolved
+    ? { id: actor.userId, role: preResolved.userRole }
+    : (prepareCached(database, 'SELECT id, role FROM users WHERE id = ? AND business_id = ?')
+        .get(actor.userId, actor.businessId) as { id: string; role: UserRole } | undefined);
 
   if (!userRow) {
     return buildEffectivePermissionContext({
@@ -66,9 +72,9 @@ export function resolveEffectiveAuthContext(
     });
   }
 
-  const policy = loadUserPolicyRow(database, actor.businessId, actor.userId);
+  const policy = preResolved ? preResolved.policy : loadUserPolicyRow(database, actor.businessId, actor.userId);
   const effectiveRoleId: RoleId = policy?.role ?? userRoleToRoleId(userRow.role);
-  const enabledModules = readEnabledModules(database, actor.businessId);
+  const enabledModules = preResolved ? preResolved.enabledModules : readEnabledModules(database, actor.businessId);
 
   let extraRoles: RoleId[] = [];
   let maxApprovalLimitRial: number | undefined;
@@ -78,8 +84,10 @@ export function resolveEffectiveAuthContext(
       ['admin', 'accountant', 'buyer', 'warehouse', 'sales', 'hr', 'medical_plugin'].includes(r)
     );
     maxApprovalLimitRial = authorities.maxApprovalLimitRial;
-  } catch {
-    // Allow isolated tests before migration 014 tables exist
+  } catch (err) {
+    // Allow isolated tests before migration 014 tables exist. Any other failure must NOT
+    // silently drop delegated roles/limits: let it propagate (fail closed with a 500).
+    if (!(err instanceof Error && /no such table/i.test(err.message))) throw err;
   }
 
   return buildEffectivePermissionContext({

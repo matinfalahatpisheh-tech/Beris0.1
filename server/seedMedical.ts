@@ -23,6 +23,7 @@ import type {
   Warehouse,
 } from '../src/engine/types.ts';
 import { hashPassword } from './auth.ts';
+import { runInTransaction } from './services/transaction.ts';
 
 /** Test and demo fixtures are never written into a production database. */
 export function shouldSeedDemoFixtures(environment: string | undefined = process.env.NODE_ENV): boolean {
@@ -829,7 +830,28 @@ export function ensureMedicalDemoBusiness(db: DatabaseSync): void {
   enrichMedicalMasterData(db);
 }
 
+/**
+ * Marker row (document_sequences is an existing key/counter table; this prefix is never a document prefix).
+ * The enrichment below back-fills NULL columns with COALESCE, which would re-populate fields a user
+ * deliberately cleared, so it must run only once per database.
+ */
+const MEDICAL_ENRICHMENT_MARKER_PREFIX = '__seed_medical_enrichment_v1';
+
 export function enrichMedicalMasterData(db: DatabaseSync): void {
+  runInTransaction(db, () => {
+    const done = db
+      .prepare('SELECT 1 FROM document_sequences WHERE business_id = ? AND prefix = ?')
+      .get('biz_medical', MEDICAL_ENRICHMENT_MARKER_PREFIX);
+    if (done) return;
+    enrichMedicalMasterDataOnce(db);
+    db.prepare('INSERT OR IGNORE INTO document_sequences (business_id, prefix, next_value) VALUES (?, ?, 1)').run(
+      'biz_medical',
+      MEDICAL_ENRICHMENT_MARKER_PREFIX
+    );
+  });
+}
+
+function enrichMedicalMasterDataOnce(db: DatabaseSync): void {
   const today = todayIsoDate();
   const nowIso = new Date().toISOString();
   const bizId = 'biz_medical';
@@ -839,13 +861,15 @@ export function enrichMedicalMasterData(db: DatabaseSync): void {
     { id: 'usr_med_sales', name: 'سعید حسینی', login: '09122000004', role: 'salesperson', pass: 'MedSales@1405' },
     { id: 'usr_med_buyer', name: 'نرگس رادمهر', login: '09122000005', role: 'buyer', pass: 'MedBuy@1405' },
   ];
+  const selectUserById = db.prepare('SELECT id FROM users WHERE id = ?');
+  const insertExtraUser = db.prepare(
+    `INSERT OR IGNORE INTO users (id, business_id, name, phone_or_email, password_hash, role, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  );
   for (const u of extraUsers) {
-    const exists = db.prepare('SELECT id FROM users WHERE id = ?').get(u.id);
+    const exists = selectUserById.get(u.id);
     if (!exists) {
-      db.prepare(
-        `INSERT OR IGNORE INTO users (id, business_id, name, phone_or_email, password_hash, role, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      ).run(u.id, bizId, u.name, u.login, hashPassword(u.pass), u.role, nowIso);
+      insertExtraUser.run(u.id, bizId, u.name, u.login, hashPassword(u.pass), u.role, nowIso);
     }
   }
 
@@ -1142,10 +1166,8 @@ export function enrichMedicalMasterData(db: DatabaseSync): void {
     },
   ];
 
-  for (const ep of extraProducts) {
-    const exists = db.prepare('SELECT id FROM products WHERE id = ?').get(ep.id);
-    if (!exists) {
-      db.prepare(
+  const selectProductById = db.prepare('SELECT id FROM products WHERE id = ?');
+  const insertExtraProduct = db.prepare(
         `INSERT INTO products (
           id, business_id, sku, barcode, name, unit, purchase_unit, sale_unit, units_per_box, boxes_per_carton, packaging_type,
           unit_price_rial, wholesale_price_rial, institutional_price_rial, vip_price_rial, cost_price_rial,
@@ -1154,7 +1176,10 @@ export function enrichMedicalMasterData(db: DatabaseSync): void {
           storage_condition, storage_location, similar_product_ids_json, substitute_product_ids_json,
           track_batches, version, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?)`
-      ).run(
+  );
+  for (const ep of extraProducts) {
+    if (!selectProductById.get(ep.id)) {
+      insertExtraProduct.run(
         ep.id,
         bizId,
         ep.sku,
@@ -1319,8 +1344,7 @@ export function enrichMedicalMasterData(db: DatabaseSync): void {
     },
   ];
 
-  for (const b of coreCatalogBackfills) {
-    db.prepare(
+  const backfillCoreProduct = db.prepare(
       `UPDATE products SET
         barcode = COALESCE(barcode, ?),
         purchase_unit = COALESCE(purchase_unit, ?),
@@ -1342,7 +1366,9 @@ export function enrichMedicalMasterData(db: DatabaseSync): void {
         similar_product_ids_json = COALESCE(similar_product_ids_json, ?),
         substitute_product_ids_json = COALESCE(substitute_product_ids_json, ?)
       WHERE id = ? AND business_id = ?`
-    ).run(
+  );
+  for (const b of coreCatalogBackfills) {
+    backfillCoreProduct.run(
       b.barcode,
       b.purchaseUnit,
       b.saleUnit,

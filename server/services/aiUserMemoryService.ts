@@ -76,6 +76,27 @@ export function listAiUserMemories(
   return rows.map(mapMemory);
 }
 
+/**
+ * Returns every memory of the user (up to the per-user cap) so ranking considers all of them.
+ * listAiUserMemories() stays capped at 50 for display callers; ranking callers should use this.
+ */
+export function listAllAiUserMemoriesForRanking(
+  database: DatabaseSync,
+  owner: AiUserMemoryOwner
+): AiUserMemory[] {
+  const rows = database.prepare(
+    `SELECT id, memory_type, title, content, created_at_iso, updated_at_iso
+     FROM ai_user_memories
+     WHERE business_id = ? AND user_id = ?
+     ORDER BY updated_at_iso DESC, rowid DESC
+     LIMIT ?`
+  ).all(owner.businessId, owner.userId, MAX_MEMORIES_PER_USER) as Array<{
+    id: string; memory_type: string; title: string; content: string;
+    created_at_iso: string; updated_at_iso: string;
+  }>;
+  return rows.map(mapMemory);
+}
+
 export function saveAiUserMemory(
   database: DatabaseSync,
   owner: AiUserMemoryOwner,

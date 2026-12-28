@@ -17,6 +17,7 @@ import {
   type AiRuntimeStatus,
   createGeminiAudioClient,
   createGeminiClient,
+  isNonRetryableAiError,
   getActiveFallbackCooldown,
   getConfiguredGeminiApiKey,
   recordAiFallback,
@@ -98,8 +99,42 @@ export interface ExtractedCheckResult {
   bankName: string;
   amountRial: number;
   amountConfidence: number;
+  /** Empty string when the date was not readable on the check. */
   dueDateIso: string;
   dateConfidence: number;
+  /** True when any field was not extracted; the user must fill it in manually. */
+  needsReview?: boolean;
+  /** Names of fields that were not extracted (serialNumber, bankName, dueDateIso). */
+  missingFields?: string[];
+}
+
+/**
+ * Orders candidates so that those whose name appears in (or shares words with) the user/OCR text come
+ * first, then applies the cap. Stable for equal scores, so unrelated items keep their original order.
+ */
+export function rankCandidatesByText<T>(
+  items: T[],
+  getName: (item: T) => string,
+  text: string,
+  cap: number
+): T[] {
+  if (items.length <= cap) return items;
+  const haystack = normalizePersianText(text);
+  if (!haystack) return items.slice(0, cap);
+  const scored = items.map((item, index) => {
+    const name = normalizePersianText(getName(item));
+    let score = 0;
+    if (name && haystack.includes(name)) {
+      score = 100 + name.length;
+    } else {
+      for (const token of name.split(' ')) {
+        if (token.length >= 3 && haystack.includes(token)) score += token.length;
+      }
+    }
+    return { item, index, score };
+  });
+  scored.sort((a, b) => b.score - a.score || a.index - b.index);
+  return scored.slice(0, cap).map((s) => s.item);
 }
 
 export interface BusinessAdvisorContext {
@@ -416,6 +451,10 @@ export class LocalPersianRuleProvider implements AiProvider {
   }
 }
 
+// The OCR text is only known after the model call, so candidates cannot be ranked against it
+// beforehand; names are cheap, so send many more of them than the old 40.
+const OCR_CANDIDATE_NAME_CAP = 300;
+
 export class GeminiAiProvider implements AiProvider {
   readonly name = `${AI_MODELS.fastMultimodal} (ایزوله‌شده روی سرور)`;
   readonly modelId = AI_MODELS.fastMultimodal;
@@ -446,6 +485,8 @@ export class GeminiAiProvider implements AiProvider {
         lastErr = new Error(`EMPTY_RESPONSE_${modelId}`);
       } catch (err) {
         lastErr = err;
+        // A bad key or exhausted quota fails identically on the next model; do not burn another request.
+        if (isNonRetryableAiError(err)) break;
       }
     }
     throw lastErr ?? new Error('AI_MODELS_UNAVAILABLE');
@@ -462,12 +503,10 @@ export class GeminiAiProvider implements AiProvider {
       };
     }
 
-    const partyList = ctx.parties
-      .slice(0, 40)
+    const partyList = rankCandidatesByText(ctx.parties, (p) => p.name, text, 40)
       .map((p) => `${p.id}: ${p.name} (${p.type})`)
       .join('\n');
-    const productList = ctx.products
-      .slice(0, 50)
+    const productList = rankCandidatesByText(ctx.products, (p) => p.name, text, 50)
       .map(
         (pr) =>
           `${pr.id}: ${pr.name} | واحد: ${pr.unit} | فی: ${pr.unitPriceRial} ریال${
@@ -960,9 +999,9 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
           mediaBlock,
           {
             type: 'text',
-            text: `نام طرف‌حساب‌ها برای تطبیق: ${ctx.parties.slice(0, 40).map((p) => p.name).join('، ')}.
-نام کالاهای موجود: ${ctx.products.slice(0, 40).map((p) => p.name).join('، ')}.
-لطفاً اقلام فاکتور، تاریخ (به میلادی YYYY-MM-DD اگر قابل تشخیص است، در غیر این صورت تاریخ امروز)، نوع فاکتور (sale یا purchase)، مختصات جعبه‌ها (x, y, w, h بین 0 تا 100) و میزان اطمینان هر فیلد را استخراج کنید.`,
+            text: `نام طرف‌حساب‌ها برای تطبیق: ${ctx.parties.slice(0, OCR_CANDIDATE_NAME_CAP).map((p) => p.name).join('، ')}.
+نام کالاهای موجود: ${ctx.products.slice(0, OCR_CANDIDATE_NAME_CAP).map((p) => p.name).join('، ')}.
+لطفاً اقلام فاکتور، تاریخ (به میلادی YYYY-MM-DD؛ اگر روی برگه قابل تشخیص نیست خالی بگذارید و تاریخ نسازید)، نوع فاکتور (sale یا purchase)، مختصات جعبه‌ها (x, y, w, h بین 0 تا 100) و میزان اطمینان هر فیلد را استخراج کنید.`,
           },
         ],
         response_format: {
@@ -993,10 +1032,10 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
       }>;
     }>(outputText);
 
-    const today = todayIsoDate();
-    const issueDateIso =
-      data.issueDateIso && /^\d{4}-\d{2}-\d{2}$/.test(data.issueDateIso) ? data.issueDateIso : today;
-    const dateConfidence = data.dateConfidence ?? 0.72;
+    // Never substitute today's date for an unreadable one: leave it empty and flag it for review.
+    const hasDate = Boolean(data.issueDateIso && /^\d{4}-\d{2}-\d{2}$/.test(data.issueDateIso));
+    const issueDateIso = hasDate ? (data.issueDateIso as string) : '';
+    const dateConfidence = hasDate ? (data.dateConfidence ?? 0.72) : 0;
     const invoiceType: InvoiceType = data.invoiceType === 'purchase' ? 'purchase' : 'sale';
 
     const clampBox = (
@@ -1043,7 +1082,7 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
         label: 'تاریخ فاکتور',
         value: issueDateIso,
         confidence: dateConfidence,
-        needsReview: dateConfidence < 0.85,
+        needsReview: !hasDate || dateConfidence < 0.85,
         box: clampBox(data.dateBox, { x: 65, y: 12, w: 25, h: 10 }),
       },
       ...cleanLines.map((line, idx) => ({
@@ -1106,7 +1145,7 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
           { type: 'image', data: base64Data, mime_type: mimeType },
           {
             type: 'text',
-            text: `نام مشتریان احتمالی: ${ctx.parties.slice(0, 40).map((p) => p.name).join('، ')}.
+            text: `نام مشتریان احتمالی: ${ctx.parties.slice(0, OCR_CANDIDATE_NAME_CAP).map((p) => p.name).join('، ')}.
 لطفاً شناسه ۱۶ رقمی صیاد، شماره سریال، نام بانک، نام صادرکننده، مبلغ به ریال و تاریخ سررسید (YYYY-MM-DD) را استخراج کنید.`,
           },
         ],
@@ -1120,19 +1159,29 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
     );
 
     const parsed = safeParseAiJson<Omit<ExtractedCheckResult, 'providerName'>>(outputText);
-    const today = todayIsoDate();
+    // Missing fields stay empty (never invented) and are listed so the UI/user must complete them.
+    const serialNumber = typeof parsed.serialNumber === 'string' ? parsed.serialNumber.trim() : '';
+    const bankName = typeof parsed.bankName === 'string' ? parsed.bankName.trim() : '';
+    const hasDueDate = Boolean(parsed.dueDateIso && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dueDateIso));
+    const missingFields = [
+      ...(serialNumber ? [] : ['serialNumber']),
+      ...(bankName ? [] : ['bankName']),
+      ...(hasDueDate ? [] : ['dueDateIso']),
+    ];
     return {
       providerName: `${usedModel} (OCR)`,
       partyName: parsed.partyName || 'صادرکننده نامشخص',
       partyConfidence: parsed.partyConfidence ?? 0.7,
       sayadId: toAsciiDigits(parsed.sayadId || '').replace(/\D/g, '').slice(0, 16),
       sayadConfidence: parsed.sayadConfidence ?? 0.7,
-      serialNumber: parsed.serialNumber || '۰۰۰۰۰۱',
-      bankName: parsed.bankName || 'بانک ملت',
+      serialNumber,
+      bankName,
       amountRial: Number.isSafeInteger(parsed.amountRial) && parsed.amountRial > 0 ? parsed.amountRial : 0,
       amountConfidence: parsed.amountConfidence ?? 0.75,
-      dueDateIso: parsed.dueDateIso && /^\d{4}-\d{2}-\d{2}$/.test(parsed.dueDateIso) ? parsed.dueDateIso : today,
-      dateConfidence: parsed.dateConfidence ?? 0.7,
+      dueDateIso: hasDueDate ? (parsed.dueDateIso as string) : '',
+      dateConfidence: hasDueDate ? (parsed.dateConfidence ?? 0.7) : 0,
+      needsReview: missingFields.length > 0,
+      missingFields,
     };
   }
 
@@ -1307,13 +1356,23 @@ export async function runAiTaskWithFallback<T>(
       aiStatus,
     };
   } catch (err) {
-    const local = new LocalPersianRuleProvider();
-    const result = await task(local);
+    // Record the fallback (and its cooldown) first so it is never lost if the local task also fails.
     const aiStatus = recordAiFallback(AI_MODELS.fastMultimodal, err);
-    return {
-      result,
-      aiStatus,
-    };
+    const local = new LocalPersianRuleProvider();
+    try {
+      const result = await task(local);
+      return {
+        result,
+        aiStatus,
+      };
+    } catch (localErr) {
+      const onlineMsg = err instanceof Error ? err.message : String(err ?? '');
+      const localMsg = localErr instanceof Error ? localErr.message : String(localErr ?? '');
+      throw new Error(
+        `سرویس آنلاین هوش مصنوعی و موتور محلی هر دو ناموفق بودند. (${aiStatus.reason ?? onlineMsg}) ${localMsg}`.trim(),
+        { cause: localErr }
+      );
+    }
   }
 }
 
@@ -1321,6 +1380,7 @@ export function computeDueIsoFromDays(issueDateIso: string, dueDays?: number): s
   return addDaysIso(issueDateIso, dueDays && dueDays > 0 ? dueDays : 0);
 }
 
+const AUDIO_TIMEOUT_MS = 30_000;
 let cachedAudioClient: GoogleGenAI | null = null;
 let cachedAudioKey: string | null = null;
 
@@ -1349,21 +1409,25 @@ export async function transcribeAudioCommand(
       ? 'Transcribe this short business command accurately. Output only the spoken words.'
       : 'این دستور صوتی فارسی درباره مدیریت کسب‌وکار یا فاکتور را دقیق به متن فارسی تبدیل کن. فقط متن گفته‌شده را برگردان.';
 
-  const interaction = await audioClient.interactions.create({
-    model: AI_MODELS.transcribe,
-    input: [
-      {
-        type: 'audio',
-        data: audioBase64,
-        mime_type: mimeType,
-      },
-      {
-        type: 'text',
-        text: promptText,
-      },
-    ],
-    store: false,
-  });
+  const interaction = await runWithAiTimeout(
+    audioClient.interactions.create({
+      model: AI_MODELS.transcribe,
+      input: [
+        {
+          type: 'audio',
+          data: audioBase64,
+          mime_type: mimeType,
+        },
+        {
+          type: 'text',
+          text: promptText,
+        },
+      ],
+      store: false,
+    }),
+    AUDIO_TIMEOUT_MS,
+    'TIMEOUT_transcribe'
+  );
 
   const transcript = (interaction.output_text ?? '').trim();
   if (!transcript) {
@@ -1382,7 +1446,7 @@ export async function synthesizeBriefAudio(
   const cleanText = sanitizeUntrustedDocumentText(text).slice(0, 1400).trim();
   if (!cleanText) return null;
 
-  const interaction = await audioClient.interactions.create({
+  const interaction = await runWithAiTimeout(audioClient.interactions.create({
     model: AI_MODELS.tts,
     input: [
       {
@@ -1409,7 +1473,7 @@ export async function synthesizeBriefAudio(
       ],
     },
     store: false,
-  });
+  }), AUDIO_TIMEOUT_MS, 'TIMEOUT_tts');
 
   const audioData = interaction.output_audio?.data;
   return typeof audioData === 'string' && audioData.length > 0 ? audioData : null;

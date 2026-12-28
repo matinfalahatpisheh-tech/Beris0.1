@@ -1,7 +1,7 @@
 import type { Express } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
 import { formatToman } from '../../src/engine/money.ts';
-import { normalizePersianText, persianMatch, toAsciiDigits } from '../../src/engine/persian.ts';
+import { normalizePersianText, toAsciiDigits } from '../../src/engine/persian.ts';
 import type { ShellPillarId } from '../../src/navigation/navigationRegistry.ts';
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { db } from '../db.ts';
@@ -84,18 +84,29 @@ function catLabels(category: SearchCategory) {
   };
 }
 
-function matchAny(fields: Array<string | number | undefined | null>, query: string): boolean {
+export type SearchField = string | number | undefined | null;
+
+/**
+ * Normalises the query once and returns a matcher over field lists. Semantics are identical to
+ * `persianMatch(field, query)` OR an ASCII-digit, case-insensitive substring match on any field.
+ */
+export function createSearchMatcher(query: string): (fields: SearchField[]) => boolean {
   const normQ = normalizePersianText(query);
-  if (!normQ) return true;
+  if (!normQ) return () => true;
+  const tightQ = normQ.replace(/\s+/g, '');
   const asciiQ = toAsciiDigits(query).toLowerCase().trim();
-  for (const raw of fields) {
-    if (raw === undefined || raw === null) continue;
-    const str = String(raw);
-    if (!str) continue;
-    if (persianMatch(str, query)) return true;
-    if (asciiQ && toAsciiDigits(str).toLowerCase().includes(asciiQ)) return true;
-  }
-  return false;
+  return (fields) => {
+    for (const raw of fields) {
+      if (raw === undefined || raw === null) continue;
+      const str = String(raw);
+      if (!str) continue;
+      const normH = normalizePersianText(str);
+      if (normH.includes(normQ)) return true;
+      if (normH.replace(/\s+/g, '').includes(tightQ)) return true;
+      if (asciiQ && toAsciiDigits(str).toLowerCase().includes(asciiQ)) return true;
+    }
+    return false;
+  };
 }
 
 /**
@@ -126,13 +137,18 @@ export function executeScopedGlobalSearch(
 
   const results: SearchResultItem[] = [];
   const shouldInclude = (cat: SearchCategory) => !categoryFilter || categoryFilter === cat;
+  const matchAny = createSearchMatcher(query);
+  // One result beyond the limit is enough to know the list is truncated; stop scanning after that.
+  // (total/countsByCategory are therefore exact only while results <= limit.)
+  const enough = () => results.length > limit;
 
   // 1. Customers & Suppliers (already warehouse/role sanitized by snapshot)
   if (shouldInclude('customers') || shouldInclude('suppliers')) {
     for (const p of snapshot.parties) {
+      if (enough()) break;
       const isCust = p.type === 'customer' || p.type === 'both';
       const isSup = p.type === 'supplier' || p.type === 'both';
-      const matched = matchAny([p.name, p.phone, p.address, p.notes, p.nationalOrEconomicId], query);
+      const matched = matchAny([p.name, p.phone, p.address, p.notes, p.nationalOrEconomicId]);
       if (!matched) continue;
 
       if (isCust && shouldInclude('customers')) {
@@ -167,7 +183,8 @@ export function executeScopedGlobalSearch(
   // 2. Products (cost sanitized by snapshot when unauthorized)
   if (shouldInclude('products')) {
     for (const prod of snapshot.products) {
-      if (!matchAny([prod.name, prod.sku, prod.barcode, prod.category, prod.unit], query)) continue;
+      if (enough()) break;
+      if (!matchAny([prod.name, prod.sku, prod.barcode, prod.category, prod.unit])) continue;
       results.push({
         id: `prod_${prod.id}`,
         recordId: prod.id,
@@ -185,13 +202,17 @@ export function executeScopedGlobalSearch(
   // 3. Invoices & Orders (already scoped by role & warehouse)
   if (shouldInclude('invoices') || shouldInclude('orders')) {
     for (const inv of snapshot.invoices) {
+      if (enough()) break;
       const isOrder =
         inv.status === 'draft' || inv.docKind === 'order' || inv.docKind === 'proforma';
       const cat: SearchCategory = isOrder ? 'orders' : 'invoices';
       if (!shouldInclude(cat)) continue;
 
-      const lineNames = inv.lines.map((l) => l.description).join(' ');
-      if (!matchAny([inv.number, inv.partyName, inv.issueDateIso, inv.notes, lineNames], query)) {
+      // Only join the line descriptions when the cheap header fields did not already match.
+      if (
+        !matchAny([inv.number, inv.partyName, inv.issueDateIso, inv.notes]) &&
+        !matchAny([inv.lines.map((l) => l.description).join(' ')])
+      ) {
         continue;
       }
 
@@ -212,7 +233,8 @@ export function executeScopedGlobalSearch(
   // 4. Documents / OCR Review Queue
   if (shouldInclude('documents')) {
     for (const rev of snapshot.reviewQueue) {
-      if (!matchAny([rev.title, rev.partyName, rev.providerName, rev.status], query)) continue;
+      if (enough()) break;
+      if (!matchAny([rev.title, rev.partyName, rev.providerName, rev.status])) continue;
       results.push({
         id: `doc_${rev.id}`,
         recordId: rev.id,
@@ -233,7 +255,8 @@ export function executeScopedGlobalSearch(
   if (shouldInclude('tasks')) {
     const workTasks = snapshot.workTasks ?? [];
     for (const t of workTasks) {
-      if (!matchAny([t.title, t.description, t.assigneeName, t.relatedDocLabel, t.status], query)) {
+      if (enough()) break;
+      if (!matchAny([t.title, t.description, t.assigneeName, t.relatedDocLabel, t.status])) {
         continue;
       }
       results.push({
@@ -251,7 +274,8 @@ export function executeScopedGlobalSearch(
 
     for (const pod of snapshot.workPods ?? []) {
       for (const item of pod.items) {
-        if (!matchAny([item.titleFa, pod.nameFa, item.stage, item.kind], query)) continue;
+        if (enough()) break;
+        if (!matchAny([item.titleFa, pod.nameFa, item.stage, item.kind])) continue;
         results.push({
           id: `handoff_${item.id}`,
           recordId: item.id,
@@ -270,7 +294,8 @@ export function executeScopedGlobalSearch(
   // 6. Payments / Expenses / Payment Promises (finance gated by snapshot)
   if (shouldInclude('payments') && (snapshot.expenses.length > 0 || snapshot.paymentPromises.length > 0)) {
     for (const exp of snapshot.expenses) {
-      if (!matchAny([exp.title, exp.category, exp.dateIso, exp.paymentSource, exp.notes], query)) continue;
+      if (enough()) break;
+      if (!matchAny([exp.title, exp.category, exp.dateIso, exp.paymentSource, exp.notes])) continue;
       results.push({
         id: `exp_${exp.id}`,
         recordId: exp.id,
@@ -284,7 +309,8 @@ export function executeScopedGlobalSearch(
       });
     }
     for (const pp of snapshot.paymentPromises) {
-      if (!matchAny([pp.partyName, pp.notes, pp.promisedDateIso, pp.status], query)) continue;
+      if (enough()) break;
+      if (!matchAny([pp.partyName, pp.notes, pp.promisedDateIso, pp.status])) continue;
       results.push({
         id: `pp_${pp.id}`,
         recordId: pp.id,
@@ -302,7 +328,8 @@ export function executeScopedGlobalSearch(
   // 7. Checks (finance gated by snapshot)
   if (shouldInclude('checks') && snapshot.checks.length > 0) {
     for (const chk of snapshot.checks) {
-      if (!matchAny([chk.partyName, chk.sayadId, chk.serialNumber, chk.bankName, chk.dueDateIso], query)) {
+      if (enough()) break;
+      if (!matchAny([chk.partyName, chk.sayadId, chk.serialNumber, chk.bankName, chk.dueDateIso])) {
         continue;
       }
       results.push({
@@ -325,7 +352,8 @@ export function executeScopedGlobalSearch(
     (auth?.isOwnerOrAdmin || auth?.scopes.payrollAllowed || hasPerm('hr.employee.read'))
   ) {
     for (const emp of snapshot.employees) {
-      if (!matchAny([emp.fullName, emp.roleTitle, emp.phone, emp.hireDateIso], query)) continue;
+      if (enough()) break;
+      if (!matchAny([emp.fullName, emp.roleTitle, emp.phone, emp.hireDateIso])) continue;
       results.push({
         id: `emp_${emp.id}`,
         recordId: emp.id,
@@ -342,7 +370,8 @@ export function executeScopedGlobalSearch(
   // 9. Activities / Audit Logs (already role-filtered by snapshot)
   if (shouldInclude('activities') && snapshot.auditLogs.length > 0) {
     for (const log of snapshot.auditLogs) {
-      if (!matchAny([log.action, log.summary, log.userName, log.targetType], query)) continue;
+      if (enough()) break;
+      if (!matchAny([log.action, log.summary, log.userName, log.targetType])) continue;
       results.push({
         id: `act_${log.id}`,
         recordId: log.id,

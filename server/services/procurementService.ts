@@ -201,10 +201,9 @@ export function createPurchaseRequisitionTx(
   }
 
   return runInTransaction(db, () => {
+    const selectLineProduct = db.prepare('SELECT id, name, cost_price_rial FROM products WHERE id = ? AND business_id = ?');
     const resolvedLines: ProcurementLineItem[] = params.lines.map((l) => {
-      const prod = db
-        .prepare('SELECT id, name, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
-        .get(String(l.productId), actor.businessId) as
+      const prod = selectLineProduct.get(String(l.productId), actor.businessId) as
         | { id: string; name: string; cost_price_rial: number }
         | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالای انتخاب‌شده یافت نشد.');
@@ -375,26 +374,34 @@ export function createPurchaseOrderTx(
       throw new HttpServiceError(400, 'حداقل یک قلم کالا برای سفارش خرید الزامی است.');
     }
 
+    const selectLineProduct = db.prepare('SELECT id, name FROM products WHERE id = ? AND business_id = ?');
     const resolvedLines: ProcurementLineItem[] = params.lines.map((l) => {
-      const prod = db
-        .prepare('SELECT id, name FROM products WHERE id = ? AND business_id = ?')
-        .get(String(l.productId), actor.businessId) as { id: string; name: string } | undefined;
+      const prod = selectLineProduct.get(String(l.productId), actor.businessId) as
+        | { id: string; name: string }
+        | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالای سفارش یافت نشد.');
       const qty = Math.trunc(Number(l.qty));
       const unitPriceRial = Math.trunc(Number(l.unitPriceRial));
-      if (qty <= 0 || unitPriceRial < 0) {
+      if (!Number.isSafeInteger(qty) || qty <= 0 || !Number.isSafeInteger(unitPriceRial) || unitPriceRial < 0) {
         throw new HttpServiceError(400, 'تعداد و قیمت واحد سفارش باید معتبر باشد.');
+      }
+      const lineTotalRial = qty * unitPriceRial;
+      if (!Number.isSafeInteger(lineTotalRial)) {
+        throw new HttpServiceError(400, `مبلغ ردیف «${prod.name}» از محدوده مجاز بیشتر است.`);
       }
       return {
         productId: prod.id,
         productName: prod.name,
         qty,
         unitPriceRial,
-        lineTotalRial: qty * unitPriceRial,
+        lineTotalRial,
       };
     });
 
     const totalAmountRial = resolvedLines.reduce((s, l) => s + l.lineTotalRial, 0);
+    if (!Number.isSafeInteger(totalAmountRial)) {
+      throw new HttpServiceError(400, 'مبلغ کل سفارش خرید از محدوده مجاز بیشتر است.');
+    }
     const id = genId('po');
     const number = nextDocNumber(db, 'purchase_orders', 'PO', actor.businessId);
     const nowIso = new Date().toISOString();
@@ -584,11 +591,39 @@ export function postGoodsReceiptTx(
     let hasQuarantine = false;
     let totalReceivedValueRial = 0;
 
+    const selectGrnProduct = db.prepare(
+      'SELECT id, name, stock_qty, quarantined_qty, damaged_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?'
+    );
+    const updateGrnProductQty = db.prepare(
+      `UPDATE products
+       SET stock_qty = stock_qty + ?,
+           quarantined_qty = COALESCE(quarantined_qty, 0) + ?,
+           damaged_qty = COALESCE(damaged_qty, 0) + ?
+       WHERE id = ? AND business_id = ?`
+    );
+    const insertGrnMovement = db.prepare(
+      `INSERT INTO inventory_movements (
+        id, business_id, product_id, warehouse_id, batch_id, movement_type,
+        qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at
+      ) VALUES (?, ?, ?, ?, NULL, 'grn_receipt', ?, ?, 'goods_receipt_note', ?, ?, ?, ?)`
+    );
+    const insertGrnLayer = db.prepare(
+      `INSERT INTO stock_valuation_layers (
+        id, business_id, product_id, warehouse_id, batch_id, source_type, source_id,
+        unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
+      ) VALUES (?, ?, ?, ?, NULL, 'purchase', ?, ?, ?, ?, ?, ?)`
+    );
+    const insertGrnInspection = db.prepare(
+      `INSERT INTO quality_inspections (
+        id, business_id, source_type, source_id, product_id, product_name,
+        warehouse_id, quarantined_qty, accepted_qty, damaged_qty, status,
+        notes, created_at_iso, updated_at_iso
+      ) VALUES (?, ?, 'grn', ?, ?, ?, ?, ?, 0, 0, 'pending', ?, ?, ?)`
+    );
+
     for (const line of params.lines) {
       const productId = String(line.productId ?? '').trim();
-      const prod = db
-        .prepare('SELECT id, name, stock_qty, quarantined_qty, damaged_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
-        .get(productId, actor.businessId) as
+      const prod = selectGrnProduct.get(productId, actor.businessId) as
         | { id: string; name: string; stock_qty: number; quarantined_qty: number; damaged_qty: number; cost_price_rial: number }
         | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
@@ -643,21 +678,10 @@ export function postGoodsReceiptTx(
       });
       totalReceivedValueRial += lineValue;
 
-      db.prepare(
-        `UPDATE products
-         SET stock_qty = stock_qty + ?,
-             quarantined_qty = COALESCE(quarantined_qty, 0) + ?,
-             damaged_qty = COALESCE(damaged_qty, 0) + ?
-         WHERE id = ? AND business_id = ?`
-      ).run(acceptedQty, quarantinedQty, damagedQty, prod.id, actor.businessId);
+      updateGrnProductQty.run(acceptedQty, quarantinedQty, damagedQty, prod.id, actor.businessId);
 
       if (acceptedQty > 0) {
-        db.prepare(
-          `INSERT INTO inventory_movements (
-            id, business_id, product_id, warehouse_id, batch_id, movement_type,
-            qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at
-          ) VALUES (?, ?, ?, ?, NULL, 'grn_receipt', ?, ?, 'goods_receipt_note', ?, ?, ?, ?)`
-        ).run(
+        insertGrnMovement.run(
           genId('mov'),
           actor.businessId,
           prod.id,
@@ -670,12 +694,7 @@ export function postGoodsReceiptTx(
           nowIso
         );
 
-        db.prepare(
-          `INSERT INTO stock_valuation_layers (
-            id, business_id, product_id, warehouse_id, batch_id, source_type, source_id,
-            unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
-          ) VALUES (?, ?, ?, ?, NULL, 'purchase', ?, ?, ?, ?, ?, ?)`
-        ).run(
+        insertGrnLayer.run(
           genId('svl'),
           actor.businessId,
           prod.id,
@@ -691,13 +710,7 @@ export function postGoodsReceiptTx(
 
       if (quarantinedQty > 0) {
         hasQuarantine = true;
-        db.prepare(
-          `INSERT INTO quality_inspections (
-            id, business_id, source_type, source_id, product_id, product_name,
-            warehouse_id, quarantined_qty, accepted_qty, damaged_qty, status,
-            notes, created_at_iso, updated_at_iso
-          ) VALUES (?, ?, 'grn', ?, ?, ?, ?, ?, 0, 0, 'pending', ?, ?, ?)`
-        ).run(
+        insertGrnInspection.run(
           genId('qc'),
           actor.businessId,
           id,

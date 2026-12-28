@@ -125,20 +125,39 @@ export function getSettlementOverview(db: DatabaseSync, actor: LifecycleActor) {
   const roleId = policy?.role ?? userRoleToRoleId(actor.role);
   const canReverse = actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant';
 
-  const payments = (
-    db
-      .prepare('SELECT * FROM settlement_payments WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
-      .all(actor.businessId) as Array<Record<string, unknown>>
-  ).map((p) => {
-    const pid = String(p.id);
-    const allocs = db
-      .prepare('SELECT id, invoice_id, allocated_amount_rial, status FROM settlement_allocations WHERE business_id = ? AND payment_id = ?')
-      .all(actor.businessId, pid) as Array<{
+  const payments = db
+    .prepare('SELECT * FROM settlement_payments WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
+    .all(actor.businessId) as Array<Record<string, unknown>>;
+
+  // One set-based query for the allocations of all listed payments.
+  const allocsByPayment = new Map<
+    string,
+    Array<{ id: string; invoice_id: string; allocated_amount_rial: number; status: string }>
+  >();
+  if (payments.length > 0) {
+    const allocRows = db
+      .prepare(
+        `SELECT id, payment_id, invoice_id, allocated_amount_rial, status
+         FROM settlement_allocations
+         WHERE business_id = ? AND payment_id IN (${payments.map(() => '?').join(',')})`
+      )
+      .all(actor.businessId, ...payments.map((p) => String(p.id))) as Array<{
       id: string;
+      payment_id: string;
       invoice_id: string;
       allocated_amount_rial: number;
       status: string;
     }>;
+    for (const a of allocRows) {
+      const list = allocsByPayment.get(a.payment_id) ?? [];
+      list.push(a);
+      allocsByPayment.set(a.payment_id, list);
+    }
+  }
+
+  const paymentViews = payments.map((p) => {
+    const pid = String(p.id);
+    const allocs = allocsByPayment.get(pid) ?? [];
 
     let instruments: PaymentInstrument[] = [];
     try {
@@ -174,35 +193,62 @@ export function getSettlementOverview(db: DatabaseSync, actor: LifecycleActor) {
   });
 
   // Authoritative open invoices with remaining balance
+  // Set-based: allocation sums via GROUP BY, outstanding filter applied BEFORE the limit.
   const invoiceRows = db
     .prepare(
-      `SELECT id, number, type, party_id, party_name, issue_date_iso
-       FROM invoices
-       WHERE business_id = ? AND status = 'confirmed'
+      `SELECT id, number, type, party_id, party_name, issue_date_iso, grand, upfront, allocated
+       FROM (
+         SELECT i.id, i.number, i.type, i.party_id, i.party_name, i.issue_date_iso,
+           CASE WHEN json_valid(i.data_json) THEN COALESCE(json_extract(i.data_json, '$.grandTotalRial'), 0) ELSE 0 END AS grand,
+           CASE WHEN json_valid(i.data_json) THEN
+             COALESCE(json_extract(i.data_json, '$.paidCashRial'), 0) +
+             COALESCE(json_extract(i.data_json, '$.paidBankRial'), 0) +
+             COALESCE(json_extract(i.data_json, '$.paidCheckRial'), 0)
+           ELSE 0 END AS upfront,
+           COALESCE(a.total, 0) AS allocated
+         FROM invoices i
+         LEFT JOIN (
+           SELECT invoice_id, SUM(allocated_amount_rial) AS total
+           FROM settlement_allocations
+           WHERE business_id = ? AND status = 'active'
+           GROUP BY invoice_id
+         ) a ON a.invoice_id = i.id
+         WHERE i.business_id = ? AND i.status = 'confirmed'
+       )
+       WHERE grand - upfront - allocated > 0
        ORDER BY issue_date_iso DESC LIMIT 120`
     )
-    .all(actor.businessId) as Array<{
+    .all(actor.businessId, actor.businessId) as Array<{
     id: string;
     number: string;
     type: string;
     party_id: string;
     party_name: string;
     issue_date_iso: string;
+    grand: number;
+    upfront: number;
+    allocated: number;
   }>;
 
-  const openInvoices = invoiceRows
-    .map((inv) => {
-      const bal = computeInvoiceOutstandingRial(db, actor.businessId, inv.id);
-      return {
-        ...bal,
-        partyId: inv.party_id,
-        partyName: inv.party_name,
-        issueDateIso: inv.issue_date_iso,
-      };
-    })
-    .filter((i) => i.outstandingRial > 0);
+  const openInvoices = invoiceRows.map((inv) => {
+    const grandTotalRial = Number(inv.grand ?? 0);
+    const upfrontPaidRial = Number(inv.upfront ?? 0);
+    const allocatedRial = Number(inv.allocated ?? 0);
+    return {
+      invoiceId: inv.id,
+      number: inv.number,
+      type: inv.type,
+      grandTotalRial,
+      upfrontPaidRial,
+      allocatedRial,
+      outstandingRial: Math.max(0, grandTotalRial - upfrontPaidRial - allocatedRial),
+      partyId: inv.party_id,
+      partyName: inv.party_name,
+      issueDateIso: inv.issue_date_iso,
+    };
+  });
 
-  return { payments, openInvoices, canReverse };
+  return { payments: paymentViews, openInvoices, canReverse };
 }
 
 /**
@@ -276,6 +322,26 @@ export function createMixedSettlementTx(
       seenInv.add(al.invoiceId);
 
       const bal = computeInvoiceOutstandingRial(db, actor.businessId, al.invoiceId);
+      const invMeta = db
+        .prepare('SELECT status, party_id FROM invoices WHERE id = ? AND business_id = ?')
+        .get(al.invoiceId, actor.businessId) as { status: string; party_id: string } | undefined;
+      if (!invMeta || invMeta.status !== 'confirmed') {
+        throw new HttpServiceError(
+          400,
+          `فاکتور ${bal.number} تأیید‌شده نیست و امکان تخصیص پرداخت به آن وجود ندارد.`
+        );
+      }
+      if (invMeta.party_id !== party.id) {
+        throw new HttpServiceError(400, `فاکتور ${bal.number} متعلق به طرف‌حساب این پرداخت نیست.`);
+      }
+      const allowedTypes =
+        params.direction === 'receive' ? ['sale', 'purchase_return'] : ['purchase', 'sale_return'];
+      if (!allowedTypes.includes(bal.type)) {
+        throw new HttpServiceError(
+          400,
+          `نوع فاکتور ${bal.number} با جهت این پرداخت (${params.direction === 'receive' ? 'دریافت' : 'پرداخت'}) سازگار نیست.`
+        );
+      }
       if (amountRial > bal.outstandingRial) {
         throw new HttpServiceError(
           400,

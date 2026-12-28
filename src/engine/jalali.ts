@@ -164,7 +164,41 @@ export function diffDaysIso(fromIso: string, toIso: string): number {
   return Math.round((msB - msA) / 86_400_000);
 }
 
+let tehranDateFormatter: Intl.DateTimeFormat | null | undefined;
+
+function getTehranDateFormatter(): Intl.DateTimeFormat | null {
+  if (tehranDateFormatter === undefined) {
+    try {
+      tehranDateFormatter = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'Asia/Tehran',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      });
+    } catch {
+      tehranDateFormatter = null; // runtime without timezone data: fall back to host local date
+    }
+  }
+  return tehranDateFormatter;
+}
+
+/**
+ * Today's calendar date in Asia/Tehran (the business timezone, as used by policies.ts),
+ * independent of the host/browser timezone.
+ */
 export function todayIsoDate(now: Date = new Date()): string {
+  const formatter = getTehranDateFormatter();
+  if (formatter && !Number.isNaN(now.getTime())) {
+    let y = '';
+    let m = '';
+    let d = '';
+    for (const part of formatter.formatToParts(now)) {
+      if (part.type === 'year') y = part.value;
+      else if (part.type === 'month') m = part.value;
+      else if (part.type === 'day') d = part.value;
+    }
+    if (y && m && d) return `${y.padStart(4, '0')}-${m}-${d}`;
+  }
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');

@@ -8,6 +8,7 @@ import type {
 } from '../../src/engine/types.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
 import { appendAuditLog, db } from '../db.ts';
+import { runInTransaction } from '../services/transaction.ts';
 import { assertExpectedVersion, validateBase64Image, VersionConflictError } from '../middleware/security.ts';
 
 function sanitizeStringArray(input: unknown): string[] {
@@ -75,8 +76,17 @@ export function registerMasterDataRoutes(app: Express): void {
     requireRole(['owner', 'accountant', 'warehouse', 'buyer']),
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
+      // Deliberately excludes image_data_url (large base64); it is only touched when a new image is sent.
       const existing = db
-        .prepare('SELECT * FROM products WHERE id = ? AND business_id = ?')
+        .prepare(
+          `SELECT id, sku, barcode, name, unit, purchase_unit, sale_unit, units_per_box, boxes_per_carton,
+                  packaging_type, unit_price_rial, wholesale_price_rial, institutional_price_rial, vip_price_rial,
+                  cost_price_rial, min_stock_threshold, safety_stock, reorder_point, lead_time_days,
+                  brand, model, size_spec, color_spec, category, sub_category, technical_specs_json,
+                  storage_condition, storage_location, variants_json, similar_product_ids_json,
+                  substitute_product_ids_json, track_batches, version
+           FROM products WHERE id = ? AND business_id = ?`
+        )
         .get(String(req.params.id), s.businessId) as Record<string, unknown> | undefined;
 
       if (!existing) {
@@ -96,7 +106,9 @@ export function registerMasterDataRoutes(app: Express): void {
           res.status(409).json({
             error: err.message,
             serverVersion: err.serverVersion,
-            serverRecord: err.serverRecord,
+            serverRecord:
+              db.prepare('SELECT * FROM products WHERE id = ? AND business_id = ?')
+                .get(String(existing.id), s.businessId) ?? err.serverRecord,
           });
           return;
         }
@@ -121,7 +133,14 @@ export function registerMasterDataRoutes(app: Express): void {
 
       let validatedImage: string | null | undefined;
       try {
-        validatedImage = validateOptionalImageDataUrl(body.imageDataUrl);
+        // Skip (expensive) validation when the client simply echoes the stored image back.
+        const unchangedImage =
+          typeof body.imageDataUrl === 'string' &&
+          body.imageDataUrl.length > 0 &&
+          db
+            .prepare('SELECT 1 AS ok FROM products WHERE id = ? AND business_id = ? AND image_data_url = ?')
+            .get(String(existing.id), s.businessId, body.imageDataUrl) !== undefined;
+        validatedImage = unchangedImage ? undefined : validateOptionalImageDataUrl(body.imageDataUrl);
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'تصویر نامعتبر است.' });
         return;
@@ -189,7 +208,7 @@ export function registerMasterDataRoutes(app: Express): void {
           min_stock_threshold = ?, safety_stock = ?, reorder_point = ?, lead_time_days = ?,
           brand = ?, model = ?, size_spec = ?, color_spec = ?, category = ?, sub_category = ?,
           technical_specs_json = ?, storage_condition = ?, storage_location = ?,
-          image_data_url = ?, variants_json = ?, similar_product_ids_json = ?, substitute_product_ids_json = ?,
+          image_data_url = CASE WHEN ? = 1 THEN ? ELSE image_data_url END, variants_json = ?, similar_product_ids_json = ?, substitute_product_ids_json = ?,
           track_batches = ?, version = ?, updated_at = ?
         WHERE id = ? AND business_id = ?`
       ).run(
@@ -230,7 +249,8 @@ export function registerMasterDataRoutes(app: Express): void {
         body.storageLocation !== undefined
           ? String(body.storageLocation || '').trim() || null
           : (existing.storage_location as string | null),
-        validatedImage !== undefined ? validatedImage : (existing.image_data_url as string | null),
+        validatedImage !== undefined ? 1 : 0,
+        validatedImage ?? null,
         variantsJson,
         similarJson,
         substituteJson,
@@ -302,6 +322,7 @@ export function registerMasterDataRoutes(app: Express): void {
       }
 
       const nowIso = new Date().toISOString();
+      const linkResult = runInTransaction(db, () => {
       if (isPrimary) {
         db.prepare('UPDATE product_suppliers SET is_primary = 0 WHERE product_id = ? AND business_id = ?').run(
           product.id,
@@ -334,8 +355,7 @@ export function registerMasterDataRoutes(app: Express): void {
           existingLink.id,
           s.businessId
         );
-        res.json({ id: existingLink.id, updated: true });
-        return;
+        return { id: existingLink.id, updated: true };
       }
 
       const id = `ps_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -361,6 +381,14 @@ export function registerMasterDataRoutes(app: Express): void {
         String(notes).trim() || null,
         nowIso
       );
+      return { id, updated: false };
+      });
+
+      if (linkResult.updated) {
+        res.json(linkResult);
+        return;
+      }
+      const id = linkResult.id;
 
       appendAuditLog({
         businessId: s.businessId,

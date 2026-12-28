@@ -34,6 +34,7 @@ import {
   reverseSettlementPaymentTx,
 } from '../services/settlementService.ts';
 import {
+  cancelSalesOrderTx,
   createSalesOrderTx,
   dispatchDeliveryOrderTx,
   getSalesLogisticsOverview,
@@ -481,6 +482,38 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
         res.json(reserveSalesOrderInventoryTx(db, actorFrom(req), String(req.params.id)));
       } catch (err) {
         handleErr(res, err, 'خطا در رزرو موجودی.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/enterprise/sales-orders/:id/cancel',
+    requireAuth,
+    requireAnyPermission(['sales.order.manage', 'inventory.movement.create'], {
+      getTarget: (req) => {
+        const row = db.prepare(
+          'SELECT warehouse_id FROM sales_orders WHERE id = ? AND business_id = ?'
+        ).get(String(req.params.id), req.session!.businessId) as { warehouse_id: string } | undefined;
+        return { warehouseId: row?.warehouse_id ?? null };
+      },
+    }),
+    (req: AuthenticatedRequest, res) => {
+      const session = req.session!;
+      const idempotencyKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
+      try {
+        const result = executeIdempotentMutation(db, {
+          businessId: session.businessId,
+          idempotencyKey,
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 200,
+            body: cancelSalesOrderTx(db, actorFrom(req), String(req.params.id)),
+          }),
+        });
+        res.status(result.statusCode).json(result.body);
+      } catch (err) {
+        handleErr(res, err, 'خطا در لغو سفارش فروش.');
       }
     }
   );

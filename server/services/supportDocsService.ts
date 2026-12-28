@@ -41,20 +41,19 @@ export function getSupportOverview(db: DatabaseSync, actor: LifecycleActor) {
   if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales') {
     throw new HttpServiceError(403, 'دسترسی به میز پشتیبانی برای نقش فعلی فعال نیست.');
   }
-  const assignedPartyIds = roleId === 'sales'
-    ? new Set(
-        (db.prepare(
-          'SELECT id FROM parties WHERE business_id = ? AND assigned_salesperson_id = ?'
-        ).all(actor.businessId, actor.userId) as Array<{ id: string }>).map((row) => row.id)
-      )
-    : null;
+  // Scope is applied in SQL (before LIMIT) so a salesperson never sees an empty list
+  // just because other customers' rows are newer. Fail-closed: no assigned party => no rows.
+  const salesScoped = roleId === 'sales';
+  const assignedPartySql = `party_id IN (SELECT id FROM parties WHERE business_id = ? AND assigned_salesperson_id = ?)`;
+  const scopeArgs = salesScoped ? [actor.userId] : [];
 
   const tickets = (
     db
-      .prepare('SELECT * FROM support_tickets WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
-      .all(actor.businessId) as Array<Record<string, unknown>>
-  ).filter((row) =>
-    assignedPartyIds === null || (row.party_id !== null && assignedPartyIds.has(String(row.party_id)))
+      .prepare(
+        `SELECT * FROM support_tickets WHERE business_id = ?${salesScoped ? ` AND ${assignedPartySql}` : ''}
+         ORDER BY created_at_iso DESC LIMIT 100`
+      )
+      .all(...(salesScoped ? [actor.businessId, actor.businessId, ...scopeArgs] : [actor.businessId])) as Array<Record<string, unknown>>
   ).map((t) => ({
     id: String(t.id),
     number: String(t.number),
@@ -72,10 +71,12 @@ export function getSupportOverview(db: DatabaseSync, actor: LifecycleActor) {
 
   const returns = (
     db
-      .prepare('SELECT * FROM customer_returns WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
-      .all(actor.businessId) as Array<Record<string, unknown>>
-  ).filter((row) => assignedPartyIds === null || assignedPartyIds.has(String(row.party_id)))
-  .map((r) => ({
+      .prepare(
+        `SELECT * FROM customer_returns WHERE business_id = ?${salesScoped ? ` AND ${assignedPartySql}` : ''}
+         ORDER BY created_at_iso DESC LIMIT 100`
+      )
+      .all(...(salesScoped ? [actor.businessId, actor.businessId, ...scopeArgs] : [actor.businessId])) as Array<Record<string, unknown>>
+  ).map((r) => ({
     id: String(r.id),
     number: String(r.number),
     originalInvoiceId: r.original_invoice_id ? String(r.original_invoice_id) : null,
@@ -275,30 +276,40 @@ export function createQuarantineReturnTx(
     const resolvedLines: Array<{ productId: string; productName: string; qty: number; unitPriceRial: number }> = [];
     let totalReturnRial = 0;
 
+    const selectProduct = db.prepare('SELECT id, name, unit_price_rial FROM products WHERE id = ? AND business_id = ?');
+    const quarantineProduct = db.prepare(
+      `UPDATE products SET quarantined_qty = COALESCE(quarantined_qty, 0) + ? WHERE id = ? AND business_id = ?`
+    );
+    const insertInspection = db.prepare(
+      `INSERT INTO quality_inspections (
+        id, business_id, source_type, source_id, product_id, product_name,
+        warehouse_id, quarantined_qty, accepted_qty, damaged_qty, status,
+        notes, created_at_iso, updated_at_iso
+      ) VALUES (?, ?, 'sale_return', ?, ?, ?, ?, ?, 0, 0, 'pending', ?, ?, ?)`
+    );
+
     for (const l of params.lines) {
-      const prod = db
-        .prepare('SELECT id, name, unit_price_rial FROM products WHERE id = ? AND business_id = ?')
-        .get(l.productId, actor.businessId) as { id: string; name: string; unit_price_rial: number } | undefined;
+      const prod = selectProduct.get(l.productId, actor.businessId) as
+        | { id: string; name: string; unit_price_rial: number }
+        | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
       const qty = Math.trunc(Number(l.qty));
-      if (qty <= 0) throw new HttpServiceError(400, 'تعداد مرجوعی باید مثبت باشد.');
+      if (!Number.isSafeInteger(qty) || qty <= 0) {
+        throw new HttpServiceError(400, `تعداد مرجوعی «${prod.name}» باید عدد صحیح مثبت باشد.`);
+      }
       const unitPriceRial = Number.isSafeInteger(Number(l.unitPriceRial))
         ? Math.max(0, Math.trunc(Number(l.unitPriceRial)))
         : prod.unit_price_rial;
-      totalReturnRial += qty * unitPriceRial;
+      const lineTotalRial = qty * unitPriceRial;
+      if (!Number.isSafeInteger(lineTotalRial) || !Number.isSafeInteger(totalReturnRial + lineTotalRial)) {
+        throw new HttpServiceError(400, `مبلغ مرجوعی «${prod.name}» از محدوده مجاز بیشتر است.`);
+      }
+      totalReturnRial += lineTotalRial;
 
       // Put returned stock into QUARANTINE (NOT available stock_qty!)
-      db.prepare(
-        `UPDATE products SET quarantined_qty = COALESCE(quarantined_qty, 0) + ? WHERE id = ? AND business_id = ?`
-      ).run(qty, prod.id, actor.businessId);
+      quarantineProduct.run(qty, prod.id, actor.businessId);
 
-      db.prepare(
-        `INSERT INTO quality_inspections (
-          id, business_id, source_type, source_id, product_id, product_name,
-          warehouse_id, quarantined_qty, accepted_qty, damaged_qty, status,
-          notes, created_at_iso, updated_at_iso
-        ) VALUES (?, ?, 'sale_return', ?, ?, ?, ?, ?, 0, 0, 'pending', ?, ?, ?)`
-      ).run(
+      insertInspection.run(
         genId('qc'),
         actor.businessId,
         id,
@@ -359,13 +370,18 @@ export function getDocumentsOverview(db: DatabaseSync, actor: LifecycleActor) {
   }
   const isPrivileged = actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant';
 
-  const rows = db
-    .prepare('SELECT * FROM enterprise_documents WHERE business_id = ? ORDER BY updated_at_iso DESC LIMIT 120')
-    .all(actor.businessId) as Array<Record<string, unknown>>;
-
-  const visible = isPrivileged
-    ? rows
-    : rows.filter((d) => String(d.access_scope) !== 'restricted' || String(d.owner_user_id) === actor.userId);
+  // Restricted-document visibility is filtered in SQL so it applies before the LIMIT.
+  const visible = (isPrivileged
+    ? db
+        .prepare('SELECT * FROM enterprise_documents WHERE business_id = ? ORDER BY updated_at_iso DESC LIMIT 120')
+        .all(actor.businessId)
+    : db
+        .prepare(
+          `SELECT * FROM enterprise_documents
+           WHERE business_id = ? AND (COALESCE(access_scope, '') <> 'restricted' OR owner_user_id = ?)
+           ORDER BY updated_at_iso DESC LIMIT 120`
+        )
+        .all(actor.businessId, actor.userId)) as Array<Record<string, unknown>>;
 
   const today = todayIsoDate();
   const docs = visible.map((d) => {

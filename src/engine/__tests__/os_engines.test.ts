@@ -406,6 +406,10 @@ describe('Security guards and idempotent database migrations', () => {
       '020_ai_workbook_analyses',
       '021_ai_user_private_memories',
       '022_ai_assistant_persistent_conversations',
+      '023_tenant_query_indexes',
+      '024_enterprise_list_sort_indexes',
+      '025_document_sequences_and_invoice_number_unique',
+      '026_housekeeping_indexes',
     ]);
 
     const second = runMigrations(db);

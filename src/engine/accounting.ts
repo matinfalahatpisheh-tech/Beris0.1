@@ -732,35 +732,140 @@ export function computeTrialBalance(entries: JournalEntry[]): AccountBalanceRow[
   return Array.from(map.values()).sort((a, b) => a.accountCode.localeCompare(b.accountCode));
 }
 
-export function computePartyBalances(
-  parties: Party[],
-  invoices: InvoiceRecord[],
-  checks: CheckRecord[],
-  entries: JournalEntry[],
-  asOfIso: string
-): PartyBalanceSummary[] {
-  return parties.map((party) => {
-    let receivableDebit = 0;
-    let receivableCredit = 0;
-    let payableDebit = 0;
-    let payableCredit = 0;
-    const docIds = new Set<string>();
+/** Per-party receivable (1100) / payable (2100) ledger totals. */
+export interface PartyLedgerTotals {
+  receivableDebitRial: number;
+  receivableCreditRial: number;
+  payableDebitRial: number;
+  payableCreditRial: number;
+  /** Reference ids of entries that touched the party's 1100/2100 lines, in first-seen order. */
+  documentIds: Set<string>;
+}
 
-    for (const entry of entries) {
-      for (const line of entry.lines) {
-        if (line.partyId !== party.id) continue;
-        if (line.accountCode === '1100') {
-          receivableDebit += line.debitRial;
-          receivableCredit += line.creditRial;
-          docIds.add(entry.referenceId);
-        } else if (line.accountCode === '2100') {
-          payableDebit += line.debitRial;
-          payableCredit += line.creditRial;
-          docIds.add(entry.referenceId);
-        }
+/**
+ * Everything the report functions need from the journal, built in ONE pass over all lines.
+ * Build it once per render/request with `buildLedgerAggregate(entries)` and pass it as the
+ * optional last argument to computeLiquiditySummary, computeProfitAndLoss, computeBalanceSheet,
+ * computeCashFlowForecast, simulateCheckBounceImpact, computePartyBalances and computePartyBalance.
+ * Treat it as read-only; it must be rebuilt whenever the entries change.
+ */
+export interface LedgerAggregate {
+  /** Identical to computeTrialBalance(entries). */
+  readonly trialBalance: readonly AccountBalanceRow[];
+  readonly accounts: ReadonlyMap<string, AccountBalanceRow>;
+  /** entries.map((e) => e.referenceId) */
+  readonly referenceIds: readonly string[];
+  /** Per account code: referenceId of each entry having at least one line on that account (entry order). */
+  readonly referenceIdsByAccount: ReadonlyMap<string, readonly string[]>;
+  /** Keyed by line.partyId; only 1100/2100 lines contribute. */
+  readonly partyTotals: ReadonlyMap<string | undefined, PartyLedgerTotals>;
+}
+
+function addPartyLine(
+  totalsByParty: Map<string | undefined, PartyLedgerTotals>,
+  line: JournalLine,
+  referenceId: string
+): void {
+  const isReceivable = line.accountCode === '1100';
+  if (!isReceivable && line.accountCode !== '2100') return;
+  let totals = totalsByParty.get(line.partyId);
+  if (!totals) {
+    totals = {
+      receivableDebitRial: 0,
+      receivableCreditRial: 0,
+      payableDebitRial: 0,
+      payableCreditRial: 0,
+      documentIds: new Set<string>(),
+    };
+    totalsByParty.set(line.partyId, totals);
+  }
+  if (isReceivable) {
+    totals.receivableDebitRial += line.debitRial;
+    totals.receivableCreditRial += line.creditRial;
+  } else {
+    totals.payableDebitRial += line.debitRial;
+    totals.payableCreditRial += line.creditRial;
+  }
+  totals.documentIds.add(referenceId);
+}
+
+export function buildLedgerAggregate(entries: JournalEntry[]): LedgerAggregate {
+  const accounts = new Map<string, AccountBalanceRow>();
+  const referenceIds: string[] = new Array(entries.length);
+  const referenceIdsByAccount = new Map<string, string[]>();
+  const lastEntryIndexByAccount = new Map<string, number>();
+  const partyTotals = new Map<string | undefined, PartyLedgerTotals>();
+
+  for (let entryIndex = 0; entryIndex < entries.length; entryIndex++) {
+    const entry = entries[entryIndex];
+    referenceIds[entryIndex] = entry.referenceId;
+    for (const line of entry.lines) {
+      const code = line.accountCode;
+      let row = accounts.get(code);
+      if (!row) {
+        row = {
+          accountCode: code,
+          accountName: ACCOUNT_NAMES[code] ?? line.accountName,
+          debitTotalRial: 0,
+          creditTotalRial: 0,
+          netBalanceRial: 0,
+        };
+        accounts.set(code, row);
       }
-    }
+      row.debitTotalRial += line.debitRial;
+      row.creditTotalRial += line.creditRial;
+      row.netBalanceRial = row.debitTotalRial - row.creditTotalRial;
 
+      if (lastEntryIndexByAccount.get(code) !== entryIndex) {
+        lastEntryIndexByAccount.set(code, entryIndex);
+        const ids = referenceIdsByAccount.get(code);
+        if (ids) ids.push(entry.referenceId);
+        else referenceIdsByAccount.set(code, [entry.referenceId]);
+      }
+
+      addPartyLine(partyTotals, line, entry.referenceId);
+    }
+  }
+
+  const trialBalance = Array.from(accounts.values()).sort((a, b) => a.accountCode.localeCompare(b.accountCode));
+  return { trialBalance, accounts, referenceIds, referenceIdsByAccount, partyTotals };
+}
+
+function buildPartyTotalsOnly(entries: JournalEntry[]): Map<string | undefined, PartyLedgerTotals> {
+  const partyTotals = new Map<string | undefined, PartyLedgerTotals>();
+  for (const entry of entries) {
+    for (const line of entry.lines) addPartyLine(partyTotals, line, entry.referenceId);
+  }
+  return partyTotals;
+}
+
+function isOpenCheckStatus(status: CheckStatus): boolean {
+  return status === 'in_flow' || status === 'deposited';
+}
+
+function isAgingSaleInvoice(inv: InvoiceRecord): boolean {
+  return inv.status === 'confirmed' && inv.type === 'sale' && inv.remainingCreditRial > 0;
+}
+
+/**
+ * Builds one party summary.
+ * `agingSales` = the party's confirmed sale invoices with remaining credit, in input order
+ * (sorted here, in place; sorting is stable and idempotent).
+ */
+function summarizePartyBalance(
+  party: Party,
+  totals: PartyLedgerTotals | undefined,
+  agingSales: InvoiceRecord[] | undefined,
+  openChecksCount: number,
+  bouncedChecksCount: number,
+  asOfIso: string
+): PartyBalanceSummary {
+  const receivableDebit = totals?.receivableDebitRial ?? 0;
+  const receivableCredit = totals?.receivableCreditRial ?? 0;
+  const payableDebit = totals?.payableDebitRial ?? 0;
+  const payableCredit = totals?.payableCreditRial ?? 0;
+
+  {
     // Positive means party owes the business; negative means business owes the party
     const netReceivableRial = (receivableDebit - receivableCredit) - (payableCredit - payableDebit);
 
@@ -776,9 +881,9 @@ export function computePartyBalances(
     // Allocate outstanding receivable across unpaid confirmed sale invoices (FIFO-style)
     if (netReceivableRial > 0) {
       let remainingToAllocate = netReceivableRial;
-      const confirmedSales = invoices
-        .filter((inv) => inv.partyId === party.id && inv.status === 'confirmed' && inv.type === 'sale' && inv.remainingCreditRial > 0)
-        .sort((a, b) => b.issueDateIso.localeCompare(a.issueDateIso));
+      const confirmedSales = agingSales
+        ? agingSales.sort((a, b) => b.issueDateIso.localeCompare(a.issueDateIso))
+        : [];
 
       for (const inv of confirmedSales) {
         if (remainingToAllocate <= 0) break;
@@ -803,10 +908,6 @@ export function computePartyBalances(
       }
     }
 
-    const partyChecks = checks.filter((c) => c.partyId === party.id && c.direction === 'receivable');
-    const openChecksCount = partyChecks.filter((c) => c.status === 'in_flow' || c.status === 'deposited').length;
-    const bouncedChecksCount = partyChecks.filter((c) => c.status === 'bounced').length;
-
     // Deterministic Risk Score (0-100) based purely on bounced checks & overdue days
     const bouncedPenalty = Math.min(60, bouncedChecksCount * 30);
     const delayPenalty = Math.min(40, Math.max(0, Math.floor(maxOverdueDays / 2)));
@@ -816,8 +917,8 @@ export function computePartyBalances(
 
     const trace: SourceTrace = {
       label: `تراز حساب ${party.name}`,
-      formula: 'مانده بدهکاری مشتری (۱۱۰) − مانده بستانکاری تأمین‌کننده (۲۱۰۰)'.replace('', '۰'),
-      documentIds: Array.from(docIds),
+      formula: 'مانده بدهکاری مشتری (۱۱۰۰) − مانده بستانکاری تأمین‌کننده (۲۱۰۰)',
+      documentIds: totals ? Array.from(totals.documentIds) : [],
       details: [
         `خالص حساب: ${formatToman(Math.abs(netReceivableRial))} (${netReceivableRial >= 0 ? 'بدهکار به شما' : 'طلبکار از شما'})`,
         `چک‌های در جریان: ${toPersianDigits(openChecksCount)} فقره · چک برگشتی: ${toPersianDigits(bouncedChecksCount)} فقره`,
@@ -838,18 +939,94 @@ export function computePartyBalances(
       riskLevel,
       trace,
     };
+  }
+}
+
+export function computePartyBalances(
+  parties: Party[],
+  invoices: InvoiceRecord[],
+  checks: CheckRecord[],
+  entries: JournalEntry[],
+  asOfIso: string,
+  ledger?: LedgerAggregate
+): PartyBalanceSummary[] {
+  if (parties.length === 0) return [];
+  const totalsByParty = ledger ? ledger.partyTotals : buildPartyTotalsOnly(entries);
+
+  const agingSalesByParty = new Map<string, InvoiceRecord[]>();
+  for (const inv of invoices) {
+    if (!isAgingSaleInvoice(inv)) continue;
+    const bucket = agingSalesByParty.get(inv.partyId);
+    if (bucket) bucket.push(inv);
+    else agingSalesByParty.set(inv.partyId, [inv]);
+  }
+
+  const checkCountsByParty = new Map<string, { open: number; bounced: number }>();
+  for (const c of checks) {
+    if (c.direction !== 'receivable') continue;
+    let counts = checkCountsByParty.get(c.partyId);
+    if (!counts) {
+      counts = { open: 0, bounced: 0 };
+      checkCountsByParty.set(c.partyId, counts);
+    }
+    if (isOpenCheckStatus(c.status)) counts.open += 1;
+    else if (c.status === 'bounced') counts.bounced += 1;
+  }
+
+  return parties.map((party) => {
+    const counts = checkCountsByParty.get(party.id);
+    return summarizePartyBalance(
+      party,
+      totalsByParty.get(party.id),
+      agingSalesByParty.get(party.id),
+      counts?.open ?? 0,
+      counts?.bounced ?? 0,
+      asOfIso
+    );
   });
+}
+
+/** Same result as `computePartyBalances([party], …)[0]`, for callers that need one party only. */
+export function computePartyBalance(
+  party: Party,
+  invoices: InvoiceRecord[],
+  checks: CheckRecord[],
+  entries: JournalEntry[],
+  asOfIso: string,
+  ledger?: LedgerAggregate
+): PartyBalanceSummary {
+  let totals: PartyLedgerTotals | undefined;
+  if (ledger) {
+    totals = ledger.partyTotals.get(party.id);
+  } else {
+    const own = new Map<string | undefined, PartyLedgerTotals>();
+    for (const entry of entries) {
+      for (const line of entry.lines) {
+        if (line.partyId === party.id) addPartyLine(own, line, entry.referenceId);
+      }
+    }
+    totals = own.get(party.id);
+  }
+  const agingSales = invoices.filter((inv) => inv.partyId === party.id && isAgingSaleInvoice(inv));
+  let open = 0;
+  let bounced = 0;
+  for (const c of checks) {
+    if (c.partyId !== party.id || c.direction !== 'receivable') continue;
+    if (isOpenCheckStatus(c.status)) open += 1;
+    else if (c.status === 'bounced') bounced += 1;
+  }
+  return summarizePartyBalance(party, totals, agingSales, open, bounced, asOfIso);
 }
 
 export function computeLiquiditySummary(
   entries: JournalEntry[],
   invoices: InvoiceRecord[],
   checks: CheckRecord[],
-  asOfIso: string
+  asOfIso: string,
+  ledger: LedgerAggregate = buildLedgerAggregate(entries)
 ): LiquiditySummary {
-  const tb = computeTrialBalance(entries);
-  const cashRow = tb.find((r) => r.accountCode === '1010');
-  const bankRow = tb.find((r) => r.accountCode === '1020');
+  const cashRow = ledger.accounts.get('1010');
+  const bankRow = ledger.accounts.get('1020');
 
   const cashBalanceRial = cashRow ? cashRow.netBalanceRial : 0;
   const bankBalanceRial = bankRow ? bankRow.netBalanceRial : 0;
@@ -900,13 +1077,13 @@ export function computeLiquiditySummary(
       cash: {
         label: 'موجودی صندوق (حساب ۱۰۱۰)',
         formula: 'جمع بدهکار صندوق − جمع بستانکار صندوق از دفتر روزنامه',
-        documentIds: entries.filter((e) => e.lines.some((l) => l.accountCode === '1010')).map((e) => e.referenceId),
+        documentIds: ledger.referenceIdsByAccount.get('1010')?.slice() ?? [],
         details: [`مانده قطعی صندوق: ${formatToman(cashBalanceRial)}`],
       },
       bank: {
         label: 'موجودی بانک (حساب ۱۰۲۰)',
         formula: 'جمع بدهکار بانک − جمع بستانکار بانک از دفتر روزنامه',
-        documentIds: entries.filter((e) => e.lines.some((l) => l.accountCode === '1020')).map((e) => e.referenceId),
+        documentIds: ledger.referenceIdsByAccount.get('1020')?.slice() ?? [],
         details: [`مانده قطعی بانک: ${formatToman(bankBalanceRial)}`],
       },
       receivables7d: {
@@ -1030,9 +1207,11 @@ export function generateJournalForSettlement(
   };
 }
 
-export function computeProfitAndLoss(entries: JournalEntry[]): ProfitAndLossSummary {
-  const tb = computeTrialBalance(entries);
-  const byCode = (code: AccountCode) => tb.find((r) => r.accountCode === code);
+export function computeProfitAndLoss(
+  entries: JournalEntry[],
+  ledger: LedgerAggregate = buildLedgerAggregate(entries)
+): ProfitAndLossSummary {
+  const byCode = (code: AccountCode) => ledger.accounts.get(code);
 
   // Revenue has credit balance (credit - debit)
   const salesRow = byCode('4100');
@@ -1068,7 +1247,7 @@ export function computeProfitAndLoss(entries: JournalEntry[]): ProfitAndLossSumm
     trace: {
       label: 'صورت سود و زیان عملیاتی',
       formula: 'فروش خالص (۴۱۰۰ − ۴۱۱۰) − بهای تمام‌شده کالای فروش‌رفته (۵۲۰۰) − خرید دوره‌ای (۵۱۰۰) − هزینه‌های عملیاتی (۶۱۰۰)',
-      documentIds: entries.map((e) => e.referenceId),
+      documentIds: ledger.referenceIds.slice(),
       details: [
         `فروش ناخالص: ${formatToman(salesRevenueRial)}`,
         `برگشت از فروش: ${formatToman(salesReturnsRial)}`,
@@ -1090,12 +1269,20 @@ export function computeCashFlowForecast(
   asOfIso: string,
   horizonDays: 30 | 60 | 90,
   scenario: CashFlowScenario = 'baseline',
-  excludedCheckId?: string
+  excludedCheckId?: string,
+  ledger: LedgerAggregate = buildLedgerAggregate(entries)
 ): CashFlowForecast {
-  const liquidity = computeLiquiditySummary(entries, invoices, checks, asOfIso);
+  const liquidity = computeLiquiditySummary(entries, invoices, checks, asOfIso, ledger);
   const startingLiquidRial = liquidity.totalLiquidRial;
-  const partyRisks = computePartyBalances(parties, invoices, checks, entries, asOfIso);
-  const highRiskPartyIds = new Set(partyRisks.filter((p) => p.riskLevel === 'بالا').map((p) => p.partyId));
+  // Party risk only matters for the "exclude risky checks" scenario.
+  const highRiskPartyIds =
+    scenario === 'exclude_risky_checks'
+      ? new Set(
+          computePartyBalances(parties, invoices, checks, entries, asOfIso, ledger)
+            .filter((p) => p.riskLevel === 'بالا')
+            .map((p) => p.partyId)
+        )
+      : new Set<string>();
 
   // Build 30-day or 15-day buckets depending on horizon
   const stepDays = horizonDays === 30 ? 10 : horizonDays === 60 ? 15 : 30;
@@ -1215,15 +1402,15 @@ export function computeCashFlowForecast(
 export function computeBalanceSheet(
   entries: JournalEntry[],
   products: Product[],
-  asOfDateIso: string
+  asOfDateIso: string,
+  ledger: LedgerAggregate = buildLedgerAggregate(entries)
 ): BalanceSheetSummary {
-  const tb = computeTrialBalance(entries);
   const netDebit = (code: AccountCode) => {
-    const row = tb.find((r) => r.accountCode === code);
+    const row = ledger.accounts.get(code);
     return row ? row.debitTotalRial - row.creditTotalRial : 0;
   };
   const netCredit = (code: AccountCode) => {
-    const row = tb.find((r) => r.accountCode === code);
+    const row = ledger.accounts.get(code);
     return row ? row.creditTotalRial - row.debitTotalRial : 0;
   };
 
@@ -1251,7 +1438,7 @@ export function computeBalanceSheet(
   const vatPayableRial = netCredit('2200');
   const totalLiabilitiesRial = accountsPayableRial + notesPayableRial + vatPayableRial;
 
-  const pnl = computeProfitAndLoss(entries);
+  const pnl = computeProfitAndLoss(entries, ledger);
   const retainedOperatingEarningsRial = pnl.operatingProfitRial;
   const openingAndCapitalImbalanceRial =
     totalAssetsRial - totalLiabilitiesRial - retainedOperatingEarningsRial;
@@ -1283,7 +1470,7 @@ export function computeBalanceSheet(
     trace: {
       label: 'ترازنامه (Balance Sheet)',
       formula: 'دارایی‌ها = بدهی‌ها + حقوق صاحبان سرمایه (سود انباشته عملیاتی)',
-      documentIds: entries.map((e) => e.referenceId),
+      documentIds: ledger.referenceIds.slice(),
       details: [
         `مجموع دارایی‌ها: ${formatToman(totalAssetsRial)} (ارزش دفتری انبار: ${formatToman(ledgerInventoryRial)} · کاتالوگ: ${formatToman(catalogInventoryValuationRial)})`,
         `مجموع بدهی‌ها: ${formatToman(totalLiabilitiesRial)}`,
@@ -1339,9 +1526,10 @@ export function simulateCheckBounceImpact(
   invoices: InvoiceRecord[],
   checks: CheckRecord[],
   asOfIso: string,
-  targetCheckId?: string
+  targetCheckId?: string,
+  ledger?: LedgerAggregate
 ): CheckBounceImpactReport {
-  const liquidity = computeLiquiditySummary(entries, invoices, checks, asOfIso);
+  const liquidity = computeLiquiditySummary(entries, invoices, checks, asOfIso, ledger);
   const tomorrowIso = addDaysIso(asOfIso, 1);
 
   const activeReceivables = checks
@@ -1418,35 +1606,62 @@ export function simulateCheckBounceImpact(
 export function findDuplicateParties(parties: Party[]): DuplicatePartyMatch[] {
   const matches: DuplicatePartyMatch[] = [];
   const seenPairs = new Set<string>();
+  const count = parties.length;
 
-  for (let i = 0; i < parties.length; i++) {
-    for (let j = i + 1; j < parties.length; j++) {
-      const a = parties[i];
-      const b = parties[j];
-      const phoneA = toAsciiDigits(a.phone).replace(/\D/g, '');
-      const phoneB = toAsciiDigits(b.phone).replace(/\D/g, '');
-      const nameA = normalizePersianTight(a.name.replace(/\([^)]*\)/g, ''));
-      const nameB = normalizePersianTight(b.name.replace(/\([^)]*\)/g, ''));
+  // Normalise once per party (was re-done for every pair).
+  const phones: string[] = new Array(count);
+  const names: string[] = new Array(count);
+  // Indices (ascending) of parties sharing each matchable phone number.
+  const indicesByPhone = new Map<string, number[]>();
+  for (let i = 0; i < count; i++) {
+    const p = parties[i];
+    phones[i] = toAsciiDigits(p.phone).replace(/\D/g, '');
+    names[i] = normalizePersianTight(p.name.replace(/\([^)]*\)/g, ''));
+    if (phones[i].length >= 8) {
+      const group = indicesByPhone.get(phones[i]);
+      if (group) group.push(i);
+      else indicesByPhone.set(phones[i], [i]);
+    }
+  }
 
-      let reason: string | null = null;
-      if (phoneA.length >= 8 && phoneA === phoneB) {
-        reason = 'شماره تماس یکسان';
-      } else if (nameA.length >= 4 && (nameA === nameB || nameA.includes(nameB) || nameB.includes(nameA))) {
-        reason = 'نام مشابه در سیستم';
-      }
+  const record = (i: number, j: number, reason: string) => {
+    const a = parties[i];
+    const b = parties[j];
+    const key = `${a.id}:${b.id}`;
+    if (seenPairs.has(key)) return;
+    seenPairs.add(key);
+    matches.push({
+      primaryPartyId: a.id,
+      primaryPartyName: a.name,
+      duplicatePartyId: b.id,
+      duplicatePartyName: b.name,
+      reason,
+    });
+  };
 
-      if (reason) {
-        const key = `${a.id}:${b.id}`;
-        if (!seenPairs.has(key)) {
-          seenPairs.add(key);
-          matches.push({
-            primaryPartyId: a.id,
-            primaryPartyName: a.name,
-            duplicatePartyId: b.id,
-            duplicatePartyName: b.name,
-            reason,
-          });
+  for (let i = 0; i < count; i++) {
+    const phoneA = phones[i];
+    const nameA = names[i];
+    const phoneMatchable = phoneA.length >= 8;
+
+    if (nameA.length >= 4) {
+      // Name containment cannot be indexed; scan later parties with pre-normalised values.
+      for (let j = i + 1; j < count; j++) {
+        if (phoneMatchable && phoneA === phones[j]) {
+          record(i, j, 'شماره تماس یکسان');
+        } else {
+          const nameB = names[j];
+          if (nameA === nameB || nameA.includes(nameB) || nameB.includes(nameA)) {
+            record(i, j, 'نام مشابه در سیستم');
+          }
         }
+      }
+    } else if (phoneMatchable) {
+      // Short name: only a same-phone partner can match, so look it up instead of scanning.
+      const group = indicesByPhone.get(phoneA);
+      if (!group || group.length < 2) continue;
+      for (const j of group) {
+        if (j > i) record(i, j, 'شماره تماس یکسان');
       }
     }
   }

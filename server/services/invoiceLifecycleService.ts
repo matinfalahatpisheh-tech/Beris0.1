@@ -93,17 +93,32 @@ function getDefaultWarehouseId(db: DatabaseSync, businessId: string): string {
   return row?.id ?? 'wh_default';
 }
 
-function loadProductsMap(db: DatabaseSync, businessId: string): Map<string, ProductRow> {
+/** Builds ` AND <column> IN (?, ?, ...)` for an optional product filter. */
+function productFilterSql(column: string, productIds?: string[]): string {
+  if (!productIds) return '';
+  return ` AND ${column} IN (${productIds.length > 0 ? productIds.map(() => '?').join(', ') : 'NULL'})`;
+}
+
+function distinctProductIds(lines: Array<{ productId?: string }>): string[] {
+  return [...new Set(lines.map((l) => l.productId).filter((id): id is string => Boolean(id)))];
+}
+
+function loadProductsMap(db: DatabaseSync, businessId: string, productIds?: string[]): Map<string, ProductRow> {
   const rows = db
-    .prepare('SELECT id, business_id, name, unit, cost_price_rial, stock_qty, track_batches FROM products WHERE business_id = ?')
-    .all(businessId) as unknown as ProductRow[];
+    .prepare(
+      `SELECT id, business_id, name, unit, cost_price_rial, stock_qty, track_batches FROM products WHERE business_id = ?${productFilterSql('id', productIds)}`
+    )
+    .all(businessId, ...(productIds ?? [])) as unknown as ProductRow[];
   return new Map(rows.map((r) => [r.id, r]));
 }
 
-function loadActiveBatches(db: DatabaseSync, businessId: string): ProductBatch[] {
+function loadActiveBatches(db: DatabaseSync, businessId: string, productIds?: string[]): ProductBatch[] {
+  // Empty batches can never be allocated by FEFO, so they are not loaded.
   const rows = db
-    .prepare('SELECT * FROM product_batches WHERE business_id = ? ORDER BY expiry_date_iso ASC')
-    .all(businessId) as Array<{
+    .prepare(
+      `SELECT * FROM product_batches WHERE business_id = ? AND qty_on_hand > 0${productFilterSql('product_id', productIds)} ORDER BY expiry_date_iso ASC`
+    )
+    .all(businessId, ...(productIds ?? [])) as Array<{
     id: string;
     business_id: string;
     product_id: string;
@@ -135,12 +150,12 @@ function loadActiveBatches(db: DatabaseSync, businessId: string): ProductBatch[]
   }));
 }
 
-function loadValuationLayers(db: DatabaseSync, businessId: string): StockValuationLayer[] {
+function loadValuationLayers(db: DatabaseSync, businessId: string, productIds?: string[]): StockValuationLayer[] {
   const rows = db
     .prepare(
-      'SELECT * FROM stock_valuation_layers WHERE business_id = ? AND remaining_qty > 0 ORDER BY acquired_date_iso ASC, created_at ASC, id ASC'
+      `SELECT * FROM stock_valuation_layers WHERE business_id = ? AND remaining_qty > 0${productFilterSql('product_id', productIds)} ORDER BY acquired_date_iso ASC, created_at ASC, id ASC`
     )
-    .all(businessId) as Array<{
+    .all(businessId, ...(productIds ?? [])) as Array<{
     id: string;
     business_id: string;
     product_id: string;
@@ -280,6 +295,70 @@ function getProductLayerTotals(
   };
 }
 
+/**
+ * The exact layer pool computeInventoryCostAllocation (src/engine/inventory.ts) values against:
+ * layers of the target warehouse, plus legacy NULL-warehouse layers only when the target is the
+ * default warehouse. Weighted-average rebalancing must zero/rewrite only these layers, because the
+ * engine's remainingTotalQty/Value are computed from this pool alone. Keep in sync with the engine.
+ */
+function selectEngineValuationPool(
+  layersList: StockValuationLayer[],
+  productId: string,
+  warehouseId: string | undefined,
+  defaultWarehouseId: string
+): StockValuationLayer[] {
+  const productLayers = layersList.filter((l) => l.productId === productId && l.remainingQty > 0);
+  if (!warehouseId) return productLayers;
+  return productLayers.filter(
+    (l) => l.warehouseId === warehouseId || (!l.warehouseId && defaultWarehouseId === warehouseId)
+  );
+}
+
+/** Outbound stock movements (sale, purchase return) must never silently clamp stock at zero. */
+function assertStockAvailable(prod: ProductRow, qty: number): void {
+  if (prod.stock_qty < qty) {
+    throw new HttpServiceError(
+      409,
+      `موجودی کالای «${prod.name}» کافی نیست (موجود: ${prod.stock_qty}، درخواستی: ${qty}). ابتدا موجودی را اصلاح یا مقدار را کم کنید.`,
+      { productId: prod.id, availableQty: prod.stock_qty, requestedQty: qty }
+    );
+  }
+}
+
+/**
+ * Returns the next document number `${prefix}-${n}` for a business, inside the caller's transaction.
+ * The counter lives in document_sequences; on first use it is seeded from the highest numeric suffix
+ * already used with this prefix in invoices (never below startAt), so existing data keeps counting up.
+ */
+function allocateInvoiceNumber(db: DatabaseSync, businessId: string, prefix: string, startAt = 1001): string {
+  const seqRow = db
+    .prepare('SELECT next_value FROM document_sequences WHERE business_id = ? AND prefix = ?')
+    .get(businessId, prefix) as { next_value: number } | undefined;
+  let value: number;
+  if (seqRow) {
+    value = Math.max(startAt, Number(seqRow.next_value));
+  } else {
+    const existing = db
+      .prepare('SELECT number FROM invoices WHERE business_id = ? AND number LIKE ?')
+      .all(businessId, `${prefix}-%`) as Array<{ number: string }>;
+    let maxSuffix = 0;
+    for (const r of existing) {
+      if (!r.number.startsWith(`${prefix}-`)) continue;
+      const suffix = r.number.slice(prefix.length + 1);
+      if (/^\d+$/.test(suffix)) maxSuffix = Math.max(maxSuffix, Number(suffix));
+    }
+    value = Math.max(startAt, maxSuffix + 1);
+  }
+  // Defensive: skip numbers already taken by rows written outside this helper (e.g. seed data).
+  const taken = db.prepare('SELECT 1 FROM invoices WHERE business_id = ? AND number = ?');
+  while (taken.get(businessId, `${prefix}-${value}`)) value += 1;
+  db.prepare(
+    `INSERT INTO document_sequences (business_id, prefix, next_value) VALUES (?, ?, ?)
+     ON CONFLICT(business_id, prefix) DO UPDATE SET next_value = excluded.next_value`
+  ).run(businessId, prefix, value + 1);
+  return `${prefix}-${value}`;
+}
+
 export interface DispatchedInventoryCostResult {
   costAllocations: CostAllocationRecord[];
   batchAllocations: BatchAllocationRecord[];
@@ -310,18 +389,23 @@ export function consumeDispatchedInventoryTx(
   }
 
   const biz = getBusinessRecord(db, actor.businessId);
-  const product = loadProductsMap(db, actor.businessId).get(params.productId);
+  const productScope = [params.productId];
+  const product = loadProductsMap(db, actor.businessId, productScope).get(params.productId);
   if (!product) throw new HttpServiceError(404, 'کالای حواله در کسب‌وکار یافت نشد.');
 
   const issueDateIso = params.issueDateIso ?? todayIsoDate();
   const nowIso = new Date().toISOString();
   const valuationMethod: InventoryValuationMethod = biz.settings.inventoryValuationMethod ?? 'weighted_avg';
-  const batches = loadActiveBatches(db, actor.businessId);
-  const layers = loadValuationLayers(db, actor.businessId);
+  const layers = loadValuationLayers(db, actor.businessId, productScope);
+  const defaultWarehouseId = getDefaultWarehouseId(db, actor.businessId);
   const batchAllocations: BatchAllocationRecord[] = [];
   const costAllocations: CostAllocationRecord[] = [];
 
   if (product.track_batches === 1) {
+    const batches = loadActiveBatches(db, actor.businessId, productScope);
+    const batchUpdateStmt = db.prepare(
+      'UPDATE product_batches SET qty_on_hand = qty_on_hand - ? WHERE id = ? AND business_id = ? AND qty_on_hand >= ?'
+    );
     let allocated: ReturnType<typeof allocateFefoBatches>;
     try {
       allocated = allocateFefoBatches(batches, product.id, qty, {
@@ -346,9 +430,7 @@ export function consumeDispatchedInventoryTx(
         expiryDateIso: batch.expiryDateIso,
         qty: batch.qty,
       });
-      const batchUpdate = db.prepare(
-        'UPDATE product_batches SET qty_on_hand = qty_on_hand - ? WHERE id = ? AND business_id = ? AND qty_on_hand >= ?'
-      ).run(batch.qty, batch.batchId, actor.businessId, batch.qty);
+      const batchUpdate = batchUpdateStmt.run(batch.qty, batch.batchId, actor.businessId, batch.qty);
       if (Number(batchUpdate.changes ?? 0) !== 1) {
         throw new HttpServiceError(409, 'موجودی بچ همزمان تغییر کرده یا کافی نیست؛ حواله را دوباره بررسی کنید.');
       }
@@ -360,15 +442,16 @@ export function consumeDispatchedInventoryTx(
   const allocation = computeInventoryCostAllocation(layers, product.id, qty, {
     method: valuationMethod,
     warehouseId: params.warehouseId,
-    defaultWarehouseId: getDefaultWarehouseId(db, actor.businessId),
+    defaultWarehouseId,
     fallbackUnitCostRial: product.cost_price_rial,
   });
 
   if (valuationMethod === 'fifo') {
+    const consumeLayerStmt = db.prepare(
+      'UPDATE stock_valuation_layers SET remaining_qty = MAX(0, remaining_qty - ?) WHERE id = ? AND business_id = ?'
+    );
     for (const consumed of allocation.consumptions) {
-      db.prepare(
-        'UPDATE stock_valuation_layers SET remaining_qty = MAX(0, remaining_qty - ?) WHERE id = ? AND business_id = ?'
-      ).run(consumed.qty, consumed.layerId, actor.businessId);
+      consumeLayerStmt.run(consumed.qty, consumed.layerId, actor.businessId);
       const layer = layers.find((item) => item.id === consumed.layerId);
       if (layer) layer.remainingQty = Math.max(0, layer.remainingQty - consumed.qty);
       costAllocations.push({
@@ -394,20 +477,12 @@ export function consumeDispatchedInventoryTx(
       });
     }
   } else {
-    const consumedIds = new Set(allocation.consumptions.map((item) => item.layerId));
-    const productActive = layers.filter((item) => item.productId === product.id && item.remainingQty > 0);
-    const warehouseActive = productActive.filter((item) => item.warehouseId === params.warehouseId);
-    const pool =
-      params.warehouseId && warehouseActive.reduce((sum, item) => sum + item.remainingQty, 0) >= qty
-        ? warehouseActive
-        : productActive;
-
+    // Only the layers the engine pooled are rebalanced; other warehouses stay untouched.
+    const pool = selectEngineValuationPool(layers, product.id, params.warehouseId, defaultWarehouseId);
+    const zeroLayerStmt = db.prepare('UPDATE stock_valuation_layers SET remaining_qty = 0 WHERE id = ? AND business_id = ?');
     for (const layer of pool) {
-      if (consumedIds.has(layer.id) || layer.remainingQty > 0) {
-        db.prepare('UPDATE stock_valuation_layers SET remaining_qty = 0 WHERE id = ? AND business_id = ?')
-          .run(layer.id, actor.businessId);
-        layer.remainingQty = 0;
-      }
+      zeroLayerStmt.run(layer.id, actor.businessId);
+      layer.remainingQty = 0;
     }
     if (allocation.remainingTotalQty > 0) {
       insertExactIntegerLayers(db, layers, {
@@ -656,9 +731,10 @@ function applyConfirmedInventoryEffects(
     };
   }
 
-  const productsMap = loadProductsMap(db, actor.businessId);
-  const batches = loadActiveBatches(db, actor.businessId);
-  const layers = loadValuationLayers(db, actor.businessId);
+  const productScope = distinctProductIds(inv.lines);
+  const productsMap = loadProductsMap(db, actor.businessId, productScope);
+  const batches = loadActiveBatches(db, actor.businessId, productScope);
+  const layers = loadValuationLayers(db, actor.businessId, productScope);
 
   const batchAllocations: BatchAllocationRecord[] = [];
   const costAllocations: CostAllocationRecord[] = [];
@@ -670,12 +746,23 @@ function applyConfirmedInventoryEffects(
       qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'invoice', ?, ?, ?, ?)`
   );
+  const consumeLayerStmt = db.prepare(
+    'UPDATE stock_valuation_layers SET remaining_qty = MAX(0, remaining_qty - ?) WHERE id = ? AND business_id = ?'
+  );
+  const zeroLayerStmt = db.prepare('UPDATE stock_valuation_layers SET remaining_qty = 0 WHERE id = ? AND business_id = ?');
+  const updateProductStmt = db.prepare(
+    'UPDATE products SET stock_qty = ?, cost_price_rial = ?, updated_at = ? WHERE id = ? AND business_id = ?'
+  );
 
   if (inv.type === 'sale') {
+    const consumeBatchStmt = db.prepare(
+      'UPDATE product_batches SET qty_on_hand = MAX(0, qty_on_hand - ?) WHERE id = ? AND business_id = ?'
+    );
     inv.lines.forEach((line, lineIndex) => {
       if (!line.productId) return;
       const prod = productsMap.get(line.productId);
       if (!prod) return;
+      assertStockAvailable(prod, line.qty);
 
       const lineBatchAllocs: BatchAllocationRecord[] = [];
       if (prod.track_batches === 1) {
@@ -696,11 +783,7 @@ function applyConfirmedInventoryEffects(
           batchAllocations.push(rec);
           lineBatchAllocs.push(rec);
 
-          db.prepare('UPDATE product_batches SET qty_on_hand = MAX(0, qty_on_hand - ?) WHERE id = ? AND business_id = ?').run(
-            a.qty,
-            a.batchId,
-            actor.businessId
-          );
+          consumeBatchStmt.run(a.qty, a.batchId, actor.businessId);
           const memBatch = batches.find((b) => b.id === a.batchId);
           if (memBatch) memBatch.qtyOnHand = Math.max(0, memBatch.qtyOnHand - a.qty);
         }
@@ -716,9 +799,7 @@ function applyConfirmedInventoryEffects(
 
       if (valuationMethod === 'fifo') {
         for (const c of costRes.consumptions) {
-          db.prepare(
-            'UPDATE stock_valuation_layers SET remaining_qty = MAX(0, remaining_qty - ?) WHERE id = ? AND business_id = ?'
-          ).run(c.qty, c.layerId, actor.businessId);
+          consumeLayerStmt.run(c.qty, c.layerId, actor.businessId);
           const memLayer = layers.find((l) => l.id === c.layerId);
           if (memLayer) memLayer.remainingQty = Math.max(0, memLayer.remainingQty - c.qty);
           costAllocations.push({
@@ -743,21 +824,12 @@ function applyConfirmedInventoryEffects(
           });
         }
       } else {
-        // weighted_avg: rebalance remaining active pool layers to conserve exact integer Rial value
-        const consumedIds = new Set(costRes.consumptions.map((c) => c.layerId));
-        const prodActive = layers.filter((l) => l.productId === prod.id && l.remainingQty > 0);
-        const whActive = targetWhId ? prodActive.filter((l) => l.warehouseId === targetWhId) : [];
-        const pool =
-          targetWhId && whActive.reduce((s, l) => s + l.remainingQty, 0) >= line.qty ? whActive : prodActive;
-
+        // weighted_avg: rebalance exactly the layers the engine pooled (target warehouse only)
+        // to conserve exact integer Rial value; other warehouses' layers stay untouched.
+        const pool = selectEngineValuationPool(layers, prod.id, targetWhId, defaultWh);
         for (const l of pool) {
-          if (consumedIds.has(l.id) || l.remainingQty > 0) {
-            db.prepare('UPDATE stock_valuation_layers SET remaining_qty = 0 WHERE id = ? AND business_id = ?').run(
-              l.id,
-              actor.businessId
-            );
-            l.remainingQty = 0;
-          }
+          zeroLayerStmt.run(l.id, actor.businessId);
+          l.remainingQty = 0;
         }
         if (costRes.remainingTotalQty > 0) {
           insertExactIntegerLayers(db, layers, {
@@ -785,17 +857,12 @@ function applyConfirmedInventoryEffects(
       const totalsAfter = getProductLayerTotals(layers, prod.id);
       const nextCostPrice =
         totalsAfter.totalQty > 0 ? totalsAfter.avgUnitCostRial : costRes.remainingAverageUnitCostRial || prod.cost_price_rial;
-      const nextStockQty = Math.max(0, prod.stock_qty - line.qty);
+      // assertStockAvailable guarantees no clamping, so the reversal can add back exactly line.qty.
+      const nextStockQty = prod.stock_qty - line.qty;
       prod.stock_qty = nextStockQty;
       prod.cost_price_rial = nextCostPrice;
 
-      db.prepare('UPDATE products SET stock_qty = ?, cost_price_rial = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
-        nextStockQty,
-        nextCostPrice,
-        nowIso,
-        prod.id,
-        actor.businessId
-      );
+      updateProductStmt.run(nextStockQty, nextCostPrice, nowIso, prod.id, actor.businessId);
 
       if (lineBatchAllocs.length > 0) {
         for (const ba of lineBatchAllocs) {
@@ -872,13 +939,7 @@ function applyConfirmedInventoryEffects(
       prod.stock_qty = nextStockQty;
       prod.cost_price_rial = nextCostPrice;
 
-      db.prepare('UPDATE products SET stock_qty = ?, cost_price_rial = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
-        nextStockQty,
-        nextCostPrice,
-        nowIso,
-        prod.id,
-        actor.businessId
-      );
+      updateProductStmt.run(nextStockQty, nextCostPrice, nowIso, prod.id, actor.businessId);
 
       insertMovement.run(
         `mov_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -934,13 +995,7 @@ function applyConfirmedInventoryEffects(
       prod.stock_qty = nextStockQty;
       prod.cost_price_rial = nextCostPrice;
 
-      db.prepare('UPDATE products SET stock_qty = ?, cost_price_rial = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
-        nextStockQty,
-        nextCostPrice,
-        nowIso,
-        prod.id,
-        actor.businessId
-      );
+      updateProductStmt.run(nextStockQty, nextCostPrice, nowIso, prod.id, actor.businessId);
 
       insertMovement.run(
         `mov_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -963,6 +1018,7 @@ function applyConfirmedInventoryEffects(
       if (!line.productId) return;
       const prod = productsMap.get(line.productId);
       if (!prod) return;
+      assertStockAvailable(prod, line.qty);
       const costRes = computeInventoryCostAllocation(layers, prod.id, line.qty, {
         method: valuationMethod,
         warehouseId: targetWhId,
@@ -970,9 +1026,7 @@ function applyConfirmedInventoryEffects(
         fallbackUnitCostRial: prod.cost_price_rial,
       });
       for (const c of costRes.consumptions) {
-        db.prepare(
-          'UPDATE stock_valuation_layers SET remaining_qty = MAX(0, remaining_qty - ?) WHERE id = ? AND business_id = ?'
-        ).run(c.qty, c.layerId, actor.businessId);
+        consumeLayerStmt.run(c.qty, c.layerId, actor.businessId);
         const memLayer = layers.find((l) => l.id === c.layerId);
         if (memLayer) memLayer.remainingQty = Math.max(0, memLayer.remainingQty - c.qty);
         costAllocations.push({
@@ -984,7 +1038,8 @@ function applyConfirmedInventoryEffects(
           totalCostRial: c.totalCostRial,
         });
       }
-      const nextStockQty = Math.max(0, prod.stock_qty - line.qty);
+      // assertStockAvailable guarantees no clamping, so the reversal can add back exactly line.qty.
+      const nextStockQty = prod.stock_qty - line.qty;
       prod.stock_qty = nextStockQty;
       db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
         nextStockQty,
@@ -1160,9 +1215,6 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
         );
       }
     }
-    const countRes = db
-      .prepare('SELECT COUNT(*) as c FROM invoices WHERE business_id = ?')
-      .get(actor.businessId) as { c: number };
     const prefix =
       cleanDocKind === 'quote'
         ? 'Q'
@@ -1177,8 +1229,8 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
                 : 'F';
     const number =
       finalConfirmNow || cleanDocKind !== 'invoice'
-        ? `${prefix}-${1001 + countRes.c}`
-        : `DRAFT-${101 + countRes.c}`;
+        ? allocateInvoiceNumber(db, actor.businessId, prefix, 1001)
+        : allocateInvoiceNumber(db, actor.businessId, 'DRAFT', 101);
     const nowIso = new Date().toISOString();
 
     let record: InvoiceRecord = {
@@ -1422,8 +1474,12 @@ export function confirmDraftInvoiceTx(
     }
 
     const nowIso = new Date().toISOString();
-    const prefix = inv.type === 'purchase' ? 'P-' : inv.type === 'sale_return' ? 'SR-' : 'F-';
-    const confirmedNumber = inv.number.startsWith('DRAFT-') ? inv.number.replace('DRAFT-', prefix) : inv.number;
+    // A draft gets a fresh number from the confirmed-document sequence: reusing the draft's numeric
+    // suffix (DRAFT-105 -> F-105) could collide with directly confirmed numbers.
+    const prefix = inv.type === 'purchase' ? 'P' : inv.type === 'sale_return' ? 'SR' : 'F';
+    const confirmedNumber = inv.number.startsWith('DRAFT-')
+      ? allocateInvoiceNumber(db, actor.businessId, prefix, 1001)
+      : inv.number;
 
     const beforeSnap = { id: inv.id, number: inv.number, status: inv.status, version: row.version ?? inv.version ?? 1 };
     const nextVersion = (row.version ?? inv.version ?? 1) + 1;
@@ -1494,11 +1550,8 @@ export function convertDocumentToInvoiceTx(
     assertPeriodNotLocked(today, biz.settings.lockedUntilIso);
 
     const invId = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-    const countRes = db
-      .prepare('SELECT COUNT(*) as c FROM invoices WHERE business_id = ?')
-      .get(actor.businessId) as { c: number };
     const prefix = sourceDoc.type === 'purchase' ? 'P' : sourceDoc.type === 'sale_return' ? 'SR' : 'F';
-    const number = `${prefix}-${1001 + countRes.c}`;
+    const number = allocateInvoiceNumber(db, actor.businessId, prefix, 1001);
 
     const computed = computeInvoiceTotals(
       {
@@ -1663,8 +1716,9 @@ export function reverseConfirmedInvoiceTx(
     }
 
     // Reverse stock_valuation_layers, products.stock_qty + cost_price_rial, and log inventory_movements
-    const layers = loadValuationLayers(db, actor.businessId);
-    const productsMap = loadProductsMap(db, actor.businessId);
+    const productScope = distinctProductIds(inv.lines);
+    const layers = loadValuationLayers(db, actor.businessId, productScope);
+    const productsMap = loadProductsMap(db, actor.businessId, productScope);
     const insertMovement = db.prepare(
       `INSERT INTO inventory_movements (
         id, business_id, product_id, warehouse_id, batch_id, movement_type,
@@ -1721,6 +1775,21 @@ export function reverseConfirmedInvoiceTx(
                   nowIso,
                 });
               }
+            } else if (c.qty > 0) {
+              // Quantity sold without a valuation layer (costed at the fallback price) comes back
+              // as a layer carrying exactly the COGS that was posted for it.
+              insertExactIntegerLayers(db, layers, {
+                idPrefix: `svl_rev_${inv.id}_${lineIndex}_u_${Math.random().toString(36).slice(2, 5)}`,
+                businessId: actor.businessId,
+                productId: prod.id,
+                warehouseId: targetWhId,
+                sourceType: 'adjustment',
+                sourceId: inv.id,
+                qty: c.qty,
+                totalValueRial: c.totalCostRial,
+                acquiredDateIso: inv.issueDateIso,
+                nowIso,
+              });
             }
           }
         } else if (restoredValue > 0 || line.qty > 0) {
@@ -1790,15 +1859,32 @@ export function reverseConfirmedInvoiceTx(
     } else if (inv.type === 'purchase' && inv.inventoryReceiptManaged) {
       // GRNs own the physical stock; reversing this bill reverses only its journal.
     } else if (inv.type === 'purchase' || inv.type === 'sale_return') {
-      // Remove/decrement layers added by this purchase or sale_return
+      // Remove the layers added by this purchase or sale_return. Reversal is allowed only while
+      // those goods are still fully on hand; otherwise stock, layers and ledger would diverge.
       const createdLayers = db
-        .prepare('SELECT id, product_id, remaining_qty FROM stock_valuation_layers WHERE business_id = ? AND source_id = ?')
-        .all(actor.businessId, inv.id) as Array<{ id: string; product_id: string; remaining_qty: number }>;
+        .prepare(
+          'SELECT id, product_id, initial_qty, remaining_qty FROM stock_valuation_layers WHERE business_id = ? AND source_id = ? AND source_type = ?'
+        )
+        .all(actor.businessId, inv.id, inv.type) as Array<{ id: string; product_id: string; initial_qty: number; remaining_qty: number }>;
+      const consumedError =
+        inv.type === 'purchase'
+          ? 'بخشی از کالاهای این فاکتور خرید قبلاً فروخته، مرجوع یا مصرف شده است؛ برگردان آن ممکن نیست. ابتدا اسناد خروج بعدی را برگردانید یا برگشت از خرید ثبت کنید.'
+          : 'بخشی از کالاهای این برگشت از فروش دوباره فروخته یا مصرف شده است؛ برگردان آن ممکن نیست. ابتدا اسناد خروج بعدی را برگردانید.';
+      if (createdLayers.some((cl) => cl.remaining_qty < cl.initial_qty)) {
+        throw new HttpServiceError(409, consumedError);
+      }
+      const qtyByProduct = new Map<string, number>();
+      for (const line of inv.lines) {
+        if (!line.productId || !productsMap.has(line.productId)) continue;
+        qtyByProduct.set(line.productId, (qtyByProduct.get(line.productId) ?? 0) + line.qty);
+      }
+      for (const [productId, qty] of qtyByProduct) {
+        if (productsMap.get(productId)!.stock_qty < qty) throw new HttpServiceError(409, consumedError);
+      }
+
+      const zeroLayerStmt = db.prepare('UPDATE stock_valuation_layers SET remaining_qty = 0 WHERE id = ? AND business_id = ?');
       for (const cl of createdLayers) {
-        db.prepare('UPDATE stock_valuation_layers SET remaining_qty = 0 WHERE id = ? AND business_id = ?').run(
-          cl.id,
-          actor.businessId
-        );
+        zeroLayerStmt.run(cl.id, actor.businessId);
         const mem = layers.find((l) => l.id === cl.id);
         if (mem) mem.remainingQty = 0;
       }
@@ -1807,7 +1893,7 @@ export function reverseConfirmedInvoiceTx(
         if (!line.productId) continue;
         const prod = productsMap.get(line.productId);
         if (!prod) continue;
-        const nextStock = Math.max(0, prod.stock_qty - line.qty);
+        const nextStock = prod.stock_qty - line.qty;
         const totalsAfter = getProductLayerTotals(layers, prod.id);
         const nextCost = totalsAfter.totalQty > 0 ? totalsAfter.avgUnitCostRial : prod.cost_price_rial;
         prod.stock_qty = nextStock;
@@ -1835,7 +1921,13 @@ export function reverseConfirmedInvoiceTx(
         );
       }
     } else {
-      // purchase_return reversal adds stock back
+      // purchase_return reversal adds stock back and restores exactly the layer quantities it consumed
+      const restoreLayerStmt = db.prepare(
+        'UPDATE stock_valuation_layers SET remaining_qty = remaining_qty + ? WHERE id = ? AND business_id = ?'
+      );
+      for (const c of inv.costAllocations ?? []) {
+        if (c.layerId && c.qty > 0) restoreLayerStmt.run(c.qty, c.layerId, actor.businessId);
+      }
       for (const line of inv.lines) {
         if (!line.productId) continue;
         const prod = productsMap.get(line.productId);
@@ -1927,6 +2019,9 @@ export function resolveReviewItemTx(
 
     if (!row) {
       throw new HttpServiceError(404, 'آیتم صف بررسی یافت نشد.');
+    }
+    if (row.status !== 'pending') {
+      throw new HttpServiceError(409, 'این آیتم صف بررسی قبلاً تعیین تکلیف شده است.');
     }
 
     const item = JSON.parse(row.data_json) as OcrReviewItem;
@@ -2030,15 +2125,12 @@ export function resolveReviewItemTx(
       invId
     );
     const nowIso = new Date().toISOString();
-    const countRes = db
-      .prepare('SELECT COUNT(*) as c FROM invoices WHERE business_id = ?')
-      .get(actor.businessId) as { c: number };
     const prefix = item.invoiceType === 'purchase' ? 'P' : 'F';
 
     let inv: InvoiceRecord = {
       id: invId,
       businessId: actor.businessId,
-      number: isOcrPurchaseDraft ? `DRAFT-${1001 + countRes.c}` : `${prefix}-${1001 + countRes.c}`,
+      number: allocateInvoiceNumber(db, actor.businessId, isOcrPurchaseDraft ? 'DRAFT' : prefix, 1001),
       type: item.invoiceType,
       docKind: 'invoice',
       warehouseId: getDefaultWarehouseId(db, actor.businessId),

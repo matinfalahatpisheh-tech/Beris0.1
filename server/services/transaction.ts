@@ -69,7 +69,7 @@ export function executeIdempotentMutation<T>(
     return { statusCode: res.statusCode ?? 200, body: res.body, replayed: false };
   }
 
-  return runInTransaction(db, () => {
+  const outcome = runInTransaction(db, () => {
     const existing = db
       .prepare(
         `SELECT status_code, response_json
@@ -112,4 +112,28 @@ export function executeIdempotentMutation<T>(
       replayed: false,
     };
   });
+  purgeExpiredIdempotencyRecords(db);
+  return outcome;
+}
+
+const IDEMPOTENCY_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+const IDEMPOTENCY_PURGE_INTERVAL_MS = 60 * 60 * 1000;
+const lastIdempotencyPurgeAt = new WeakMap<DatabaseSync, number>();
+
+/**
+ * Lazily deletes idempotency records older than 7 days, at most once per hour per database.
+ * Runs only outside any open transaction and never throws into the request.
+ */
+export function purgeExpiredIdempotencyRecords(db: DatabaseSync, nowMs: number = Date.now()): void {
+  if (txDepth > 0) return;
+  const last = lastIdempotencyPurgeAt.get(db) ?? 0;
+  if (nowMs - last < IDEMPOTENCY_PURGE_INTERVAL_MS) return;
+  lastIdempotencyPurgeAt.set(db, nowMs);
+  try {
+    db.prepare('DELETE FROM idempotency_records WHERE created_at < ?').run(
+      new Date(nowMs - IDEMPOTENCY_RETENTION_MS).toISOString()
+    );
+  } catch {
+    // Best-effort housekeeping only.
+  }
 }

@@ -294,15 +294,28 @@ function parseMinutes(hhmm: string): number {
   return h * 60 + m;
 }
 
-export function isWithinShiftWindow(shift: ShiftWindow, nowDate: Date = new Date()): boolean {
-  try {
-    const formatter = new Intl.DateTimeFormat('en-US', {
-      timeZone: shift.timezone || 'Asia/Tehran',
+// Constructing Intl.DateTimeFormat is expensive; reuse one per timezone.
+// Invalid timezones throw in the constructor and are never cached.
+const SHIFT_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+function getShiftFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = SHIFT_FORMATTERS.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
       weekday: 'short',
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
     });
+    SHIFT_FORMATTERS.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+export function isWithinShiftWindow(shift: ShiftWindow, nowDate: Date = new Date()): boolean {
+  try {
+    const formatter = getShiftFormatter(shift.timezone || 'Asia/Tehran');
     const parts = formatter.formatToParts(nowDate);
     const weekdayStr = parts.find((p) => p.type === 'weekday')?.value ?? 'Sat';
     const hourStr = parts.find((p) => p.type === 'hour')?.value ?? '12';

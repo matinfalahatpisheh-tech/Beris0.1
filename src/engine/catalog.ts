@@ -25,12 +25,102 @@ export interface ProductCatalogMetrics {
   quarantinedOrRecalledQty: number;
 }
 
+interface ProductMovementTotals {
+  totalSoldQty: number;
+  totalSoldRevenueRial: number;
+  totalPurchasedQty: number;
+  totalPurchasedCostRial: number;
+  lastSaleDateIso: string | null;
+  lastPurchaseDateIso: string | null;
+  lastPurchaseUnitCostRial: number | null;
+  activeBatchQty: number;
+  quarantinedOrRecalledQty: number;
+}
+
+function emptyMovementTotals(): ProductMovementTotals {
+  return {
+    totalSoldQty: 0,
+    totalSoldRevenueRial: 0,
+    totalPurchasedQty: 0,
+    totalPurchasedCostRial: 0,
+    lastSaleDateIso: null,
+    lastPurchaseDateIso: null,
+    lastPurchaseUnitCostRial: null,
+    activeBatchQty: 0,
+    quarantinedOrRecalledQty: 0,
+  };
+}
+
+/**
+ * Metrics for many products at once: invoices are filtered/sorted once and every line and batch
+ * is visited once. Each entry equals `computeProductCatalogMetrics(product, invoices, batches)`.
+ * Keyed by productId (if `products` repeats an id, the last product object wins).
+ */
+export function computeProductCatalogMetricsMap(
+  products: Product[],
+  invoices: InvoiceRecord[],
+  batches: ProductBatch[],
+  _movements: InventoryMovement[] = []
+): Map<string, ProductCatalogMetrics> {
+  const totalsById = new Map<string, ProductMovementTotals>();
+  for (const product of products) {
+    if (!totalsById.has(product.id)) totalsById.set(product.id, emptyMovementTotals());
+  }
+
+  if (totalsById.size > 0) {
+    const sortedInvoices = invoices
+      .filter((i) => i.status === 'confirmed')
+      .sort((a, b) => a.issueDateIso.localeCompare(b.issueDateIso));
+
+    for (const inv of sortedInvoices) {
+      for (const line of inv.lines) {
+        if (line.productId === undefined) continue;
+        const t = totalsById.get(line.productId);
+        if (!t) continue;
+        if (inv.type === 'sale') {
+          t.totalSoldQty += line.qty;
+          t.totalSoldRevenueRial += line.netRial;
+          t.lastSaleDateIso = inv.issueDateIso;
+        } else if (inv.type === 'sale_return') {
+          t.totalSoldQty -= line.qty;
+          t.totalSoldRevenueRial -= line.netRial;
+        } else if (inv.type === 'purchase') {
+          t.totalPurchasedQty += line.qty;
+          t.totalPurchasedCostRial += line.netRial;
+          t.lastPurchaseDateIso = inv.issueDateIso;
+          t.lastPurchaseUnitCostRial = line.unitPriceRial;
+        } else if (inv.type === 'purchase_return') {
+          t.totalPurchasedQty -= line.qty;
+          t.totalPurchasedCostRial -= line.netRial;
+        }
+      }
+    }
+
+    for (const b of batches) {
+      const t = totalsById.get(b.productId);
+      if (!t) continue;
+      if (b.recallStatus === 'active') t.activeBatchQty += b.qtyOnHand;
+      else t.quarantinedOrRecalledQty += b.qtyOnHand;
+    }
+  }
+
+  const result = new Map<string, ProductCatalogMetrics>();
+  for (const product of products) {
+    result.set(product.id, buildProductCatalogMetrics(product, totalsById.get(product.id) ?? emptyMovementTotals()));
+  }
+  return result;
+}
+
 export function computeProductCatalogMetrics(
   product: Product,
   invoices: InvoiceRecord[],
   batches: ProductBatch[],
   _movements: InventoryMovement[] = []
 ): ProductCatalogMetrics {
+  return computeProductCatalogMetricsMap([product], invoices, batches, _movements).get(product.id)!;
+}
+
+function buildProductCatalogMetrics(product: Product, totals: ProductMovementTotals): ProductCatalogMetrics {
   const grossMarginRial = product.unitPriceRial - product.costPriceRial;
   const grossMarginPct =
     product.unitPriceRial > 0 ? Math.round((grossMarginRial / product.unitPriceRial) * 1000) / 10 : 0;
@@ -44,47 +134,17 @@ export function computeProductCatalogMetrics(
       ? Math.round(((product.institutionalPriceRial - product.costPriceRial) / product.institutionalPriceRial) * 1000) / 10
       : null;
 
-  let totalSoldQty = 0;
-  let totalSoldRevenueRial = 0;
-  let totalPurchasedQty = 0;
-  let totalPurchasedCostRial = 0;
-  let lastSaleDateIso: string | null = null;
-  let lastPurchaseDateIso: string | null = null;
-  let lastPurchaseUnitCostRial: number | null = null;
-
-  const sortedInvoices = [...invoices]
-    .filter((i) => i.status === 'confirmed')
-    .sort((a, b) => a.issueDateIso.localeCompare(b.issueDateIso));
-
-  for (const inv of sortedInvoices) {
-    for (const line of inv.lines) {
-      if (line.productId !== product.id) continue;
-      if (inv.type === 'sale') {
-        totalSoldQty += line.qty;
-        totalSoldRevenueRial += line.netRial;
-        lastSaleDateIso = inv.issueDateIso;
-      } else if (inv.type === 'sale_return') {
-        totalSoldQty -= line.qty;
-        totalSoldRevenueRial -= line.netRial;
-      } else if (inv.type === 'purchase') {
-        totalPurchasedQty += line.qty;
-        totalPurchasedCostRial += line.netRial;
-        lastPurchaseDateIso = inv.issueDateIso;
-        lastPurchaseUnitCostRial = line.unitPriceRial;
-      } else if (inv.type === 'purchase_return') {
-        totalPurchasedQty -= line.qty;
-        totalPurchasedCostRial -= line.netRial;
-      }
-    }
-  }
-
-  const productBatches = batches.filter((b) => b.productId === product.id);
-  const activeBatchQty = productBatches
-    .filter((b) => b.recallStatus === 'active')
-    .reduce((s, b) => s + b.qtyOnHand, 0);
-  const quarantinedOrRecalledQty = productBatches
-    .filter((b) => b.recallStatus !== 'active')
-    .reduce((s, b) => s + b.qtyOnHand, 0);
+  const {
+    totalSoldQty,
+    totalSoldRevenueRial,
+    totalPurchasedQty,
+    totalPurchasedCostRial,
+    lastSaleDateIso,
+    lastPurchaseDateIso,
+    lastPurchaseUnitCostRial,
+    activeBatchQty,
+    quarantinedOrRecalledQty,
+  } = totals;
 
   const totalUnitsInCarton =
     product.unitsPerBox && product.boxesPerCarton

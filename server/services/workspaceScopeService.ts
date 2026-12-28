@@ -15,7 +15,7 @@ import type {
   UserRole,
 } from '../../src/engine/types.ts';
 import type { WorkspaceSnapshot } from '../../src/types/workspace.ts';
-import { getInternalBusinessSnapshot, loadUserPolicyRow } from '../db.ts';
+import { getInternalBusinessSnapshot, loadUserPolicyRow, prepareCached } from '../db.ts';
 import { resolveEffectiveAuthContext } from './authorizationService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { listWorkTasks } from './workCenterService.ts';
@@ -73,8 +73,7 @@ function resolveUserAndPolicy(
   targetDb: DatabaseSync,
   actor: LifecycleActor
 ): { effectiveRoleId: RoleId; policy: UserPolicy | null; userRole: UserRole } {
-  const userRow = targetDb
-    .prepare('SELECT id, role FROM users WHERE id = ? AND business_id = ?')
+  const userRow = prepareCached(targetDb, 'SELECT id, role FROM users WHERE id = ? AND business_id = ?')
     .get(actor.userId, actor.businessId) as { id: string; role: UserRole } | undefined;
 
   if (!userRow) {
@@ -127,17 +126,27 @@ export function getUserScopedWorkspaceSnapshot(
   actor: LifecycleActor,
   options: ScopedSnapshotOptions = {}
 ): WorkspaceSnapshot {
-  const { effectiveRoleId, policy } = resolveUserAndPolicy(targetDb, actor);
-  const full = getInternalBusinessSnapshot(actor.businessId, {
-    id: actor.userId,
-    role: actor.role,
-  });
+  const { effectiveRoleId, policy, userRole } = resolveUserAndPolicy(targetDb, actor);
+  const full = getInternalBusinessSnapshot(
+    actor.businessId,
+    {
+      id: actor.userId,
+      role: actor.role,
+    },
+    { includeAllBusinesses: false }
+  );
 
   if (!full) {
     throw new HttpServiceError(404, 'کسب‌وکار یافت نشد.');
   }
 
-  const authContext = resolveEffectiveAuthContext(targetDb, actor);
+  // Reuse the already-verified user row, policy and the already-parsed business settings.
+  const enabledModules = full.business.settings?.enabledModules;
+  const authContext = resolveEffectiveAuthContext(targetDb, actor, {
+    userRole,
+    policy,
+    enabledModules: Array.isArray(enabledModules) ? enabledModules : [],
+  });
 
   const isAdmin = effectiveRoleId === 'admin';
   const isAccountant = effectiveRoleId === 'accountant';

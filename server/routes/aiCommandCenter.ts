@@ -5,6 +5,7 @@ import {
   getCommandCenterObservability,
   listCommandMissions,
   listCommandTools,
+  persistFailedExecutionMetric,
   planAiCommand,
 } from '../ai/commandCenter/commandEngine.ts';
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
@@ -69,6 +70,10 @@ export function registerAiCommandCenterRoutes(app: Express): void {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
     const { confirmed, editedFields } = req.body ?? {};
+    if (typeof idemKey !== 'string' || !idemKey.trim()) {
+      res.status(400).json({ error: 'کلید یکتاسازی (Idempotency-Key) برای اجرای فرمان الزامی است.' });
+      return;
+    }
     if (confirmed !== true) {
       res.status(400).json({ error: 'تأیید صریح کاربر (confirmed: true) برای اجرای فرمان الزامی است.' });
       return;
@@ -100,6 +105,8 @@ export function registerAiCommandCenterRoutes(app: Express): void {
       });
       res.status(result.statusCode).json(result.body);
     } catch (err) {
+      // The transaction has rolled back (taking the in-transaction failure metric with it): persist it now.
+      persistFailedExecutionMetric(db, err);
       handleRouteError(res, err, 'خطا در اجرای فرمان تأییدشده.');
     }
   });

@@ -66,8 +66,16 @@ export function getTreasuryOverview(db: DatabaseSync, actor: LifecycleActor) {
     };
   });
 
-  const unmatchedCount = statements.filter((s) => s.status === 'unmatched').length;
-  const matchedCount = statements.filter((s) => s.status === 'matched').length;
+  const countByStatus = (status: string) =>
+    Number(
+      (
+        db
+          .prepare('SELECT COUNT(*) AS c FROM bank_statements WHERE business_id = ? AND status = ?')
+          .get(actor.businessId, status) as { c: number }
+      ).c
+    );
+  const unmatchedCount = countByStatus('unmatched');
+  const matchedCount = countByStatus('matched');
 
   return { accounts, statements, unmatchedCount, matchedCount };
 }
@@ -195,20 +203,33 @@ export function importBankStatementsTx(
       };
     });
 
+    // Only the date window covered by the file can contain duplicates.
+    let minDate = preparedRows[0].txDateIso;
+    let maxDate = preparedRows[0].txDateIso;
+    for (const r of preparedRows) {
+      if (r.txDateIso < minDate) minDate = r.txDateIso;
+      if (r.txDateIso > maxDate) maxDate = r.txDateIso;
+    }
     const existing = db.prepare(
       `SELECT id, tx_date_iso, direction, amount_rial, reference_number
-       FROM bank_statements WHERE business_id = ? AND bank_account_id = ?`
-    ).all(actor.businessId, acc.id) as Array<{
+       FROM bank_statements
+       WHERE business_id = ? AND bank_account_id = ? AND tx_date_iso >= ? AND tx_date_iso <= ?`
+    ).all(actor.businessId, acc.id, minDate, maxDate) as Array<{
       id: string; tx_date_iso: string; direction: 'in' | 'out'; amount_rial: number; reference_number: string;
     }>;
     const keyOf = (row: { txDateIso: string; direction: 'in' | 'out'; amountRial: number; referenceNumber: string }) =>
       [row.txDateIso, row.direction, row.amountRial, row.referenceNumber.toLowerCase()].join('|');
-    const keys = new Set(existing.map((row) => keyOf({
-      txDateIso: row.tx_date_iso,
-      direction: row.direction,
-      amountRial: Number(row.amount_rial),
-      referenceNumber: row.reference_number ?? '',
-    })));
+    // Occurrence counts: rows without a reference are skipped only as many times as they already exist.
+    const keys = new Map<string, number>();
+    for (const row of existing) {
+      const k = keyOf({
+        txDateIso: row.tx_date_iso,
+        direction: row.direction,
+        amountRial: Number(row.amount_rial),
+        referenceNumber: row.reference_number ?? '',
+      });
+      keys.set(k, (keys.get(k) ?? 0) + 1);
+    }
     const stmt = db.prepare(
       `INSERT INTO bank_statements (
         id, business_id, bank_account_id, tx_date_iso, direction, amount_rial,
@@ -221,8 +242,11 @@ export function importBankStatementsTx(
     const nowIso = new Date().toISOString();
     for (const row of preparedRows) {
       const key = keyOf(row);
-      if (keys.has(key)) {
+      const remaining = keys.get(key) ?? 0;
+      if (remaining > 0) {
         duplicatesSkipped++;
+        // A reference identifies a transaction, so it never "uses up"; reference-less rows do.
+        if (!row.referenceNumber) keys.set(key, remaining - 1);
         continue;
       }
       const id = genId('bst');
@@ -230,7 +254,8 @@ export function importBankStatementsTx(
         id, actor.businessId, acc.id, row.txDateIso, row.direction, row.amountRial,
         row.referenceNumber, row.counterpartyName, row.description, nowIso
       );
-      keys.add(key);
+      // Referenced rows become known keys (in-file duplicates are skipped); reference-less ones stay countable.
+      if (row.referenceNumber) keys.set(key, 1);
       insertedIds.push(id);
     }
 
@@ -271,7 +296,7 @@ export function runMultiSignalReconciliationTx(
           .prepare(`SELECT * FROM bank_statements WHERE business_id = ? AND id = ? AND status = 'unmatched'`)
           .all(actor.businessId, params.statementId) as Array<Record<string, unknown>>)
       : (db
-          .prepare(`SELECT * FROM bank_statements WHERE business_id = ? AND status = 'unmatched'`)
+          .prepare(`SELECT * FROM bank_statements WHERE business_id = ? AND status = 'unmatched' ORDER BY tx_date_iso, id`)
           .all(actor.businessId) as Array<Record<string, unknown>>);
 
     const alreadyMatchedIds = new Set(
@@ -283,7 +308,10 @@ export function runMultiSignalReconciliationTx(
     );
 
     const payments = db
-      .prepare(`SELECT * FROM settlement_payments WHERE business_id = ? AND status = 'posted'`)
+      .prepare(
+        `SELECT id, direction, party_name, date_iso, total_amount_rial, reference_number, method, bank_account_label
+         FROM settlement_payments WHERE business_id = ? AND status = 'posted'`
+      )
       .all(actor.businessId) as Array<{
       id: string;
       direction: string;
@@ -291,8 +319,42 @@ export function runMultiSignalReconciliationTx(
       date_iso: string;
       total_amount_rial: number;
       reference_number: string;
-      notes: string;
+      method: string;
+      bank_account_label: string;
     }>;
+
+    // Bucket unmatched-candidate payments by direction + amount so each statement only scores same-amount ones.
+    const buckets = new Map<string, typeof payments>();
+    for (const p of payments) {
+      if (alreadyMatchedIds.has(p.id)) continue;
+      const k = `${p.direction}|${p.total_amount_rial}`;
+      const list = buckets.get(k);
+      if (list) list.push(p);
+      else buckets.set(k, [p]);
+    }
+
+    // Statement -> account link: payments only carry a free-text account label and a method.
+    const accountsById = new Map<string, { label: string; type: string }>();
+    const accountLabels = new Set<string>();
+    for (const a of db
+      .prepare('SELECT id, label, account_type FROM bank_accounts WHERE business_id = ?')
+      .all(actor.businessId) as Array<{ id: string; label: string; account_type: string }>) {
+      accountsById.set(a.id, { label: String(a.label).trim().toLowerCase(), type: a.account_type });
+      accountLabels.add(String(a.label).trim().toLowerCase());
+    }
+    const compatibleWithAccount = (
+      p: { method: string; bank_account_label: string },
+      account: { label: string; type: string } | undefined
+    ): boolean => {
+      if (!account) return true;
+      // A cash payment never appears on a bank statement; a cash box only sees cash/mixed.
+      if (account.type === 'bank' && p.method === 'cash') return false;
+      if (account.type !== 'bank' && p.method !== 'cash' && p.method !== 'mixed') return false;
+      // Only exclude on label when it clearly names a DIFFERENT known account.
+      const pLabel = String(p.bank_account_label ?? '').trim().toLowerCase();
+      if (pLabel && pLabel !== account.label && accountLabels.has(pLabel)) return false;
+      return true;
+    };
 
     const nowIso = new Date().toISOString();
     const matchedResults: Array<{ statementId: string; paymentId: string; score: number; signals: string[] }> = [];
@@ -305,12 +367,12 @@ export function runMultiSignalReconciliationTx(
       const sRef = String(s.reference_number ?? '').trim().toLowerCase();
       const sCp = `${String(s.counterparty_name ?? '')} ${String(s.description ?? '')}`.toLowerCase();
 
-      let best: { paymentId: string; score: number; signals: string[] } | null = null;
+      let best: { paymentId: string; score: number; signals: string[]; dayDiff: number } | null = null;
+      const account = accountsById.get(String(s.bank_account_id));
 
-      for (const p of payments) {
+      for (const p of buckets.get(`${sDir}|${sAmt}`) ?? []) {
         if (alreadyMatchedIds.has(p.id)) continue;
-        if (p.direction !== sDir) continue;
-        if (p.total_amount_rial !== sAmt) continue;
+        if (!compatibleWithAccount(p, account)) continue;
 
         let score = 40;
         const signals: string[] = ['تطابق مبلغ و جهت تراکنش (+۴۰)'];
@@ -336,12 +398,21 @@ export function runMultiSignalReconciliationTx(
           signals.push('تطابق نام طرف‌حساب (+۱۰)');
         }
 
-        if (score >= 55 && (!best || score > best.score)) {
-          best = { paymentId: p.id, score, signals };
+        // Deterministic tie-break: highest score, then closest date, then lowest id.
+        if (
+          score >= 55 &&
+          (!best ||
+            score > best.score ||
+            (score === best.score &&
+              (dayDiff < best.dayDiff || (dayDiff === best.dayDiff && p.id < best.paymentId))))
+        ) {
+          best = { paymentId: p.id, score, signals, dayDiff };
         }
       }
 
       if (best) {
+        const { dayDiff: _dayDiff, ...bestOut } = best;
+        void _dayDiff;
         alreadyMatchedIds.add(best.paymentId);
         db.prepare(
           `UPDATE bank_statements
@@ -357,7 +428,7 @@ export function runMultiSignalReconciliationTx(
           sId,
           actor.businessId
         );
-        matchedResults.push({ statementId: sId, ...best });
+        matchedResults.push({ statementId: sId, ...bestOut });
       }
     }
 

@@ -5,6 +5,8 @@ import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts'
 import { createRateLimiter } from '../middleware/security.ts';
 import { analyzeWorkbookWithAi } from '../ai/workbookIntelligence.ts';
 
+const XLSX_DATA_URL_PREFIX = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,';
+
 function createWorkbookAnalysisLimiter() {
   return createRateLimiter({
     windowMs: 60_000,
@@ -38,14 +40,17 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
         res.status(400).json({ error: 'فعلاً فقط فایل Excel با فرمت XLSX قابل تحلیل است.' });
         return;
       }
-      const match = workbookDataUrl.match(/^data:application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet;base64,([A-Za-z0-9+/=]+)$/);
-      if (!match) {
+      // Prefix check by slice (no capture-group copy of a ~13 MB string); payload must be non-empty base64 chars.
+      const base64Payload = workbookDataUrl.startsWith(XLSX_DATA_URL_PREFIX)
+        ? workbookDataUrl.slice(XLSX_DATA_URL_PREFIX.length)
+        : null;
+      if (!base64Payload || !/^[A-Za-z0-9+/=]+$/.test(base64Payload)) {
         res.status(400).json({ error: 'ساختار فایل ارسالی معتبر نیست؛ فایل XLSX را دوباره انتخاب کنید.' });
         return;
       }
 
       try {
-        const buffer = Buffer.from(match[1], 'base64');
+        const buffer = Buffer.from(base64Payload, 'base64');
         if (buffer.length < 100 || buffer.length > 9 * 1024 * 1024) {
           res.status(413).json({ error: 'حجم فایل XLSX باید کمتر از ۹ مگابایت باشد.' });
           return;
