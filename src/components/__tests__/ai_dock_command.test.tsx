@@ -1,60 +1,74 @@
 // @vitest-environment jsdom
-import { useState } from 'react';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+// Rewritten for the bottom island: the old floating AI capsule (os/AiDock.tsx) was merged into
+// BerisIsland. Same coverage — submit a command, open the conversation, live "working" state,
+// idle state + capabilities — against the new single surface.
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AiDock } from '../os/AiDock.tsx';
+import { getPermissionsForRole } from '../../navigation/navigationRegistry.ts';
+import { BerisIsland, type BerisIslandProps } from '../island/BerisIsland.tsx';
 
-function DockHarness({ onSubmitCommand, onOpenAiConversation = vi.fn(), commandBusy = false }: { onSubmitCommand: (text: string) => void; onOpenAiConversation?: () => void; commandBusy?: boolean }) {
-  const [value, setValue] = useState('');
+const INPUT_LABEL = 'جست‌وجو یا پرسش از بریس';
+
+function IslandHarness(overrides: Partial<BerisIslandProps>) {
   return (
-    <AiDock
-      commandInput={value}
-      onCommandInputChange={setValue}
-      onSubmitCommand={onSubmitCommand}
-      commandBusy={commandBusy}
-      isRecordingVoice={false}
+    <BerisIsland
+      roleId="admin"
+      navPermissions={getPermissionsForRole('admin')}
+      onNavigate={vi.fn()}
+      onAsk={vi.fn()}
       onToggleVoice={vi.fn()}
       onTriggerScanCamera={vi.fn()}
       onTriggerUploadFile={vi.fn()}
-      onOpenAiConversation={onOpenAiConversation}
-      onOpenAiWorkspace={vi.fn()}
-      isEn={false}
+      {...overrides}
     />
   );
 }
 
-describe('Floating AI dock', () => {
+describe('Assistant entry in the bottom island', () => {
   afterEach(() => cleanup());
 
-  it('keeps the command input and submits from the floating capsule', () => {
-    const onSubmitCommand = vi.fn();
-    render(<DockHarness onSubmitCommand={onSubmitCommand} />);
-    const input = screen.getByRole('textbox', { name: 'کنسول فرمان هوش مصنوعی' });
+  it('keeps one command input and submits a request to the assistant', () => {
+    const onAsk = vi.fn();
+    render(<IslandHarness onAsk={onAsk} />);
+    const input = screen.getByRole('combobox', { name: INPUT_LABEL });
     fireEvent.change(input, { target: { value: 'خلاصه فروش این ماه را تحلیل کن' } });
-    fireEvent.click(screen.getByRole('button', { name: 'اجرای دستور هوش مصنوعی' }));
-    expect(onSubmitCommand).toHaveBeenCalledWith('خلاصه فروش این ماه را تحلیل کن');
+    fireEvent.click(screen.getByRole('option', { name: /از بریس بپرس: «خلاصه فروش این ماه را تحلیل کن»/ }));
+    expect(onAsk).toHaveBeenCalledWith('خلاصه فروش این ماه را تحلیل کن');
+
+    // Follow-up messages are typed in the same input while the conversation is open.
+    fireEvent.change(input, { target: { value: 'جزئیات بیشتر بده' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ارسال به بریس' }));
+    expect(onAsk).toHaveBeenLastCalledWith('جزئیات بیشتر بده');
   });
 
-  it('opens the persistent conversation and history from a quiet history control', () => {
-    const onOpenAiConversation = vi.fn();
-    render(<DockHarness onSubmitCommand={vi.fn()} onOpenAiConversation={onOpenAiConversation} />);
+  it('opens the persistent conversation and history from the panel segment', () => {
+    const onOpenConversation = vi.fn();
+    render(<IslandHarness onOpenConversation={onOpenConversation} />);
     expect(screen.queryByRole('button', { name: 'همکار هوشمند زمینه‌ای' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'گفتگو و تاریخچه' }));
-    expect(onOpenAiConversation).toHaveBeenCalledTimes(1);
+    fireEvent.focus(screen.getByRole('combobox', { name: INPUT_LABEL }));
+    fireEvent.click(screen.getByRole('tab', { name: 'گفتگو با بریس' }));
+    expect(onOpenConversation).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the minimal dynamic island only while processing', () => {
-    const { rerender } = render(<DockHarness onSubmitCommand={vi.fn()} />);
-    expect(screen.queryByTestId('ai-dynamic-island')).toBeNull();
-    rerender(<DockHarness onSubmitCommand={vi.fn()} commandBusy />);
-    expect(screen.getByTestId('ai-dynamic-island').getAttribute('data-state')).toBe('thinking');
+  it('shows the compact live activity only while processing', () => {
+    const { rerender } = render(<IslandHarness />);
+    expect(screen.queryByTestId('ai-processing-fx')).toBeNull();
+    rerender(<IslandHarness commandBusy />);
+    expect(screen.getByTestId('beris-island').getAttribute('data-live-activity')).toBe('thinking');
+    expect(screen.getByTestId('ai-processing-fx')).toBeTruthy();
   });
 
-  it('retains its capability tray and exposes a stable idle AI state', () => {
-    render(<DockHarness onSubmitCommand={vi.fn()} />);
-    const dock = screen.getByTestId('beris-ai-dock');
-    expect(dock.querySelector('[data-ai-state="idle"]')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'قابلیت‌ها و فرمان‌های آماده هوشمند' }));
-    expect(screen.getByTestId('ai-capabilities-tray')).toBeTruthy();
+  it('exposes a stable idle state and keeps the capture capabilities one tap away', () => {
+    const onTriggerScanCamera = vi.fn();
+    const onTriggerUploadFile = vi.fn();
+    render(<IslandHarness onTriggerScanCamera={onTriggerScanCamera} onTriggerUploadFile={onTriggerUploadFile} />);
+    const island = screen.getByTestId('beris-island');
+    expect(island.getAttribute('data-island-mode')).toBe('idle');
+    fireEvent.click(within(island).getByRole('button', { name: 'ایجاد سریع' }));
+    fireEvent.click(screen.getByRole('option', { name: /اسکن فاکتور با دوربین/ }));
+    expect(onTriggerScanCamera).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(island).getByRole('button', { name: 'ایجاد سریع' }));
+    fireEvent.click(screen.getByRole('option', { name: /بارگذاری تصویر یا PDF/ }));
+    expect(onTriggerUploadFile).toHaveBeenCalledTimes(1);
   });
 });

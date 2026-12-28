@@ -1,0 +1,1216 @@
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
+import { motion, useMotionValue, useReducedMotion } from 'motion/react';
+import {
+  AlertCircle,
+  ArrowUp,
+  Bell,
+  Check,
+  Clock,
+  FileText,
+  Inbox,
+  Loader2,
+  MessageCircle,
+  Mic,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Square,
+  WifiOff,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import { toPersianDigits, createPersianMatcher } from '../../engine/persian.ts';
+import type { RoleId } from '../../engine/osContracts.ts';
+import type { EnabledModule } from '../../engine/types.ts';
+import { motionFor, reducedFade, spring } from '../../lib/motion.ts';
+import {
+  getAuthorizedQuickCreateActions,
+  getVisibleNavigationGroupsForContext,
+  type PermissionKey,
+  type QuickCreateActionDef,
+  type ShellPillarId,
+} from '../../navigation/navigationRegistry.ts';
+import { useFocusTrap } from '../os/GlassPrimitives.tsx';
+import { getCapsuleAnnouncementFa, type CapsuleEvent } from '../os/capsuleTypes.ts';
+import type { IslandAttentionQueue, IslandNotification } from './IslandAttention.tsx';
+import { IslandEventCard } from './IslandEventCard.tsx';
+import {
+  CAPTURE_ICONS,
+  attentionCount,
+  deriveLiveActivity,
+  getContextualPrompts,
+  getSessionQuickTasks,
+  islandReducer,
+  sessionNavTarget,
+  type IslandAction,
+  type IslandMode,
+  type IslandOpenMode,
+} from './islandModel.ts';
+import type { CommandIntent, GlobalSearchResultItem } from './searchTypes.ts';
+import { SEARCH_DEBOUNCE_MS, clearRecentSearches, loadRecentSearches, saveRecentSearch, useScopedSearch } from './useScopedSearch.ts';
+import { useSheetDrag } from './useSheetDrag.ts';
+import './island.css';
+
+const IslandAttention = lazy(() => import('./IslandAttention.tsx'));
+
+export type { IslandAttentionQueue, IslandNotification } from './IslandAttention.tsx';
+
+export interface BerisIslandProps {
+  isEn?: boolean;
+  sidebarCollapsed?: boolean;
+  /** Role and server-derived navigation permissions (same inputs the sidebar uses). */
+  roleId: RoleId;
+  navPermissions: Set<PermissionKey>;
+  enabledModules?: EnabledModule[];
+  activePillar?: string;
+  activeSubTarget?: string;
+
+  // Search
+  authToken?: string | null;
+  businessId?: string;
+  userId?: string;
+  onSearchQueryChange?: (query: string) => void;
+  onOpenSearchResult?: (item: GlobalSearchResultItem) => void;
+  onNavigate: (pillar: ShellPillarId, subTarget?: string) => void;
+
+  // Create
+  onCreateAction?: (kind: QuickCreateActionDef['kind']) => void;
+  /** Role session tasks that ask the command engine directly (kept separate from the conversation). */
+  onRunAiPrompt?: (prompt: string) => void;
+  canCreate?: boolean;
+
+  // Assistant
+  onAsk: (text: string) => void;
+  classifyIntent?: (text: string) => CommandIntent;
+  /** The existing inline conversation, rendered inside the panel. Always mounted so a request survives closing. */
+  assistantThread?: ReactNode;
+  conversationOpen?: boolean;
+  onOpenConversation?: () => void;
+  onCloseConversation?: () => void;
+  commandBusy?: boolean;
+  onCancelCommand?: () => void;
+  isRecordingVoice?: boolean;
+  onToggleVoice?: () => void;
+  onTriggerScanCamera?: () => void;
+  onTriggerUploadFile?: () => void;
+
+  // Live activity & structured events
+  liveActivity?: { message: string; undoInvoiceId?: string } | null;
+  onUndoInvoice?: (invoiceId: string) => void;
+  onDismissLiveActivity?: () => void;
+  capsuleEvent?: CapsuleEvent | null;
+  backgroundTasks?: CapsuleEvent[];
+  grantedPermissions?: ReadonlySet<string> | null;
+  onCapsuleAction?: (event: CapsuleEvent, actionId: string, answerOption?: string) => void;
+  onDismissCapsuleEvent?: () => void;
+  isOffline?: boolean;
+  pendingQueueCount?: number;
+
+  // Attention
+  approvalCount?: number;
+  notificationCount?: number;
+  notifications?: IslandNotification[];
+  notificationError?: string | null;
+  onMarkNotificationRead?: (notificationId?: string) => void;
+  attentionQueues?: IslandAttentionQueue[];
+  onAttentionOpenChange?: (open: boolean) => void;
+
+  /** Mobile: the bottom tab bar rendered inside the same surface, under the island row. */
+  mobileTabs?: ReactNode;
+}
+
+interface IslandOption {
+  id: string;
+  group: 'ask' | 'results' | 'pages' | 'actions' | 'recent' | 'attention' | 'prompts';
+  title: string;
+  subtitle?: string;
+  meta?: string;
+  chip?: string;
+  shortcut?: string;
+  icon: LucideIcon;
+  onSelect: () => void;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(el.isContentEditable);
+}
+
+function useMediaQuery(query: string): boolean {
+  const get = () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? Boolean(window.matchMedia(query)?.matches) : false);
+  const [matches, setMatches] = useState(get);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(query);
+    if (!mq) return;
+    const update = () => setMatches(Boolean(mq.matches));
+    update();
+    mq.addEventListener?.('change', update);
+    return () => mq.removeEventListener?.('change', update);
+  }, [query]);
+  return matches;
+}
+
+/** Weak devices and "reduce transparency" get an opaque island (no backdrop blur). */
+function useSolidMaterial(): boolean {
+  const reducedTransparency = useMediaQuery('(prefers-reduced-transparency: reduce)');
+  const [weakDevice] = useState(() => {
+    if (typeof navigator === 'undefined') return false;
+    const nav = navigator as Navigator & { deviceMemory?: number; connection?: { saveData?: boolean } };
+    return (typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 2) || Boolean(nav.connection?.saveData);
+  });
+  return reducedTransparency || weakDevice;
+}
+
+const WAVE_DELAYS = ['0ms', '120ms', '240ms', '80ms', '300ms'];
+
+/**
+ * The Beris island: ONE bottom surface for search, ask-the-assistant, create, notifications and
+ * live status. The container element is never unmounted; it morphs between sizes with the shared
+ * spring while its content cross-fades.
+ */
+export function BerisIsland(props: BerisIslandProps) {
+  const {
+    isEn = false,
+    sidebarCollapsed = false,
+    roleId,
+    navPermissions,
+    enabledModules = [],
+    activePillar,
+    activeSubTarget,
+    authToken = null,
+    businessId = 'default',
+    userId = 'anon',
+    onSearchQueryChange,
+    onOpenSearchResult,
+    onNavigate,
+    onCreateAction,
+    onRunAiPrompt,
+    canCreate,
+    onAsk,
+    classifyIntent,
+    assistantThread,
+    conversationOpen = false,
+    commandBusy = false,
+    onCancelCommand,
+    isRecordingVoice = false,
+    onToggleVoice,
+    onTriggerScanCamera,
+    onTriggerUploadFile,
+    liveActivity = null,
+    onUndoInvoice,
+    onDismissLiveActivity,
+    capsuleEvent = null,
+    backgroundTasks = [],
+    grantedPermissions = null,
+    onCapsuleAction,
+    onDismissCapsuleEvent,
+    isOffline = false,
+    pendingQueueCount = 0,
+    approvalCount = 0,
+    notificationCount = 0,
+    notifications = [],
+    notificationError = null,
+    onMarkNotificationRead,
+    attentionQueues = [],
+    mobileTabs,
+  } = props;
+
+  const tr = useCallback((fa: string, en: string) => (isEn ? en : fa), [isEn]);
+  const fmtNum = useCallback((n: number) => (isEn ? String(n) : toPersianDigits(n)), [isEn]);
+  const reduced = Boolean(useReducedMotion());
+  const isMobile = useMediaQuery('(max-width: 767px)');
+  const solid = useSolidMaterial();
+  const listboxId = useId();
+  const scopeKey = `${businessId}.${userId}`;
+
+  const [mode, setMode] = useState<IslandMode>('idle');
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [minimized, setMinimized] = useState(false);
+  const [recent, setRecent] = useState<string[]>(() => loadRecentSearches(scopeKey));
+
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const invokerRef = useRef<HTMLElement | null>(null);
+  const modeRef = useRef<IslandMode>('idle');
+  const focusAfterRenderRef = useRef<'input' | 'restore' | null>(null);
+  const propsRef = useRef(props);
+  useEffect(() => {
+    propsRef.current = props;
+  });
+
+  const isOpen = mode !== 'idle';
+
+  useEffect(() => {
+    setRecent(loadRecentSearches(scopeKey));
+  }, [scopeKey]);
+
+  // ---------------------------------------------------------------------------------------
+  // Mode transitions (all side effects live here so every entry point behaves the same).
+  // ---------------------------------------------------------------------------------------
+  const go = useCallback((action: IslandAction, opts: { invoker?: HTMLElement | null; silentConversation?: boolean } = {}) => {
+    const prev = modeRef.current;
+    const next = islandReducer(prev, action);
+    if (next === prev) {
+      if (next !== 'idle') focusAfterRenderRef.current = 'input';
+      return;
+    }
+    const p = propsRef.current;
+    if (prev === 'idle') {
+      const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null;
+      invokerRef.current = opts.invoker ?? active;
+    }
+    if (prev === 'conversation') p.onCloseConversation?.();
+    if (prev === 'attention') p.onAttentionOpenChange?.(false);
+    if (next === 'conversation' && !p.conversationOpen && !opts.silentConversation) p.onOpenConversation?.();
+    if (next === 'attention') p.onAttentionOpenChange?.(true);
+    modeRef.current = next;
+    focusAfterRenderRef.current = next === 'idle' ? 'restore' : 'input';
+    setMode(next);
+    setActiveIndex(0);
+    setMinimized(false);
+  }, []);
+
+  const close = useCallback(() => go({ type: 'close' }), [go]);
+
+  // Focus: move into the input on open; give focus back to the invoker on close.
+  useEffect(() => {
+    const pending = focusAfterRenderRef.current;
+    if (!pending) return;
+    focusAfterRenderRef.current = null;
+    if (pending === 'input') {
+      inputRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const invoker = invokerRef.current;
+    invokerRef.current = null;
+    if (invoker && invoker !== document.body && invoker.isConnected && invoker !== inputRef.current) {
+      invoker.focus({ preventScroll: true });
+    } else if (containerRef.current?.contains(document.activeElement)) {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    }
+  });
+
+  // The app opens/closes the conversation too (e.g. "ask" from the record inspector).
+  const prevConversationOpenRef = useRef(conversationOpen);
+  useEffect(() => {
+    const prev = prevConversationOpenRef.current;
+    prevConversationOpenRef.current = conversationOpen;
+    if (conversationOpen && !prev && modeRef.current !== 'conversation') {
+      go({ type: 'open', mode: 'conversation' }, { silentConversation: true });
+    } else if (!conversationOpen && prev && modeRef.current === 'conversation' && !propsRef.current.capsuleEvent) {
+      go({ type: 'close' });
+    }
+  }, [conversationOpen, go]);
+
+  // A dismissed draft card with no open thread returns the island to rest.
+  const prevEventRef = useRef(capsuleEvent);
+  useEffect(() => {
+    const prev = prevEventRef.current;
+    prevEventRef.current = capsuleEvent;
+    if (prev && !capsuleEvent && modeRef.current === 'conversation' && !propsRef.current.conversationOpen) {
+      go({ type: 'close' });
+    }
+  }, [capsuleEvent, go]);
+
+  useFocusTrap(containerRef, isOpen);
+
+  // Outside click closes the open panel.
+  useEffect(() => {
+    if (!isOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (containerRef.current && event.target instanceof Node && !containerRef.current.contains(event.target)) close();
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [isOpen, close]);
+
+  // Global shortcuts: "/" and Ctrl+K search, Ctrl+N create, Ctrl+J / Alt+A conversation.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const key = (event.key ?? '').toLowerCase();
+      const code = event.code ?? '';
+      const mod = event.ctrlKey || event.metaKey;
+      const insideIsland = event.target instanceof Node && Boolean(containerRef.current?.contains(event.target));
+      const editable = isEditableTarget(event.target);
+      if (mod && !event.altKey && (key === 'k' || code === 'KeyK')) {
+        event.preventDefault();
+        go({ type: 'toggle', mode: 'open-search' });
+      } else if (mod && !event.altKey && (key === 'n' || code === 'KeyN') && (!editable || insideIsland)) {
+        event.preventDefault();
+        go({ type: 'toggle', mode: 'create' });
+      } else if ((mod && !event.altKey && (key === 'j' || code === 'KeyJ')) || (event.altKey && !mod && (key === 'a' || code === 'KeyA'))) {
+        event.preventDefault();
+        go({ type: 'open', mode: 'conversation' });
+      } else if (key === '/' && !mod && !event.altKey && !editable) {
+        event.preventDefault();
+        go({ type: 'open', mode: 'open-search' });
+      } else if (key === 'escape' && modeRef.current === 'idle' && propsRef.current.capsuleEvent) {
+        if (insideIsland || event.target === document.body) propsRef.current.onDismissCapsuleEvent?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [go]);
+
+  // ---------------------------------------------------------------------------------------
+  // Minimise on scroll down (desktop), restore on scroll up / pointer approach / focus.
+  // ---------------------------------------------------------------------------------------
+  useEffect(() => {
+    if (isMobile || isOpen) return;
+    let lastY = window.scrollY;
+    let frame: number | null = null;
+    const onScroll = () => {
+      if (frame !== null) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = null;
+        const y = window.scrollY;
+        const delta = y - lastY;
+        if (Math.abs(delta) < 8) return;
+        setMinimized(delta > 0 && y > 160);
+        lastY = y;
+      });
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.clientY > window.innerHeight - 120) setMinimized(false);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('pointermove', onPointerMove);
+      if (frame !== null) window.cancelAnimationFrame(frame);
+    };
+  }, [isMobile, isOpen]);
+
+  // Expose the resting height so the page can pad its bottom and nothing is ever covered.
+  useEffect(() => {
+    const root = typeof document !== 'undefined' ? document.documentElement : null;
+    const el = containerRef.current;
+    if (!root || !el || isOpen || minimized) return;
+    const gap = isMobile ? 10 + 12 : 16 + 16;
+    const apply = () => {
+      const height = el.getBoundingClientRect().height;
+      if (height > 0) root.style.setProperty('--island-clearance', `calc(${Math.ceil(height)}px + ${gap}px + env(safe-area-inset-bottom))`);
+    };
+    apply();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(apply);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isOpen, minimized, isMobile]);
+  useEffect(
+    () => () => {
+      document.documentElement.style.removeProperty('--island-clearance');
+    },
+    []
+  );
+
+  // ---------------------------------------------------------------------------------------
+  // Search
+  // ---------------------------------------------------------------------------------------
+  const search = useScopedSearch(
+    query,
+    mode === 'open-search',
+    authToken,
+    scopeKey,
+    tr('خطا در جست‌وجوی اطلاعات مجاز', 'Failed to search authorized records')
+  );
+
+  // The page filter follows the island query, debounced (not per keystroke).
+  const lastNotifiedRef = useRef('');
+  const notify = useCallback((value: string) => {
+    if (value === lastNotifiedRef.current) return;
+    lastNotifiedRef.current = value;
+    propsRef.current.onSearchQueryChange?.(value);
+  }, []);
+  useEffect(() => {
+    if (mode !== 'open-search' || query === lastNotifiedRef.current) return;
+    const timer = window.setTimeout(() => notify(query), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [query, mode, notify]);
+
+  const ask = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      setQuery('');
+      notify('');
+      go({ type: 'open', mode: 'conversation' }, { silentConversation: true });
+      propsRef.current.onAsk(trimmed);
+    },
+    [go, notify]
+  );
+
+  // ---------------------------------------------------------------------------------------
+  // Catalog: pages, actions, records — all permission-aware.
+  // ---------------------------------------------------------------------------------------
+  const visiblePages = useMemo(
+    () =>
+      getVisibleNavigationGroupsForContext(roleId, navPermissions, enabledModules)
+        .flatMap((group) => group.items)
+        .sort((a, b) => a.order - b.order),
+    [roleId, navPermissions, enabledModules]
+  );
+
+  const actionOptions = useMemo<IslandOption[]>(() => {
+    const createActions = getAuthorizedQuickCreateActions(navPermissions);
+    const authorizedKinds = new Set(createActions.map((a) => a.kind));
+    const sessionTasks = getSessionQuickTasks(roleId).filter((task) => {
+      if (task.runType === 'action') return Boolean(task.actionKind && authorizedKinds.has(task.actionKind));
+      if (task.runType === 'nav' && task.navSection) {
+        const target = sessionNavTarget(task.navSection);
+        return visiblePages.some((item) => item.pillar === target.pillar && (!target.subTarget || item.subTarget === target.subTarget));
+      }
+      // Scan tasks are covered by the single capture action below.
+      return task.runType === 'ai';
+    });
+    const coveredKinds = new Set(sessionTasks.map((t) => t.actionKind).filter(Boolean));
+    const rows: IslandOption[] = sessionTasks.map((task) => ({
+      id: `task_${task.id}`,
+      group: 'actions',
+      title: isEn ? task.labelEn : task.labelFa,
+      subtitle: isEn ? task.descEn : task.descFa,
+      icon: task.icon,
+      onSelect: () => {
+        close();
+        if (task.runType === 'ai') {
+          const prompt = isEn ? task.aiPromptEn ?? task.aiPromptFa ?? '' : task.aiPromptFa ?? '';
+          const run = propsRef.current.onRunAiPrompt ?? propsRef.current.onAsk;
+          run(prompt);
+        } else if (task.runType === 'nav' && task.navSection) {
+          const target = sessionNavTarget(task.navSection);
+          propsRef.current.onNavigate(target.pillar, target.subTarget);
+        } else if (task.runType === 'action' && task.actionKind) {
+          propsRef.current.onCreateAction?.(task.actionKind);
+        }
+      },
+    }));
+    for (const act of createActions) {
+      if (coveredKinds.has(act.kind)) continue;
+      rows.push({
+        id: `act_${act.id}`,
+        group: 'actions',
+        title: isEn ? act.labelEn : act.labelFa,
+        subtitle: isEn ? act.descEn : act.descFa,
+        icon: act.icon,
+        onSelect: () => {
+          close();
+          propsRef.current.onCreateAction?.(act.kind);
+        },
+      });
+    }
+    if (onTriggerScanCamera) {
+      rows.push({
+        id: 'cap_scan',
+        group: 'actions',
+        title: tr('اسکن فاکتور با دوربین', 'Scan an invoice with the camera'),
+        subtitle: tr('عکس فاکتور یا رسید؛ نتیجه برای بازبینی شما می‌آید', 'Photo of an invoice or receipt, sent to your review'),
+        icon: CAPTURE_ICONS.camera,
+        onSelect: () => {
+          close();
+          propsRef.current.onTriggerScanCamera?.();
+        },
+      });
+    }
+    if (onTriggerUploadFile) {
+      rows.push({
+        id: 'cap_upload',
+        group: 'actions',
+        title: tr('بارگذاری تصویر یا PDF', 'Upload an image or PDF'),
+        subtitle: tr('چک، فاکتور یا سند رسمی', 'Cheque, invoice or official document'),
+        icon: CAPTURE_ICONS.upload,
+        onSelect: () => {
+          close();
+          propsRef.current.onTriggerUploadFile?.();
+        },
+      });
+    }
+    return rows;
+  }, [navPermissions, roleId, visiblePages, isEn, tr, close, onTriggerScanCamera, onTriggerUploadFile]);
+
+  const hasCreateEntries = canCreate ?? actionOptions.some((o) => o.id.startsWith('act_') || o.id.startsWith('task_'));
+  const totalAttention = attentionCount(approvalCount, notificationCount);
+
+  const options = useMemo<IslandOption[]>(() => {
+    const q = query.trim();
+    const matches = createPersianMatcher(q);
+    if (mode === 'create') {
+      return q ? actionOptions.filter((o) => matches(o.title) || matches(o.subtitle ?? '')) : actionOptions;
+    }
+    if (mode !== 'open-search') return [];
+
+    const intent = q && classifyIntent ? classifyIntent(q) : 'search';
+    const intentChip =
+      intent === 'policy' ? tr('سیاست دسترسی', 'Policy rule') : intent === 'transaction' ? tr('پیش‌نویس هوشمند', 'Smart draft') : undefined;
+    const askRow: IslandOption | null = q
+      ? {
+          id: 'ask',
+          group: 'ask',
+          title: tr(`از بریس بپرس: «${q}»`, `Ask Beris: “${q}”`),
+          subtitle: tr('پاسخ و پیش‌نویس همین‌جا؛ ثبت قطعی با تأیید شما', 'Answer and drafts here; you confirm anything final'),
+          chip: intentChip,
+          icon: Sparkles,
+          onSelect: () => ask(q),
+        }
+      : null;
+
+    if (!q) {
+      const rows: IslandOption[] = recent.map((term) => ({
+        id: `recent_${term}`,
+        group: 'recent',
+        title: term,
+        icon: Clock,
+        onSelect: () => {
+          setQuery(term);
+          notify(term);
+          setActiveIndex(0);
+          inputRef.current?.focus();
+        },
+      }));
+      rows.push(...actionOptions.slice(0, 4));
+      if (approvalCount > 0) {
+        rows.push({
+          id: 'att_approvals',
+          group: 'attention',
+          title: tr('تأییدهای در انتظار', 'Pending approvals'),
+          meta: fmtNum(approvalCount),
+          icon: Inbox,
+          onSelect: () => {
+            close();
+            propsRef.current.onNavigate('work_center', 'approvals');
+          },
+        });
+      }
+      if (notificationCount > 0 || attentionQueues.length > 0) {
+        rows.push({
+          id: 'att_notifications',
+          group: 'attention',
+          title: tr('اعلان‌ها و صف‌های کاری', 'Notifications and work queues'),
+          meta: notificationCount > 0 ? fmtNum(notificationCount) : undefined,
+          icon: Bell,
+          onSelect: () => go({ type: 'open', mode: 'attention' }),
+        });
+      }
+      for (const prompt of getContextualPrompts(activePillar, activeSubTarget).slice(0, 3)) {
+        const text = isEn ? prompt.promptEn : prompt.promptFa;
+        rows.push({
+          id: `prompt_${prompt.id}`,
+          group: 'prompts',
+          title: isEn ? prompt.labelEn : prompt.labelFa,
+          icon: Sparkles,
+          onSelect: () => ask(text),
+        });
+      }
+      return rows;
+    }
+
+    const results: IslandOption[] = (search.data?.results ?? []).slice(0, 8).map((item) => ({
+      id: `rec_${item.id}`,
+      group: 'results',
+      title: item.title,
+      subtitle: `${isEn ? item.categoryLabelEn : item.categoryLabelFa} · ${item.subtitle}`,
+      meta: item.meta,
+      icon: FileText,
+      onSelect: () => {
+        setRecent(saveRecentSearch(scopeKey, q));
+        notify(q);
+        close();
+        propsRef.current.onOpenSearchResult?.(item);
+      },
+    }));
+    const pages: IslandOption[] = visiblePages
+      .filter(
+        (item) =>
+          matches(item.labelFa) ||
+          matches(item.labelEn) ||
+          matches(item.descriptionFa ?? '') ||
+          matches(item.descriptionEn ?? '') ||
+          matches(item.route)
+      )
+      .slice(0, 6)
+      .map((item) => ({
+        id: `page_${item.id}`,
+        group: 'pages',
+        title: isEn ? item.labelEn : item.labelFa,
+        subtitle: (isEn ? item.descriptionEn : item.descriptionFa) ?? undefined,
+        shortcut: item.shortcut,
+        icon: item.icon,
+        onSelect: () => {
+          close();
+          propsRef.current.onNavigate(item.pillar, item.subTarget);
+        },
+      }));
+    const actions = actionOptions.filter((o) => matches(o.title) || matches(o.subtitle ?? '')).slice(0, 6);
+    const askFirst = intent === 'policy' || intent === 'transaction';
+    return [
+      ...(askFirst && askRow ? [askRow] : []),
+      ...results,
+      ...pages,
+      ...actions,
+      ...(!askFirst && askRow ? [askRow] : []),
+    ];
+  }, [
+    query,
+    mode,
+    actionOptions,
+    classifyIntent,
+    tr,
+    ask,
+    recent,
+    approvalCount,
+    notificationCount,
+    attentionQueues.length,
+    fmtNum,
+    close,
+    go,
+    notify,
+    activePillar,
+    activeSubTarget,
+    isEn,
+    search.data,
+    scopeKey,
+    visiblePages,
+  ]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query, mode]);
+
+  const safeActive = options.length ? Math.min(activeIndex, options.length - 1) : -1;
+  const activeOption = safeActive >= 0 ? options[safeActive] : null;
+
+  // ---------------------------------------------------------------------------------------
+  // Keyboard
+  // ---------------------------------------------------------------------------------------
+  const onInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!isOpen) {
+        event.preventDefault();
+        go({ type: 'open', mode: 'open-search' });
+        return;
+      }
+      if (!options.length) return;
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      setActiveIndex((i) => (Math.min(i, options.length - 1) + step + options.length) % options.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (mode === 'conversation') {
+        ask(query);
+      } else if (activeOption) {
+        activeOption.onSelect();
+      } else if (mode === 'open-search' && query.trim()) {
+        setRecent(saveRecentSearch(scopeKey, query));
+        notify(query.trim());
+      }
+    } else if (event.key === 'Escape' && !isOpen) {
+      if (query) setQuery('');
+      else inputRef.current?.blur();
+    }
+  };
+
+  const onContainerKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape' && isOpen) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }
+  };
+
+  // ---------------------------------------------------------------------------------------
+  // Live activity
+  // ---------------------------------------------------------------------------------------
+  const live = useMemo(
+    () =>
+      deriveLiveActivity({
+        isRecordingVoice,
+        commandBusy,
+        liveActivity,
+        backgroundTasks,
+        isOffline,
+        pendingQueueCount,
+        isEn,
+        fmtNum,
+      }),
+    [isRecordingVoice, commandBusy, liveActivity, backgroundTasks, isOffline, pendingQueueCount, isEn, fmtNum]
+  );
+  const takeover = !isOpen && live?.prominence === 'takeover' ? live : null;
+
+  const announcement = live
+    ? live.text
+    : capsuleEvent
+      ? getCapsuleAnnouncementFa(capsuleEvent.draft ? 'draft' : capsuleEvent.items ? 'answer' : 'alert', capsuleEvent, isEn)
+      : '';
+
+  // ---------------------------------------------------------------------------------------
+  // Mobile sheet drag
+  // ---------------------------------------------------------------------------------------
+  const dragY = useMotionValue(0);
+  const sheetDrag = useSheetDrag(
+    dragY,
+    () => containerRef.current?.getBoundingClientRect().height ?? 400,
+    close,
+    isMobile && isOpen && !reduced
+  );
+
+  // ---------------------------------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------------------------------
+  const transition = motionFor(reduced, 'default');
+  const fadeIn = reduced ? reducedFade : { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const };
+  const layoutKey = [mode, minimized, takeover?.kind ?? '', capsuleEvent?.id ?? '', isMobile, Boolean(mobileTabs)].join('|');
+
+  const sizeClass = minimized
+    ? 'island-size-mini'
+    : isOpen
+      ? 'island-size-open'
+      : isMobile
+        ? 'island-size-mobile'
+        : 'island-size-idle';
+
+  const tabs: Array<{ mode: IslandOpenMode; label: string; count?: number }> = [
+    { mode: 'open-search', label: tr('جست‌وجو', 'Search') },
+    ...(hasCreateEntries || actionOptions.length > 0 ? [{ mode: 'create' as const, label: tr('ایجاد', 'Create') }] : []),
+    { mode: 'conversation', label: tr('گفتگو با بریس', 'Ask Beris') },
+    { mode: 'attention', label: tr('نیازمند توجه', 'Needs attention'), count: totalAttention },
+  ];
+
+  const groupLabel: Record<IslandOption['group'], string> = {
+    ask: tr('از بریس بپرس', 'Ask Beris'),
+    results: tr('نتایج', 'Results'),
+    pages: tr('صفحه‌ها', 'Pages'),
+    actions: tr('کارها', 'Actions'),
+    recent: tr('جست‌وجوهای اخیر', 'Recent searches'),
+    attention: tr('نیازمند توجه', 'Needs attention'),
+    prompts: tr('از بریس بپرسید', 'Ask Beris'),
+  };
+
+  const q = query.trim();
+  const searchNotice =
+    mode === 'open-search' && q.length >= 2
+      ? !authToken
+        ? tr('برای جست‌وجوی سوابق، وارد حساب کاربری شوید.', 'Sign in to search records.')
+        : search.error
+          ? search.error
+          : search.loading && !search.data
+            ? 'loading'
+            : search.data && search.data.total === 0
+              ? tr('سابقه‌ای در محدوده دسترسی شما پیدا نشد.', 'No permitted records found.')
+              : null
+      : null;
+
+  const renderOptionList = (grid: boolean) => {
+    let lastGroup: string | null = null;
+    return (
+      <div
+        id={listboxId}
+        role="listbox"
+        aria-label={mode === 'create' ? tr('کارهای قابل انجام', 'Available actions') : tr('نتایج و کارها', 'Results and actions')}
+        className={grid ? 'island-grid' : 'island-list'}
+      >
+        {options.map((option, index) => {
+          const showHeader = !grid && option.group !== lastGroup && option.group !== 'ask';
+          lastGroup = option.group;
+          const Icon = option.icon;
+          const selected = index === safeActive;
+          return (
+            <div key={option.id} role="presentation" className={grid ? '' : 'contents'}>
+              {showHeader && (
+                <div role="presentation" className="island-section-label flex items-center justify-between">
+                  <span>{groupLabel[option.group]}</span>
+                  {option.group === 'recent' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearRecentSearches(scopeKey);
+                        setRecent([]);
+                      }}
+                      className="island-link island-press text-[12px] min-h-[32px] px-2"
+                    >
+                      {tr('پاک کردن', 'Clear')}
+                    </button>
+                  )}
+                </div>
+              )}
+              {showHeader && option.group === 'results' && searchNotice && searchNotice !== 'loading' && (
+                <div role="presentation" className="px-3 py-2 text-[12px] island-text-muted">{searchNotice}</div>
+              )}
+              <div
+                id={`${listboxId}-${index}`}
+                role="option"
+                aria-selected={selected}
+                data-option-id={option.id}
+                onMouseEnter={() => setActiveIndex(index)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => option.onSelect()}
+                className={`island-option island-press ${grid ? 'island-option-tile' : ''} ${selected ? 'is-active' : ''}`}
+              >
+                <span className="island-option-icon" aria-hidden="true">
+                  <Icon className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-[13px] font-medium truncate">{option.title}</span>
+                  {option.subtitle && <span className="block text-[12px] island-text-muted truncate tabular-nums">{option.subtitle}</span>}
+                </span>
+                {option.chip && <span className="island-intent-chip">{option.chip}</span>}
+                {option.meta && <span className="text-[12px] font-medium island-accent-text tabular-nums shrink-0">{option.meta}</span>}
+                {option.shortcut && <kbd className="island-kbd hidden sm:inline">{option.shortcut}</kbd>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const panel = isOpen ? (
+    <motion.div
+      key={`panel-${mode}`}
+      layout={reduced ? false : 'position'}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={fadeIn}
+      className="island-panel"
+    >
+      {isMobile && (
+        <div
+          className="island-grabber-zone"
+          onPointerDown={sheetDrag.onPointerDown}
+          onPointerMove={sheetDrag.onPointerMove}
+          onPointerUp={sheetDrag.onPointerUp}
+          onPointerCancel={sheetDrag.onPointerCancel}
+          aria-hidden="true"
+        >
+          <span className="island-grabber" />
+        </div>
+      )}
+      <div className="island-panel-header">
+        <div role="tablist" aria-label={tr('بخش‌های نوار بریس', 'Island sections')} className="island-segmented">
+          {tabs.map((tab) => (
+            <button
+              key={tab.mode}
+              type="button"
+              role="tab"
+              aria-selected={mode === tab.mode}
+              onClick={() => go({ type: 'open', mode: tab.mode })}
+              className={`island-segment island-press ${mode === tab.mode ? 'is-active' : ''}`}
+            >
+              <span className="truncate">{tab.label}</span>
+              {typeof tab.count === 'number' && tab.count > 0 && <span className="island-segment-count tabular-nums">{fmtNum(tab.count)}</span>}
+            </button>
+          ))}
+        </div>
+        <button type="button" onClick={close} aria-label={tr('بستن نوار بریس', 'Close island')} className="island-icon-btn island-press shrink-0">
+          <X className="w-[18px] h-[18px]" strokeWidth={1.75} />
+        </button>
+      </div>
+
+      <div className="island-panel-body">
+        {mode === 'open-search' && (
+          <>
+            {searchNotice === 'loading' && (
+              <div data-testid="island-search-loading" className="px-3 py-2 flex items-center gap-2 text-[12px] island-text-muted">
+                <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} />
+                <span>{tr('در حال جست‌وجو در سوابق مجاز…', 'Searching permitted records…')}</span>
+              </div>
+            )}
+            {searchNotice && searchNotice !== 'loading' && !options.some((o) => o.group === 'results') && (
+              <div className="px-3 py-2 text-[12px] island-text-muted">{searchNotice}</div>
+            )}
+            {options.length > 0 ? renderOptionList(false) : null}
+          </>
+        )}
+        {mode === 'create' &&
+          (options.length > 0 ? (
+            renderOptionList(true)
+          ) : (
+            <p className="py-6 text-center text-[13px] island-text-muted">
+              {tr('کاری با این عبارت پیدا نشد.', 'No matching actions.')}
+            </p>
+          ))}
+        {mode === 'conversation' && capsuleEvent && (
+          <IslandEventCard
+            event={capsuleEvent}
+            grantedPermissions={grantedPermissions}
+            onAction={onCapsuleAction}
+            onDismiss={onDismissCapsuleEvent}
+            isEn={isEn}
+          />
+        )}
+        {mode === 'conversation' && !capsuleEvent && !assistantThread && (
+          <p className="py-6 text-center text-[13px] island-text-muted">
+            {tr('سؤال یا درخواستت را بنویس؛ پاسخ همین‌جا می‌آید.', 'Type a question or request; the answer appears here.')}
+          </p>
+        )}
+        {mode === 'attention' && (
+          <Suspense fallback={<div className="py-6 flex justify-center"><Loader2 className="w-4 h-4 animate-spin island-text-muted" /></div>}>
+            <IslandAttention
+              isEn={isEn}
+              approvalCount={approvalCount}
+              onOpenApprovals={() => propsRef.current.onNavigate('work_center', 'approvals')}
+              isOffline={isOffline}
+              pendingQueueCount={pendingQueueCount}
+              queues={attentionQueues}
+              notifications={notifications}
+              notificationError={notificationError}
+              onMarkNotificationRead={onMarkNotificationRead}
+              onDone={close}
+            />
+          </Suspense>
+        )}
+      </div>
+    </motion.div>
+  ) : null;
+
+  const placeholder =
+    mode === 'conversation'
+      ? tr('پیام به بریس…', 'Message Beris…')
+      : mode === 'create'
+        ? tr('جست‌وجو در کارها…', 'Filter actions…')
+        : tr('جست‌وجو یا از بریس بپرس…', 'Search or ask Beris…');
+
+  const liveGlyph = (kind: string) => {
+    if (kind === 'recording') {
+      return (
+        <span data-testid="ai-voice-waveform" aria-hidden="true" className="flex items-center gap-[3px] h-4">
+          {WAVE_DELAYS.map((delay, i) => (
+            <span key={i} style={{ animationDelay: delay }} className="island-wave-bar" />
+          ))}
+        </span>
+      );
+    }
+    if (kind === 'thinking' || kind === 'upload') return <span className="island-loader" aria-hidden="true" />;
+    if (takeover?.tone === 'success') return <Check className="w-4 h-4 island-accent-text shrink-0" strokeWidth={2} />;
+    if (takeover?.tone === 'error') return <AlertCircle className="w-4 h-4 island-danger-text shrink-0" strokeWidth={1.75} />;
+    return <span className="w-1.5 h-1.5 rounded-full island-dot shrink-0" aria-hidden="true" />;
+  };
+
+  const row = minimized ? (
+    <button
+      type="button"
+      onClick={() => {
+        setMinimized(false);
+        go({ type: 'open', mode: 'open-search' });
+      }}
+      aria-label={tr('باز کردن نوار بریس', 'Open the island')}
+      className="island-mini island-press"
+    >
+      {takeover ? liveGlyph(takeover.kind) : <Search className="w-[18px] h-[18px]" strokeWidth={1.75} />}
+      {totalAttention > 0 && <span className="island-badge tabular-nums">{fmtNum(Math.min(totalAttention, 99))}</span>}
+    </button>
+  ) : (
+    <div className="island-row-main">
+      {takeover ? (
+        <div
+          data-testid={takeover.kind === 'thinking' ? 'ai-processing-fx' : 'island-live-activity'}
+          className="flex-1 min-w-0 flex items-center gap-2.5 ps-3"
+        >
+          {liveGlyph(takeover.kind)}
+          <button
+            type="button"
+            disabled={!takeover.target}
+            onClick={() => takeover.target && go({ type: 'open', mode: takeover.target })}
+            className="flex-1 min-w-0 text-start min-h-[44px] flex flex-col justify-center disabled:cursor-default"
+          >
+            <span className="block text-[13px] font-medium truncate">{takeover.text}</span>
+            {typeof takeover.progress === 'number' && (
+              <span className="island-progress" aria-hidden="true">
+                <span style={{ transform: `scaleX(${takeover.progress})` }} />
+              </span>
+            )}
+          </button>
+          {takeover.kind === 'thinking' && onCancelCommand && (
+            <button type="button" onClick={onCancelCommand} className="island-text-btn island-press">
+              {tr('لغو', 'Cancel')}
+            </button>
+          )}
+          {takeover.undoInvoiceId && onUndoInvoice && (
+            <button type="button" onClick={() => onUndoInvoice(takeover.undoInvoiceId!)} className="island-chip island-press min-h-[36px] px-3 text-[12px] font-semibold inline-flex items-center gap-1">
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <span>{tr('برگردان', 'Undo')}</span>
+            </button>
+          )}
+          {takeover.kind === 'message' && onDismissLiveActivity && (
+            <button type="button" onClick={onDismissLiveActivity} aria-label={tr('بستن پیام', 'Dismiss message')} className="island-icon-btn island-press">
+              <X className="w-4 h-4" strokeWidth={1.75} />
+            </button>
+          )}
+          {takeover.undoInvoiceId && <span aria-hidden="true" className="island-undo-bar" />}
+        </div>
+      ) : (
+        <>
+          <Search className="w-[18px] h-[18px] island-text-muted shrink-0 ms-3" strokeWidth={1.75} aria-hidden="true" />
+          <input
+            ref={inputRef}
+            type="text"
+            role="combobox"
+            aria-expanded={mode === 'open-search' || mode === 'create'}
+            aria-controls={mode === 'open-search' || mode === 'create' ? listboxId : undefined}
+            aria-activedescendant={(mode === 'open-search' || mode === 'create') && safeActive >= 0 ? `${listboxId}-${safeActive}` : undefined}
+            aria-autocomplete="list"
+            aria-label={tr('جست‌وجو یا پرسش از بریس', 'Search or ask Beris')}
+            value={query}
+            placeholder={placeholder}
+            onFocus={() => {
+              if (modeRef.current === 'idle' && focusAfterRenderRef.current !== 'restore') go({ type: 'open', mode: 'open-search' });
+            }}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              if (modeRef.current === 'idle' || modeRef.current === 'attention') go({ type: 'open', mode: 'open-search' });
+            }}
+            onKeyDown={onInputKeyDown}
+            className="island-input"
+          />
+          {mode === 'conversation' && q && (
+            <button type="button" onClick={() => ask(query)} aria-label={tr('ارسال به بریس', 'Send to Beris')} className="island-send island-press">
+              <ArrowUp className="w-4 h-4" strokeWidth={2} />
+            </button>
+          )}
+          {query && mode !== 'conversation' && (
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                notify('');
+                inputRef.current?.focus();
+              }}
+              aria-label={tr('پاک کردن عبارت', 'Clear')}
+              className="island-icon-btn island-press"
+            >
+              <X className="w-4 h-4" strokeWidth={1.75} />
+            </button>
+          )}
+        </>
+      )}
+
+      {!isOpen && live?.prominence === 'chip' && (
+        <button
+          type="button"
+          onClick={() => go({ type: 'open', mode: 'attention' })}
+          aria-label={live.text}
+          title={live.text}
+          className="island-status-chip island-press"
+        >
+          <WifiOff className="w-3.5 h-3.5" strokeWidth={1.75} />
+          {live.count ? <span className="tabular-nums">{fmtNum(live.count)}</span> : null}
+        </button>
+      )}
+      {/* Kept mounted (hidden) while open so focus can return to the same element on close. */}
+      {totalAttention > 0 && (
+        <button
+          type="button"
+          hidden={isOpen}
+          onClick={(event) => go({ type: 'open', mode: 'attention' }, { invoker: event.currentTarget })}
+          aria-label={tr('اعلان‌ها و موارد نیازمند توجه', 'Notifications and items needing attention')}
+          className="island-icon-btn island-press relative"
+        >
+          <Bell className="w-[18px] h-[18px]" strokeWidth={1.75} />
+          <span className="island-badge tabular-nums">{fmtNum(Math.min(totalAttention, 99))}</span>
+        </button>
+      )}
+      {onToggleVoice && (
+        <button
+          type="button"
+          onClick={onToggleVoice}
+          aria-label={isRecordingVoice ? tr('توقف ضبط صدا', 'Stop recording') : tr('دستور صوتی', 'Voice command')}
+          aria-pressed={isRecordingVoice}
+          className={`island-icon-btn island-press ${isRecordingVoice ? 'is-recording' : ''}`}
+        >
+          {isRecordingVoice ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-[18px] h-[18px]" strokeWidth={1.75} />}
+        </button>
+      )}
+      {hasCreateEntries && (
+        <button
+          type="button"
+          hidden={isOpen}
+          onClick={(event) => go({ type: 'open', mode: 'create' }, { invoker: event.currentTarget })}
+          aria-label={tr('ایجاد سریع', 'Quick create')}
+          title={tr('ایجاد سریع (Ctrl+N)', 'Quick create (Ctrl+N)')}
+          className="island-plus island-press"
+        >
+          <Plus className="w-[18px] h-[18px]" strokeWidth={2} />
+        </button>
+      )}
+      {mode === 'conversation' && (
+        <span className="sr-only">{tr('برای ارسال Enter را بزنید', 'Press Enter to send')}</span>
+      )}
+    </div>
+  );
+
+  return (
+    <div
+      data-testid="beris-island-anchor"
+      className={`island-anchor no-print ${sidebarCollapsed ? 'island-anchor-rail-collapsed' : 'island-anchor-rail-expanded'}`}
+    >
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {announcement}
+      </div>
+      {isOpen && isMobile && <div className="island-scrim" aria-hidden="true" onMouseDown={close} />}
+      <motion.div className="island-drag-layer" style={{ y: dragY }}>
+        <motion.div
+          ref={containerRef}
+          layout={!reduced}
+          layoutDependency={layoutKey}
+          transition={transition}
+          role={isOpen ? 'dialog' : 'region'}
+          aria-modal={isOpen ? true : undefined}
+          aria-label={tr('نوار بریس: جست‌وجو، پرسش و ایجاد', 'Beris island: search, ask and create')}
+          data-testid="beris-island"
+          data-island-mode={mode}
+          data-minimized={minimized ? 'true' : 'false'}
+          data-live-activity={live?.kind ?? 'none'}
+          onKeyDown={onContainerKeyDown}
+          style={{ borderRadius: isOpen || (isMobile && mobileTabs) ? 28 : 26 }}
+          className={`island-surface ${solid ? 'island-solid' : ''} ${sizeClass}`}
+        >
+          {panel}
+          {/* Assistant thread: always mounted at the same position so an in-flight request survives closing. */}
+          <div className="island-thread-slot" hidden={mode !== 'conversation'}>
+            {assistantThread}
+          </div>
+          {mode === 'conversation' && (
+            <p className="island-contract">
+              {tr(
+                'قرارداد اختیار هوش مصنوعی: فقط پیش‌نویس و تحلیل می‌سازد · ثبت قطعی و پرداخت فقط با تأیید انسانی',
+                'AI Authority Contract: drafts and analysis only · ledger posting and payments require human approval'
+              )}
+            </p>
+          )}
+          {!isOpen && !minimized && capsuleEvent && (
+            <motion.div key={`evt-${capsuleEvent.id}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeIn} className="island-idle-card">
+              <IslandEventCard
+                event={capsuleEvent}
+                grantedPermissions={grantedPermissions}
+                onAction={onCapsuleAction}
+                onDismiss={onDismissCapsuleEvent}
+                isEn={isEn}
+              />
+            </motion.div>
+          )}
+          {row}
+          {mobileTabs && (
+            <div className="island-tabs" hidden={isMobile && isOpen}>
+              {mobileTabs}
+            </div>
+          )}
+        </motion.div>
+      </motion.div>
+    </div>
+  );
+}

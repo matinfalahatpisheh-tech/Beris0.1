@@ -218,7 +218,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
       }}
       maxWidthClass="max-w-[1100px]"
     >
-      <div className="space-y-4 max-h-[72vh] overflow-y-auto pe-1">
+      <div className="scroll-edge-fade space-y-4 max-h-[72vh] overflow-y-auto pe-1">
         {!result ? (
           <>
             <GlassCard className="p-4 space-y-3">

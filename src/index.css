@@ -27,6 +27,47 @@
   --status-danger: #C03025;
   --shadow-glass: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px rgba(15, 23, 42, 0.07);
   --shadow-float: 0 8px 30px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.05);
+
+  /* Motion */
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --press-duration: 100ms;
+  --fade-fast: 120ms;
+
+  /* Radius scale (inner radius = outer radius - padding) */
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+
+  /* Elevation: two levels only */
+  --shadow-resting: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.06);
+  --shadow-floating: 0 4px 16px rgba(15, 23, 42, 0.08), 0 28px 64px -18px rgba(15, 23, 42, 0.24);
+  --edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+
+  /* Spacing (4-pt grid) */
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Type scale with paired line-heights */
+  --fs-12: 12px;
+  --lh-12: 16px;
+  --fs-13: 13px;
+  --lh-13: 18px;
+  --fs-15: 15px;
+  --lh-15: 22px;
+  --fs-17: 17px;
+  --lh-17: 24px;
+  --fs-20: 20px;
+  --lh-20: 28px;
+  --fs-28: 28px;
+  --lh-28: 36px;
+  --fs-34: 34px;
+  --lh-34: 44px;
 }
 
 .dark {
@@ -55,6 +96,9 @@
   --status-danger: #F87171;
   --shadow-glass: 0 1px 2px rgba(0, 0, 0, 0.45), 0 16px 38px rgba(0, 0, 0, 0.44);
   --shadow-float: 0 12px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --shadow-resting: 0 1px 2px rgba(0, 0, 0, 0.45), 0 12px 32px rgba(0, 0, 0, 0.40);
+  --shadow-floating: 0 6px 20px rgba(0, 0, 0, 0.42), 0 32px 80px -18px rgba(0, 0, 0, 0.72);
+  --edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 /* Distinct subtle workspace / custom accent palettes */
@@ -371,28 +415,19 @@ body {
 .glass-pill {
   background-color: color-mix(in srgb, var(--bg-glass-strong) 92%, transparent);
   border: 1px solid var(--border-hairline);
-  box-shadow:
-    inset 0 1px 0 var(--border-specular),
-    0 6px 24px rgba(15, 23, 42, 0.06),
-    0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--edge-highlight), var(--shadow-floating);
   backdrop-filter: blur(18px) saturate(165%);
   -webkit-backdrop-filter: blur(18px) saturate(165%);
-}
-
-.dark .glass-pill {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.09),
-    0 10px 30px rgba(0, 0, 0, 0.45);
 }
 
 .soft-card,
 .glass-card {
   background-color: var(--bg-surface);
-  border-radius: 22px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-hairline);
   box-shadow:
     inset 0 1px 0 color-mix(in srgb, var(--border-specular) 60%, transparent),
-    var(--shadow-glass);
+    var(--shadow-resting);
 }
 
 /* Content cards stay opaque and cheap to paint. Blur is reserved for floating chrome and windows. */
@@ -547,11 +582,89 @@ body {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+/* Press feedback: pointer-DOWN, 100 ms. Opt out with .no-press (elements that animate their own transform).
+   Only the pressed element scales: a pressable that contains an active pressable stays still. */
+@layer base {
+  :where(button, [role="button"], a):where(:not(:disabled, [aria-disabled="true"], .no-press)) {
+    transition: transform var(--press-duration) var(--ease-out-soft);
+  }
+  :where(button, [role="button"], a):where(:not(:disabled, [aria-disabled="true"], .no-press)):active:not(:has(:is(button, [role="button"], a):active)) {
+    transform: scale(0.97);
+  }
+}
+
+/* Typography: one screen title per screen. Persian script gets no negative tracking. */
+.screen-title {
+  font-size: clamp(var(--fs-28), 1.2vw + 22px, var(--fs-34));
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-wrap: balance;
+}
+:lang(en) .screen-title,
+.screen-title:lang(en),
+[dir="ltr"] .screen-title,
+.screen-title[dir="ltr"] {
+  line-height: 1.15;
+  letter-spacing: -0.022em;
+}
+
+/* Scroll edges: content fades under floating chrome instead of meeting a hard divider. */
+.scroll-edge-fade {
+  --scroll-edge: 16px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--scroll-edge), #000 calc(100% - var(--scroll-edge)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--scroll-edge), #000 calc(100% - var(--scroll-edge)), transparent 100%);
+}
+
+/* Overlays that are not driven by the motion library: materialise once, no loop. */
+@keyframes overlayScrimIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes overlaySurfaceIn {
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: scale(1); }
+}
+.overlay-scrim {
+  animation: overlayScrimIn 160ms var(--ease-out-soft) both;
+}
+.overlay-surface {
+  animation: overlaySurfaceIn 280ms var(--ease-out-soft) both;
+}
+
+/* Reduced motion (one block): no scale or translate, opacity only, nothing loops. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  :where(button, [role="button"], a):where(:not(:disabled, [aria-disabled="true"], .no-press)):active:not(:has(:is(button, [role="button"], a):active)) {
+    transform: none;
+    opacity: 0.7;
+  }
+  .overlay-scrim,
+  .overlay-surface {
+    animation: overlayScrimIn 120ms linear both !important;
+  }
+  .ai-dynamic-island,
+  .ai-dynamic-island-dot,
+  .ai-dynamic-island-loader,
+  .ai-inline-panel,
+  .ai-text-shimmer,
+  .di-intent-chip,
+  .capsule-orb-core,
+  .capsule-alert-dot,
+  .capsule-undo-bar {
+    animation: none !important;
+  }
+  .ai-text-shimmer {
+    color: #f8fafc;
+    background-image: none;
+  }
+  /* Without the drain animation the bar would stay full for ever: hide the progress fill. */
+  .capsule-undo-bar {
+    visibility: hidden;
   }
 }
 
@@ -626,11 +739,7 @@ body {
     radial-gradient(36rem 18rem at 90% -8%, color-mix(in srgb, var(--brand-primary) 9%, transparent), transparent 72%),
     linear-gradient(145deg, color-mix(in srgb, var(--bg-surface-solid) 82%, transparent), color-mix(in srgb, var(--bg-glass) 88%, transparent));
   border-color: color-mix(in srgb, var(--border-hairline) 76%, var(--border-specular));
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 60%, transparent),
-    inset 0 -1px 0 color-mix(in srgb, var(--border-hairline) 45%, transparent),
-    0 26px 76px -22px rgba(10, 16, 30, 0.30),
-    0 5px 18px rgba(10, 16, 30, 0.08);
+  box-shadow: var(--edge-highlight), var(--shadow-floating);
   backdrop-filter: blur(28px) saturate(175%);
   -webkit-backdrop-filter: blur(28px) saturate(175%);
 }
@@ -643,7 +752,6 @@ body {
     radial-gradient(34rem 16rem at 90% -8%, color-mix(in srgb, var(--brand-primary) 13%, transparent), transparent 72%),
     linear-gradient(145deg, rgba(36, 42, 57, 0.92), rgba(15, 19, 30, 0.94));
   border-color: rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 28px 82px -20px rgba(0, 0, 0, 0.72);
 }
 
 /* Floating AI capsule shell */
@@ -657,7 +765,7 @@ body {
 }
 .ai-dock-orb-icon { position: relative; z-index: 1; }
 .ai-dock-shell .ai-console-pill button { -webkit-tap-highlight-color: transparent; }
-.ai-dock-shell button:active { transform: scale(0.95); }
+/* Press feedback for dock buttons lives in the global press rule below; only the pressed button scales. */
 
 /* Defer secondary long feeds until the user approaches them. */
 .beris-deferred-content { content-visibility: auto; contain-intrinsic-size: auto 380px; }
@@ -840,19 +948,6 @@ body {
 .dark .beris-live-capsule.capsule-no-blur {
   background: #232833;
 }
-@media (prefers-reduced-transparency: reduce) {
-  .beris-live-capsule,
-  .ai-inline-panel {
-    background: #14171d !important;
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-  }
-  .dark .beris-live-capsule,
-  .dark .ai-inline-panel {
-    background: #232833 !important;
-  }
-}
-
 .capsule-orb-core {
   background: radial-gradient(circle at 32% 28%, #9ef0e6 0%, #34C4B3 52%, #0e7c71 100%);
   box-shadow:
@@ -894,30 +989,7 @@ body {
   from { opacity: 0; transform: translateY(14px) scale(0.95); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .ai-dynamic-island,
-  .ai-dynamic-island-dot,
-  .ai-dynamic-island-loader,
-  .ai-inline-panel,
-  .ai-text-shimmer,
-  .di-intent-chip,
-  .capsule-orb-core,
-  .capsule-alert-dot,
-  .capsule-undo-bar {
-    animation: none !important;
-    will-change: auto;
-  }
-  .ai-text-shimmer {
-    color: #f8fafc;
-    background-image: none;
-  }
-  /* Without the drain animation the bar would stay full for ever: hide the progress fill. */
-  .capsule-undo-bar {
-    visibility: hidden;
-  }
-}
-
-/* Solid fallbacks for people who ask the OS for reduced transparency. */
+/* Solid fallbacks for people who ask the OS for reduced transparency (one block). */
 @media (prefers-reduced-transparency: reduce) {
   .frosted-surface,
   .glass-pill,
@@ -927,6 +999,21 @@ body {
   .header-island-wrap,
   .beris-top-island {
     background: var(--bg-surface-solid) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .beris-live-capsule,
+  .ai-inline-panel {
+    background: #14171d !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  .dark .beris-live-capsule,
+  .dark .ai-inline-panel {
+    background: #232833 !important;
+  }
+  .scrim-blur,
+  .overlay-scrim {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
   }

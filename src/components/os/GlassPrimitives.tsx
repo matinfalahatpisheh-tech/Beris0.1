@@ -1,5 +1,6 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from 'motion/react';
+import { exitFast, materialise, projectMomentum, rubberband, spring } from '../../lib/motion.ts';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -125,13 +126,82 @@ export function GlassSheet({
   footer?: ReactNode;
   maxWidthClass?: string;
 }) {
-  const { t } = useI18n();
+  const { t, dir } = useI18n();
+  const reduced = useReducedMotion();
   const dialogRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
+
+  // Vertical offset of the bottom sheet, driven 1:1 by the finger and then by a spring.
+  const sheetY = useMotionValue(0);
+  const dragRef = useRef<{
+    pointerId: number;
+    startY: number;
+    startOffset: number;
+    samples: Array<{ t: number; y: number }>;
+  } | null>(null);
+  const isSideLayout = () =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 640px)').matches
+      : false;
+
+  useEffect(() => {
+    if (!open) return;
+    sheetY.stop();
+    sheetY.set(0);
+  }, [open, sheetY]);
+
+  const handleDragStart = (event: ReactPointerEvent<HTMLElement>) => {
+    if (isSideLayout()) return;
+    if ((event.target as HTMLElement).closest('button, a, input, select, textarea')) return;
+    sheetY.stop(); // never lock input: a running animation is interrupted from its current value
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startOffset: sheetY.get(),
+      samples: [{ t: performance.now(), y: event.clientY }],
+    };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+
+  const handleDragMove = (event: ReactPointerEvent<HTMLElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const raw = drag.startOffset + (event.clientY - drag.startY);
+    const height = dialogRef.current?.offsetHeight || 480;
+    // Past the open position the sheet resists: the further you pull, the less it follows.
+    sheetY.set(raw < 0 ? -rubberband(-raw, height) : raw);
+    const now = performance.now();
+    drag.samples.push({ t: now, y: event.clientY });
+    while (drag.samples.length > 2 && now - drag.samples[0].t > 120) drag.samples.shift();
+  };
+
+  const handleDragEnd = (event: ReactPointerEvent<HTMLElement>, cancelled = false) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragRef.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+
+    const first = drag.samples[0];
+    const last = drag.samples[drag.samples.length - 1];
+    const seconds = (last.t - first.t) / 1000;
+    const velocity = seconds > 0 ? (last.y - first.y) / seconds : 0; // px/s, positive = downward
+    const height = dialogRef.current?.offsetHeight || 480;
+    const projected = sheetY.get() + projectMomentum(velocity);
+    const shouldDismiss = !cancelled && projected > height * 0.35;
+
+    if (shouldDismiss) {
+      if (!reduced) animate(sheetY, height + 48, { ...spring.momentum, velocity });
+      onCloseRef.current();
+    } else if (reduced) {
+      sheetY.set(0);
+    } else {
+      animate(sheetY, 0, { ...spring.momentum, velocity });
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -160,17 +230,20 @@ export function GlassSheet({
     trapTabKey(event, dialogRef.current);
   };
 
+  // Enter and exit share one path: opacity + scale 0.98 (side panels also slide from the inline-end edge).
+  const surface = materialise(reduced);
+  const slideX = !reduced && isSideLayout() ? (dir === 'ltr' ? 40 : -40) : 0;
+
   return (
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-stretch sm:justify-end">
           <motion.div
             initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
+            animate={{ opacity: 1, transition: { duration: 0.18 } }}
+            exit={{ opacity: 0, transition: exitFast }}
             onClick={onClose}
-            className="fixed inset-0 bg-black/38 backdrop-blur-md"
+            className="scrim-blur fixed inset-0 bg-black/38 backdrop-blur-md"
           />
 
           <motion.aside
@@ -180,14 +253,22 @@ export function GlassSheet({
             aria-label={title}
             tabIndex={-1}
             onKeyDown={handleDialogKeyDown}
-            initial={{ y: 48, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={{ y: 48, opacity: 0 }}
-            transition={{ type: 'spring', stiffness: 340, damping: 32, mass: 0.9 }}
-            style={{ willChange: 'transform, opacity' }}
-            className={`mac-glass-window relative z-10 w-full ${maxWidthClass} max-h-[90vh] sm:max-h-full sm:h-full frosted-surface border-t sm:border-t-0 sm:border-s border-[var(--border-hairline)] rounded-t-[28px] sm:rounded-none sm:rounded-s-[28px] flex flex-col shadow-2xl overflow-hidden`}
+            initial={{ ...surface.initial, x: slideX }}
+            animate={{ ...surface.animate, x: 0 }}
+            exit={{ ...surface.exit, x: slideX }}
+            style={{ y: sheetY, transformOrigin: slideX ? '50% 50%' : '50% 100%' }}
+            className={`mac-glass-window relative z-10 w-full ${maxWidthClass} max-h-[90vh] sm:max-h-full sm:h-full frosted-surface border-t sm:border-t-0 sm:border-s border-[var(--border-hairline)] rounded-t-[var(--radius-xl)] sm:rounded-none sm:rounded-s-[var(--radius-xl)] flex flex-col overflow-hidden`}
           >
-            {/* Mobile drag handle */}
+            {/* Drag zone (touch sheets): grabber + header. 1:1 pointer drag, release hands velocity to the spring. */}
+            <div
+              data-sheet-drag-zone="true"
+              onPointerDown={handleDragStart}
+              onPointerMove={handleDragMove}
+              onPointerUp={(event) => handleDragEnd(event)}
+              onPointerCancel={(event) => handleDragEnd(event, true)}
+              className="touch-none sm:touch-auto"
+            >
+            {/* Mobile grabber */}
             <div className="sm:hidden flex justify-center pt-2.5 pb-1">
               <div className="w-10 h-1.5 rounded-full bg-black/15 dark:bg-white/20" />
             </div>
@@ -210,7 +291,9 @@ export function GlassSheet({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">{children}</div>
+            </div>
+
+            <div className="scroll-edge-fade flex-1 overflow-y-auto px-5 py-4 space-y-4">{children}</div>
 
             {footer && (
               <div className="px-5 py-3.5 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 pb-safe">

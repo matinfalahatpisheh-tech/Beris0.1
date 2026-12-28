@@ -1,17 +1,17 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import {
   getNavItemByRoute,
+  getPermissionsForRole,
   getQuickCreateActionsForRole,
   getVisibleNavigationGroups,
   NAVIGATION_REGISTRY,
   resolveActiveNavItem,
 } from '../../navigation/navigationRegistry.ts';
 import { WorkspaceProvider } from '../../contexts/WorkspaceContext.tsx';
-import { OsShellLayout } from '../OsShellLayout.tsx';
-import { CommandPaletteModal } from '../CommandPaletteModal.tsx';
-import { QuickCreateMenu } from '../QuickCreateMenu.tsx';
+import { detectCommandIntent, OsShellLayout } from '../OsShellLayout.tsx';
+import { BerisIsland } from '../island/BerisIsland.tsx';
 import { ContextualPanel } from '../os/ContextualPanel.tsx';
 import { I18nContext, buildI18nValue } from '../../i18n/index.tsx';
 import type { WorkspaceSnapshot } from '../../types/workspace.ts';
@@ -253,77 +253,73 @@ describe('Phase 2A: Production Shell, Registry, Context, Palette, Quick Create &
     expect(screen.getByRole('button', { name: 'باز کردن منو' })).toBeTruthy();
   });
 
-  it('CommandPaletteModal separates Pages, Actions, and Records with keyboard navigation and blocks direct policy writes', () => {
-    const ws = makeMinimalWorkspace(true);
+  // The Ctrl+K palette became the island's open state (same registry + permissions).
+  it('Island (Ctrl+K) separates Pages and Actions, navigates with the keyboard and never writes policy directly', () => {
+    // This file has no afterEach cleanup; unmount earlier shells so only one island listens for Ctrl+K.
+    cleanup();
     const onNavigate = vi.fn();
-    const onClose = vi.fn();
-    const onApplyPolicy = vi.fn();
+    const onAsk = vi.fn();
+    const onOpenSearchResult = vi.fn();
 
     render(
       <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
-        <WorkspaceProvider
-          activeUser={{ id: 'u1', name: 'سارا', role: 'owner' }}
-          activeRoleId="admin"
-          canSwitchDemoRole={true}
-          activeOrganization={{ id: ws.business.id, name: ws.business.name, demoUnlocked: true }}
-          warehouses={ws.warehouses}
-          enabledModules={[]}
-        >
-          <CommandPaletteModal
-            open={true}
-            workspace={ws}
-            onClose={onClose}
-            onNavigate={onNavigate}
-            onSelectDetail={() => {}}
-            onOpenQuickModal={() => {}}
-            onRunAiCommand={() => {}}
-            onFilterSearch={() => {}}
-            onApplyUserPolicy={onApplyPolicy}
-          />
-        </WorkspaceProvider>
+        <BerisIsland
+          roleId="admin"
+          navPermissions={getPermissionsForRole('admin')}
+          onNavigate={onNavigate}
+          onAsk={onAsk}
+          onOpenSearchResult={onOpenSearchResult}
+          classifyIntent={detectCommandIntent}
+        />
       </I18nContext.Provider>
     );
 
-    expect(screen.getByText('صفحات')).toBeTruthy();
-    expect(screen.getByText('عملیات موجود')).toBeTruthy();
-    expect(screen.getByText('رکوردهای قابل جست‌وجو')).toBeTruthy();
-    expect(screen.getByText('شرکت بهار')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
+    const dialog = screen.getByRole('dialog');
+    const input = within(dialog).getByRole('combobox');
+    fireEvent.change(input, { target: { value: 'چک' } });
+    expect(within(dialog).getByText('صفحه‌ها')).toBeTruthy();
+    expect(within(dialog).getByText('کارها')).toBeTruthy();
 
-    // Typing a policy command does NOT offer direct policy mutation in Phase 2A
-    const input = screen.getByPlaceholderText(/جست‌وجو در صفحات/);
+    // Typing a policy command offers only "ask Beris" (a reviewed draft), never a direct apply.
     fireEvent.change(input, { target: { value: 'سقف تایید سارا را ۵ میلیون کن' } });
     expect(screen.queryByText('اعمال سیاست دسترسی')).toBeNull();
+    expect(within(dialog).getAllByRole('option')[0].textContent).toContain('از بریس بپرس');
 
-    // Escape closes cleanly
+    // Escape closes cleanly without submitting anything
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(onClose).toHaveBeenCalledTimes(1);
-    expect(onApplyPolicy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(onAsk).not.toHaveBeenCalled();
+    expect(onNavigate).not.toHaveBeenCalled();
   });
 
-  it('QuickCreateMenu filters options by role and supports Escape closing', () => {
-    const onClose = vi.fn();
-    const onSelect = vi.fn();
+  // Quick create (Ctrl+N) became the island's create grid, filtered by role permissions.
+  it('Island create grid filters options by role and supports Escape closing', () => {
+    cleanup();
+    const onCreateAction = vi.fn();
     render(
       <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
-        <WorkspaceProvider
-          activeUser={{ id: 'u2', name: 'انباردار', role: 'warehouse' }}
-          activeRoleId="warehouse"
-          canSwitchDemoRole={false}
-          activeOrganization={{ id: 'biz_test', name: 'تست', demoUnlocked: false }}
-          warehouses={[]}
-          enabledModules={[]}
-        >
-          <QuickCreateMenu open={true} onClose={onClose} onSelectAction={onSelect} />
-        </WorkspaceProvider>
+        <BerisIsland
+          roleId="warehouse"
+          navPermissions={getPermissionsForRole('warehouse')}
+          onNavigate={vi.fn()}
+          onAsk={vi.fn()}
+          onCreateAction={onCreateAction}
+        />
       </I18nContext.Provider>
     );
 
-    const dialog = screen.getByRole('dialog', { name: 'ایجاد سریع' });
-    expect(within(dialog).getByText('تعریف کالای جدید')).toBeTruthy();
-    expect(within(dialog).queryByText('فاکتور فروش')).toBeNull();
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    const grid = screen.getByRole('listbox', { name: 'کارهای قابل انجام' });
+    expect(within(grid).getByText('تعریف کالای جدید')).toBeTruthy();
+    expect(within(grid).queryByText('فاکتور فروش')).toBeNull();
 
-    fireEvent.click(within(dialog).getByText('تعریف کالای جدید'));
-    expect(onSelect).toHaveBeenCalledWith('product');
+    fireEvent.click(within(grid).getByText('تعریف کالای جدید'));
+    expect(onCreateAction).toHaveBeenCalledWith('product');
+
+    fireEvent.keyDown(window, { key: 'n', ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('ContextualPanel handles Escape, suspended modal guard, and expand toggle', () => {

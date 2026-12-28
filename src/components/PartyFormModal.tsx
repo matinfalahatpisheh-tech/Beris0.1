@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
+import { materialise } from '../lib/motion.ts';
 import { AlertCircle, X } from 'lucide-react';
 import { rialToToman, tomanToRial } from '../engine/money.ts';
 import type {
@@ -66,6 +67,7 @@ export function PartyFormModal({ open, party, users, onClose, onSave }: PartyFor
 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const surface = materialise(useReducedMotion());
 
   // Reset the form only when the modal opens or the edited record changes, never on a mere
   // identity change of `party`/`users` (a workspace refetch must not wipe what the user typed).
@@ -205,13 +207,13 @@ export function PartyFormModal({ open, party, users, onClose, onSave }: PartyFor
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div onClick={onClose} className="fixed inset-0 bg-black/45 backdrop-blur-xs" />
+      <div onClick={onClose} className="overlay-scrim scrim-blur fixed inset-0 bg-black/45 backdrop-blur-xs" />
       <motion.form
         onSubmit={handleSubmit}
-        initial={{ y: 32, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-        className="relative z-10 w-full max-w-2xl frosted-surface border border-[var(--border-hairline)] sm:rounded-3xl rounded-t-3xl p-5 max-h-[90vh] overflow-y-auto shadow-2xl space-y-4"
+        initial={surface.initial}
+        animate={surface.animate}
+        style={{ transformOrigin: '50% 100%', boxShadow: 'var(--edge-highlight), var(--shadow-floating)' }}
+        className="relative z-10 w-full max-w-2xl frosted-surface border border-[var(--border-hairline)] sm:rounded-3xl rounded-t-3xl p-5 max-h-[90vh] overflow-y-auto space-y-4"
       >
         <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)]">
           <div>

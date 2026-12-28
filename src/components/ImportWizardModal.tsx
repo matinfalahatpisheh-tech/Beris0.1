@@ -425,8 +425,8 @@ export function ImportWizardModal({
 
   if (historyOpen) {
     return (
-      <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-        <div className="soft-card w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+      <div className="overlay-scrim scrim-blur fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+        <div className="overlay-surface soft-card w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
           <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold">تاریخچه ورود داده</h2>
@@ -434,7 +434,7 @@ export function ImportWizardModal({
             </div>
             <button type="button" onClick={() => setHistoryOpen(false)} aria-label="بازگشت" className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer"><X className="w-4 h-4" /></button>
           </div>
-          <div className="p-5 overflow-y-auto space-y-2 text-xs">
+          <div className="scroll-edge-fade p-5 overflow-y-auto space-y-2 text-xs">
             {historyRows.length === 0 && (
               <div className="p-5 rounded-xl bg-[var(--bg-canvas)] text-center text-[var(--text-secondary)]">هنوز بسته ورودی برای این حساب ثبت نشده است.</div>
             )}
@@ -480,8 +480,8 @@ export function ImportWizardModal({
       return 'ثبت‌شده';
     };
     return (
-      <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
-        <div className="soft-card w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+      <div className="overlay-scrim scrim-blur fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+        <div className="overlay-surface soft-card w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
           <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold">بازبینی نهایی سمت سرور</h2>
@@ -493,7 +493,7 @@ export function ImportWizardModal({
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="p-5 overflow-y-auto space-y-4 text-xs">
+          <div className="scroll-edge-fade p-5 overflow-y-auto space-y-4 text-xs">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {[
                 { label: 'کل ردیف‌ها', value: stagedBatch.totalRows },
@@ -548,12 +548,12 @@ export function ImportWizardModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="overlay-scrim scrim-blur fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="soft-card w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl"
+        className="overlay-surface soft-card w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden"
       >
         <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -600,7 +600,7 @@ export function ImportWizardModal({
           </div>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-4 text-xs">
+        <div className="scroll-edge-fade p-5 overflow-y-auto space-y-4 text-xs">
           {/* Step 1: Kind & Upload */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">

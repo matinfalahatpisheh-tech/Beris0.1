@@ -3,13 +3,11 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
-  Bell,
   Briefcase,
   Camera,
   Check,
   ChevronDown,
   Clock,
-  Command,
   CreditCard,
   FileText,
   GitBranch,
@@ -24,7 +22,6 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
-  Plus,
   Settings,
   ShoppingBag,
   Sparkles,
@@ -54,15 +51,12 @@ import {
   getRoleAccent,
   resolveEffectiveAccent,
 } from '../lib/workspaceTheme.ts';
-import { AiDock } from './os/AiDock.tsx';
+import { BerisIsland, type IslandAttentionQueue, type IslandNotification } from './island/BerisIsland.tsx';
+import type { CommandIntent, GlobalSearchResultItem } from './island/searchTypes.ts';
+import type { QuickCreateActionDef } from '../navigation/navigationRegistry.ts';
 import type { CapsuleEvent } from './os/capsuleTypes.ts';
 import { UniversalContextInspector } from './os/UniversalContextInspector.tsx';
 import { GlassSheet, useMountWhileOpen } from './os/GlassPrimitives.tsx';
-import {
-  type CommandIntent,
-  GlobalSearchBar,
-  type GlobalSearchResultItem,
-} from './os/GlobalSearchBar.tsx';
 import { IdentityAvatar } from './os/IdentityAvatar.tsx';
 import { WorkspaceSwitcher } from './os/WorkspaceSwitcher.tsx';
 import { PersonalizeSheet } from './PersonalizeSheet.tsx';
@@ -203,8 +197,21 @@ interface OsShellLayoutProps {
   approvalBadgeCount?: number;
   financeBadgeCount: number;
   notificationCount?: number;
+  /** Called when the island's "needs attention" segment opens (the app refreshes notifications). */
   onOpenNotifications?: () => void;
+  onCloseNotifications?: () => void;
+  notifications?: IslandNotification[];
+  notificationError?: string | null;
+  onMarkNotificationRead?: (notificationId?: string) => void;
+  attentionQueues?: IslandAttentionQueue[];
   onOpenAiConversation?: () => void;
+  onCloseAiConversation?: () => void;
+  /** The inline assistant conversation, shown inside the island panel. */
+  assistantThread?: ReactNode;
+  /** Opens the create form for a permitted quick-create kind (island "+" / Ctrl+N). */
+  onCreateAction?: (kind: QuickCreateActionDef['kind']) => void;
+  /** Role session tasks that run through the command engine. */
+  onRunQuickAiPrompt?: (prompt: string) => void;
   /** Backward-compatible alias for older callers; now opens the unified conversation. */
   onOpenContextualAi?: () => void;
   darkMode: boolean;
@@ -221,9 +228,12 @@ interface OsShellLayoutProps {
   onToggleVoice: () => void;
   onTriggerScanCamera: () => void;
   onTriggerUploadFile?: () => void;
-  onOpenCommandPalette: () => void;
-  onOpenQuickAdd: () => void;
-  primaryActionLabel: string;
+  /** @deprecated The command palette is part of the island now (Ctrl+K); kept for older callers. */
+  onOpenCommandPalette?: () => void;
+  /** @deprecated Quick create is part of the island now (Ctrl+N, see onCreateAction); kept for older callers. */
+  onOpenQuickAdd?: () => void;
+  /** @deprecated No longer shown: the top-bar create button moved into the island. */
+  primaryActionLabel?: string;
   canGoBack?: boolean;
   onGoBack?: () => void;
   authToken?: string | null;
@@ -263,7 +273,16 @@ export function OsShellLayout({
   financeBadgeCount,
   notificationCount = 0,
   onOpenNotifications,
+  onCloseNotifications,
+  notifications,
+  notificationError,
+  onMarkNotificationRead,
+  attentionQueues,
   onOpenAiConversation,
+  onCloseAiConversation,
+  assistantThread,
+  onCreateAction,
+  onRunQuickAiPrompt,
   onOpenContextualAi,
   darkMode,
   onToggleDarkMode,
@@ -278,9 +297,6 @@ export function OsShellLayout({
   onToggleVoice,
   onTriggerScanCamera,
   onTriggerUploadFile,
-  onOpenCommandPalette,
-  onOpenQuickAdd,
-  primaryActionLabel,
   canGoBack = false,
   onGoBack,
   authToken = null,
@@ -341,7 +357,6 @@ export function OsShellLayout({
   const renderMobileProfile = useMountWhileOpen(mobileProfileOpen);
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
   const [selectedSearchResult, setSelectedSearchResult] = useState<GlobalSearchResultItem | null>(null);
-  const [searchInput, setSearchInput] = useState('');
   const [localUiMode, setLocalUiMode] = useState<'simple' | 'pro'>('pro');
 
   const activeUiMode: 'simple' | 'pro' = hasProvider
@@ -386,7 +401,6 @@ export function OsShellLayout({
   const fmtNum = (val: number) => (isEn ? String(val) : toPersianDigits(val));
 
   const effectiveWorkBadge = approvalBadgeCount ?? workflowBadgeCount;
-  const intent = useMemo(() => detectCommandIntent(commandInput), [commandInput]);
   const mobileTabs = useMemo(
     () => getMobileTabsForRole(activeRoleId, effectiveWorkBadge, financeBadgeCount, isEn),
     [activeRoleId, effectiveWorkBadge, financeBadgeCount, isEn]
@@ -454,6 +468,12 @@ export function OsShellLayout({
     [mobileTabs, navGroups]
   );
 
+  // Same permission source the sidebar uses; drives the island's pages and actions.
+  const navPermissions = useMemo(
+    () => (hasProvider ? ctx.permissions : getPermissionsForRole(activeRoleId)),
+    [hasProvider, ctx.permissions, activeRoleId]
+  );
+
   // Gate Quick Create strictly by real authorized permissions (never show blindly for restricted users)
   const canCreateAny = useMemo(() => {
     if (!hasProvider) return activeRoleId !== 'restricted';
@@ -479,20 +499,6 @@ export function OsShellLayout({
     if (key === 'finance') return financeBadgeCount;
     if (key === 'ocr') return workflowBadgeCount;
     return 0;
-  };
-
-  const intentLabel =
-    intent === 'policy'
-      ? tr('سیاست دسترسی', 'Policy Rule')
-      : intent === 'transaction'
-        ? tr('پیش‌نویس هوشمند', 'Smart Draft')
-        : intent === 'search'
-          ? tr('جست‌وجو', 'Search')
-          : null;
-
-  const handleSearchInputChange = (val: string) => {
-    // The search bar reports the (debounced) query to the parent via onSearchQueryChange itself.
-    setSearchInput(val);
   };
 
   const handleNavClick = (pillar: OsPillarId, subTarget?: string) => {
@@ -846,19 +852,6 @@ export function OsShellLayout({
                   </button>
                 )}
 
-                {/* Desktop Quick Create Pill (strictly permission-gated; hidden for restricted users) */}
-                {canCreateAny && (
-                  <button
-                    type="button"
-                    onClick={onOpenQuickAdd}
-                    aria-label={primaryActionLabel}
-                    className="hidden md:inline-flex h-9 px-3 xl:px-3.5 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white shadow-sm items-center gap-1.5 text-xs font-semibold shrink-0 cursor-pointer transition-colors whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden xl:inline">{primaryActionLabel}</span>
-                  </button>
-                )}
-
                 {/* Refined iOS-style Segmented Simple / Pro Toggle */}
                 <button
                   type="button"
@@ -896,99 +889,25 @@ export function OsShellLayout({
                 </button>
               </div>
 
-              {/* CENTER: Smart Dynamic Island combining Global Search + live status context */}
-              <div className="flex-1 min-w-0 w-full max-w-[580px] mx-auto">
+              {/* CENTER: search, live status and the assistant moved to the bottom island; only the shift chip stays here. */}
+              <div className="flex-1 min-w-0 flex justify-center">
                 <div
-                  data-island-state={
-                    isRecordingVoice
-                      ? 'listening'
-                      : commandBusy
-                        ? 'busy'
-                        : isOffline
-                          ? 'offline'
-                          : 'idle'
-                  }
-                  className="beris-top-island h-[44px] sm:h-[46px] ps-3 pe-2 flex items-center gap-2 w-full"
+                  title={`${shiftLabelFa} · ${isOffline ? tr('آفلاین', 'Offline') : tr('متصل و آنلاین', 'Connected online')}`}
+                  className="hidden md:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[10.5px] font-medium whitespace-nowrap shrink-0 tabular-nums bg-[var(--bg-surface-muted)]/85 text-[var(--text-secondary)]"
                 >
-                  <GlobalSearchBar
-                    value={searchInput}
-                    onChange={handleSearchInputChange}
-                    onSearchQueryChange={onSearchQueryChange}
-                    onOpenResult={(item) => setSelectedSearchResult(item)}
-                    authToken={authToken}
-                    businessId={activeBusinessId}
-                    userId={hasProvider ? ctx.activeUser?.id : userName}
-                    isEn={isEn}
-                  />
-
-                  {/* Embedded Dynamic Island Live Context Chip */}
-                  <div
-                    aria-live="polite"
-                    title={
-                      isRecordingVoice
-                        ? tr('دستیار صوتی فعال است', 'Voice assistant active')
-                        : commandBusy
-                          ? tr('دستیار در حال پردازش است', 'Assistant processing')
-                          : isOffline
-                            ? tr('آفلاین — در صف همگام‌سازی', 'Offline — queued for sync')
-                            : `${shiftLabelFa} · ${tr('متصل و آنلاین', 'Connected online')}`
-                    }
-                    className={`hidden md:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[10.5px] font-medium whitespace-nowrap shrink-0 tabular-nums transition-colors ${
-                      isRecordingVoice || commandBusy
-                        ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
-                        : isOffline
-                          ? 'bg-[var(--status-warning)]/14 text-[var(--status-warning)]'
-                          : 'bg-[var(--bg-surface-muted)]/85 text-[var(--text-secondary)]'
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isInShift ? 'bg-[var(--status-success)]' : 'bg-[var(--status-warning)]'
                     }`}
-                  >
-                    {isRecordingVoice ? (
-                      <>
-                        <span className="w-1.5 h-1.5 rounded-full bg-rose-400 ai-orb-pulse shrink-0" />
-                        <span>{tr('در حال شنیدن', 'Listening')}</span>
-                      </>
-                    ) : commandBusy ? (
-                      <>
-                        <span className="ai-dynamic-island-loader shrink-0" />
-                        <span>{tr('در حال پردازش', 'Thinking')}</span>
-                      </>
-                    ) : isOffline ? (
-                      <>
-                        <WifiOff className="w-3 h-3 shrink-0" />
-                        <span className="hidden xl:inline">{tr('آفلاین', 'Offline')}</span>
-                        {pendingQueueCount > 0 && (
-                          <span className="font-bold">{fmtNum(pendingQueueCount)}</span>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                            isInShift ? 'bg-[var(--status-success)]' : 'bg-[var(--status-warning)]'
-                          }`}
-                        />
-                        <span className="hidden xl:inline">{shiftLabelFa}</span>
-                        <Wifi className="w-3 h-3 text-[var(--text-secondary)]/80 shrink-0 xl:hidden" />
-                      </>
-                    )}
-                  </div>
+                  />
+                  <span className="hidden xl:inline">{shiftLabelFa}</span>
+                  <Wifi className="w-3 h-3 text-[var(--text-secondary)]/80 shrink-0 xl:hidden" />
                 </div>
               </div>
 
               {/* LEFT (RTL end): Quiet Utility Controls Pill + Notifications */}
               <div className="flex items-center gap-1.5 shrink-0 2xl:justify-self-end">
                 <div className="hidden md:flex items-center gap-0.5 glass-pill rounded-full h-9 px-1">
-
-                  {/* Command Palette Trigger */}
-                  <button
-                    type="button"
-                    onClick={onOpenCommandPalette}
-                    aria-label={tr('پالت فرمان سریع', 'Command palette')}
-                    title={tr('پالت فرمان سریع (Ctrl+K)', 'Command palette (Ctrl+K)')}
-                    className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-                  >
-                    <Command className="w-4 h-4" />
-                  </button>
-
                   {/* Language Switch (FA/EN) */}
                   {onToggleLanguage && (
                     <button
@@ -1031,16 +950,12 @@ export function OsShellLayout({
                         </div>
                         <div className="space-y-1.5 text-[var(--text-secondary)] tabular-nums">
                           <div className="flex justify-between">
-                            <span>{tr('جست‌وجوی سراسری بالا', 'Top Global Search')}</span>
-                            <kbd className="font-semibold text-[var(--text-primary)] px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)]">/</kbd>
+                            <span>{tr('جست‌وجو در نوار پایین', 'Search in the bottom island')}</span>
+                            <kbd className="font-semibold text-[var(--text-primary)] px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)]">/ · Ctrl + K</kbd>
                           </div>
                           <div className="flex justify-between">
-                            <span>{tr('کنسول فرمان هوشمند پایین', 'Bottom AI Console')}</span>
+                            <span>{tr('گفتگو با بریس', 'Ask Beris')}</span>
                             <kbd className="font-semibold text-[var(--text-primary)] px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)]">Ctrl + J</kbd>
-                          </div>
-                          <div className="flex justify-between">
-                            <span>{tr('پالت فرمان سریع', 'Command Palette')}</span>
-                            <kbd className="font-semibold text-[var(--text-primary)] px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)]">Ctrl + K</kbd>
                           </div>
                           <div className="flex justify-between">
                             <span>{tr('ایجاد سریع', 'Quick Create')}</span>
@@ -1056,23 +971,6 @@ export function OsShellLayout({
                   </div>
                 </div>
 
-                {/* Independent Notifications / SLA Bell */}
-                {onOpenNotifications && (
-                  <button
-                    type="button"
-                    onClick={onOpenNotifications}
-                    aria-label={tr('اعلان‌ها و هشدارها', 'Notifications and alerts')}
-                    className="w-10 h-10 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] relative transition-colors"
-                  >
-                    <Bell className="w-4 h-4" />
-                    {notificationCount > 0 && (
-                      <span className="absolute -top-0.5 -end-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--status-warning)] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm">
-                        {fmtNum(Math.min(notificationCount, 99))}
-                      </span>
-                    )}
-                  </button>
-                )}
-
                 {/* Mobile Profile & Context Sheet Trigger */}
                 <button
                   type="button"
@@ -1082,18 +980,6 @@ export function OsShellLayout({
                 >
                   <User className="w-4 h-4" />
                 </button>
-
-                {/* Mobile Quick Add (permission-gated) */}
-                {canCreateAny && (
-                  <button
-                    type="button"
-                    onClick={onOpenQuickAdd}
-                    aria-label={primaryActionLabel}
-                    className="md:hidden w-10 h-10 rounded-full bg-[var(--brand-primary)] text-white flex items-center justify-center shrink-0 cursor-pointer shadow-md"
-                  >
-                    <Plus className="w-4 h-4" />
-                  </button>
-                )}
               </div>
             </div>
 
@@ -1146,88 +1032,96 @@ export function OsShellLayout({
         </header>
 
         {/* Scrollable Fluid Workspace Content (adapts cleanly from 1280px up to ultrawide 21:9) */}
-        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1920px] w-full mx-auto min-w-0 pb-36 md:pb-32">
+        {/* Bottom padding follows the island's measured resting height (--island-clearance), so nothing is covered. */}
+        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1920px] w-full mx-auto min-w-0 pb-[var(--island-clearance,8rem)]">
           {children}
         </main>
 
-        {/* Always-Centered Living Dynamic Island AI Command Backbone */}
-        <AiDock
-          workspaceContextLabel={
-            hasProvider && ctx.activeWorkspaceDef
-              ? isEn
-                ? ctx.activeWorkspaceDef.labelEn
-                : ctx.activeWorkspaceDef.labelFa
-              : ROLE_WORKSPACES[activeRoleId]?.titleFa
-          }
+        {/* The one bottom surface: search, ask, create, attention and live status (replaces the top search,
+            the AI capsule, the command palette, quick create, the inbox orb and the bell). */}
+        <BerisIsland
+          isEn={isEn}
+          sidebarCollapsed={railCollapsed}
+          roleId={activeRoleId}
+          navPermissions={navPermissions}
+          enabledModules={ctx.enabledModules}
           activePillar={activePillar}
           activeSubTarget={activeSubTarget}
-          commandInput={commandInput}
-          onCommandInputChange={onCommandInputChange}
-          onSubmitCommand={onSubmitCommand}
+          authToken={authToken}
+          businessId={activeBusinessId}
+          userId={hasProvider ? ctx.activeUser?.id : userName}
+          onSearchQueryChange={onSearchQueryChange}
+          onOpenSearchResult={(item) => setSelectedSearchResult(item)}
+          onNavigate={handleNavClick}
+          onCreateAction={onCreateAction}
+          onRunAiPrompt={onRunQuickAiPrompt}
+          canCreate={canCreateAny}
+          onAsk={onSubmitCommand}
+          classifyIntent={detectCommandIntent}
+          assistantThread={assistantThread}
+          conversationOpen={inlineConversationOpen}
+          onOpenConversation={onOpenAiConversation ?? onOpenContextualAi}
+          onCloseConversation={onCloseAiConversation}
           commandBusy={commandBusy}
-          intent={intent}
-          intentLabel={intentLabel}
+          onCancelCommand={onCancelCommand}
           isRecordingVoice={isRecordingVoice}
           onToggleVoice={onToggleVoice}
           onTriggerScanCamera={onTriggerScanCamera}
-          onTriggerUploadFile={onTriggerUploadFile}
-          onOpenAiConversation={onOpenAiConversation ?? onOpenContextualAi}
-          onOpenAiWorkspace={() => handleNavClick('ai_workforce')}
-          onOpenQuickAdd={canCreateAny ? onOpenQuickAdd : undefined}
-          onOpenCommandPalette={onOpenCommandPalette}
-          onOpenNotifications={onOpenNotifications}
-          onOpenApprovals={() => handleNavClick('work_center', 'approvals')}
-          isOffline={isOffline}
-          pendingQueueCount={pendingQueueCount}
-          approvalBadgeCount={effectiveWorkBadge}
-          notificationCount={notificationCount}
+          onTriggerUploadFile={onTriggerUploadFile ?? onTriggerScanCamera}
           liveActivity={liveActivity}
+          onUndoInvoice={onUndoInvoice}
+          onDismissLiveActivity={onDismissLiveActivity}
           capsuleEvent={capsuleEvent}
           backgroundTasks={backgroundTasks}
           grantedPermissions={grantedPermissions}
           onCapsuleAction={onCapsuleAction}
           onDismissCapsuleEvent={onDismissCapsuleEvent}
-          onCancelCommand={onCancelCommand}
-          inlineConversationOpen={inlineConversationOpen}
-          onUndoInvoice={onUndoInvoice}
-          onDismissLiveActivity={onDismissLiveActivity}
-          isEn={isEn}
-          sidebarCollapsed={railCollapsed}
+          isOffline={isOffline}
+          pendingQueueCount={pendingQueueCount}
+          approvalCount={effectiveWorkBadge}
+          notificationCount={notificationCount}
+          notifications={notifications}
+          notificationError={notificationError}
+          onMarkNotificationRead={onMarkNotificationRead}
+          attentionQueues={attentionQueues}
+          onAttentionOpenChange={(open) => (open ? onOpenNotifications?.() : onCloseNotifications?.())}
+          mobileTabs={
+            /* Role-adaptive mobile tab bar: part of the island surface on phones. */
+            <nav
+              aria-label={tr('ناوبری پایین موبایل', 'Mobile bottom navigation')}
+              className="md:hidden h-[56px] grid grid-cols-4 items-center gap-1"
+            >
+              {visibleMobileTabs.map((tab) => {
+                const Icon = tab.icon;
+                const active = tab.subTarget
+                  ? activePillar === tab.pillar && activeSubTarget === tab.subTarget
+                  : activePillar === tab.pillar;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => handleNavClick(tab.pillar, tab.subTarget)}
+                    className={`island-press min-h-[48px] rounded-[20px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium relative cursor-pointer ${
+                      active
+                        ? 'bg-[var(--island-fill-active)] text-[var(--island-fg)] font-semibold'
+                        : 'text-[var(--island-fg-muted)]'
+                    }`}
+                  >
+                    <Icon className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                    <span className="truncate max-w-full px-1">{tab.label}</span>
+                    {(tab.badge ?? 0) > 0 && !active && (
+                      <span className="absolute top-1 end-3 text-[10px] font-semibold text-[var(--island-gold)] tabular-nums">
+                        {fmtNum(tab.badge!)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          }
         />
       </div>
-
-      {/* Role-Adaptive Mobile Floating Glass Tab Bar */}
-      <nav
-        aria-label={tr('ناوبری پایین موبایل', 'Mobile bottom navigation')}
-        className="no-print md:hidden fixed bottom-2.5 left-3 right-3 z-40 glass-pill rounded-[26px] h-[60px] px-1.5 grid grid-cols-4 items-center"
-      >
-        {visibleMobileTabs.map((tab) => {
-          const Icon = tab.icon;
-          const active = tab.subTarget
-            ? activePillar === tab.pillar && activeSubTarget === tab.subTarget
-            : activePillar === tab.pillar;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleNavClick(tab.pillar, tab.subTarget)}
-              className={`min-h-[46px] rounded-[20px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors relative cursor-pointer ${
-                active
-                  ? 'bg-[var(--brand-primary)] text-white font-semibold'
-                  : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              <Icon className="w-[18px] h-[18px]" />
-              <span className="truncate max-w-full px-1">{tab.label}</span>
-              {(tab.badge ?? 0) > 0 && !active && (
-                <span className="absolute top-1.5 end-4 text-[10px] font-bold text-[var(--brand-gold)] tabular-nums">
-                  {fmtNum(tab.badge!)}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
 
       {/* Mobile Field Drawer: only the role's essential, permission-checked destinations. */}
       {renderMobileDrawer && (

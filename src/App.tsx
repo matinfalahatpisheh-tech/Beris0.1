@@ -3,7 +3,6 @@ import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/
 import {
   AlertTriangle,
   BarChart3,
-  Bell,
   BookOpen,
   Briefcase,
   Building2,
@@ -41,7 +40,6 @@ import {
   Wallet,
   Wifi,
   WifiOff,
-  X,
 } from 'lucide-react';
 import { buildLedgerAggregate, computeLiquiditySummary, computePartyBalance } from './engine/accounting.ts';
 import { todayIsoDate } from './engine/jalali.ts';
@@ -78,7 +76,6 @@ import {
 } from './components/ModalsAndPanels.tsx';
 import type { AgentDraftPreview } from './components/AssistantWorkspaceView.tsx';
 import { OsShellLayout, type OsPillarId } from './components/OsShellLayout.tsx';
-import { QuickCreateMenu } from './components/QuickCreateMenu.tsx';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
 import type { CapsuleEvent } from './components/os/capsuleTypes.ts';
 import { WorkspaceProvider } from './contexts/WorkspaceContext.tsx';
@@ -109,9 +106,6 @@ const CommandModulesBrowser = lazy(() =>
 );
 const EnterpriseOpsView = lazy(() =>
   import('./components/enterprise/EnterpriseOpsView.tsx').then((m) => ({ default: m.EnterpriseOpsView }))
-);
-const CommandPaletteModal = lazy(() =>
-  import('./components/CommandPaletteModal.tsx').then((m) => ({ default: m.CommandPaletteModal }))
 );
 const AiInlineConversationPanel = lazy(() =>
   import('./components/os/AiInlineConversationPanel.tsx').then((m) => ({ default: m.AiInlineConversationPanel }))
@@ -304,7 +298,6 @@ export default function App() {
   const [detailItem, setDetailItem] = useState<DetailPanelItem>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [commandInput, setCommandInput] = useState('');
-  const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [workNotifications, setWorkNotifications] = useState<WorkNotification[]>([]);
   const [notificationError, setNotificationError] = useState<string | null>(null);
@@ -364,7 +357,6 @@ export default function App() {
   const [quickModal, setQuickModal] = useState<QuickModalKind>(null);
   const [initialModalPartyId, setInitialModalPartyId] = useState<string | undefined>(undefined);
   const [checkPrefill, setCheckPrefill] = useState<CheckPrefill | null>(null);
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [importWizardOpen, setImportWizardOpen] = useState(false);
   const [historicalDocumentOpen, setHistoricalDocumentOpen] = useState(false);
   const [workbookIntelligenceOpen, setWorkbookIntelligenceOpen] = useState(false);
@@ -413,34 +405,7 @@ export default function App() {
     document.documentElement.dir = i18n.dir;
   }, [i18n.lang, i18n.dir]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const isEditable =
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable);
-
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setNewMenuOpen(false);
-        setCommandPaletteOpen((v) => !v);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n' && !isEditable) {
-        e.preventDefault();
-        setCommandPaletteOpen(false);
-        setNewMenuOpen((v) => !v);
-      } else if (e.key === 'Escape') {
-        setNotifOpen(false);
-        setNewMenuOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, []);
+  // Ctrl+K, Ctrl+N, "/", Ctrl+J, Alt+A and Esc are handled by the bottom island (BerisIsland).
 
   useEffect(() => {
     const onOnline = () => setBrowserOnline(true);
@@ -809,7 +774,6 @@ export default function App() {
       setFinanceSubTab(nextFinanceSubTab);
       setAnalyticsSubTab(nextAnalyticsSubTab);
       setCommandTab(nextCommandTab);
-      setNewMenuOpen(false);
     },
     [section, workflowTab, businessSubTab, financeSubTab, analyticsSubTab, commandTab]
   );
@@ -1535,8 +1499,6 @@ export default function App() {
 
   const effectiveRoleId: RoleId =
     activeRoleView ?? workspace.activeUserPolicy?.role ?? userRoleToRoleId(currentUser.role);
-  const roleWorkspace = ROLE_WORKSPACES[effectiveRoleId];
-  const primaryActionLabel = roleWorkspace.navItems[0]?.primaryActionLabelFa ?? i18n.t('جدید', 'New');
   const uiMode: UiExperienceMode = workspace.business.settings.uiMode ?? 'pro';
   const hrOrAssetsEnabled =
     enabledModules.includes('hr_payroll') || enabledModules.includes('fixed_assets') || effectiveRoleId === 'hr';
@@ -1802,7 +1764,90 @@ export default function App() {
           financeBadgeCount={dueSoonChecksCount}
           notificationCount={unreadNotificationCount + syncConflicts.length}
           onOpenNotifications={() => setNotifOpen(true)}
+          onCloseNotifications={() => setNotifOpen(false)}
+          notifications={workNotifications}
+          notificationError={notificationError}
+          onMarkNotificationRead={(id) => void markUserNotificationRead(id)}
+          attentionQueues={[
+            ...(pendingReviewsCount > 0
+              ? [{
+                  id: 'ocr_queue',
+                  label: i18n.t('صف بررسی عکس فاکتور', 'Photo OCR Queue'),
+                  detail: `${i18n.formatNum(pendingReviewsCount)} ${i18n.t('مورد منتظر تأیید شماست', 'pending review')}`,
+                  onSelect: () => navigateTo('business', 'review'),
+                }]
+              : []),
+            ...(dueSoonChecksCount > 0
+              ? [{
+                  id: 'checks_due',
+                  label: i18n.t('چک‌های صیادی', 'Sayad Checks'),
+                  detail: `${i18n.formatNum(dueSoonChecksCount)} ${i18n.t('چک در جریان و خوابانده', 'active checks in flow')}`,
+                  onSelect: () => navigateTo('finance', 'checks'),
+                }]
+              : []),
+            ...(syncConflicts.length > 0
+              ? [{
+                  id: 'sync_conflicts',
+                  label: i18n.t('تضاد همگام‌سازی آفلاین', 'Offline Sync Conflicts'),
+                  detail: `${i18n.formatNum(syncConflicts.length)} ${i18n.t('مورد نیازمند تصمیم', 'conflicts to resolve')}`,
+                  tone: 'danger' as const,
+                  onSelect: () => setConflictModalOpen(true),
+                }]
+              : []),
+          ]}
           onOpenAiConversation={() => setInlineAiOpen(true)}
+          onCloseAiConversation={() => setInlineAiOpen(false)}
+          assistantThread={
+            inlineAiMounted ? (
+              <Suspense fallback={null}>
+                <AiInlineConversationPanel
+                  embedded
+                  open={inlineAiOpen}
+                  queuedQuestion={pendingInlineQuestion}
+                  onQuestionConsumed={(id) =>
+                    setPendingInlineQuestion((current) => current?.id === id ? null : current)
+                  }
+                  token={token ?? ''}
+                  businessId={`${workspace.business.id}:${currentUser.id}`}
+                  aiProviderMode={aiProviderMode}
+                  lang={i18n.lang}
+                  activeWorkspace={activePillar}
+                  activeSubTab={activeSubTarget}
+                  onAiStatusChange={setAiStatus}
+                  onAssistantBusyChange={setAssistantBusy}
+                  onSaveDraftFromAgent={handleSaveDraftFromAgent}
+                  onNavigate={navigateTo}
+                  onNavigateHub={handleSelectPillar}
+                  onTriggerScan={() => fileInputRef.current?.click()}
+                  onOpenHistoricalDocuments={
+                    currentUser?.role === 'owner' || currentUser?.role === 'accountant'
+                      ? () => setHistoricalDocumentOpen(true)
+                      : undefined
+                  }
+                  onRefreshWorkspace={async () => {
+                    if (token) await fetchWorkspace(token);
+                  }}
+                  onOpenFullAssistant={() => {
+                    setInlineAiOpen(false);
+                    navigateTo('assistant');
+                  }}
+                  onClose={() => setInlineAiOpen(false)}
+                />
+              </Suspense>
+            ) : null
+          }
+          onCreateAction={(kind) => {
+            if (kind === 'party') {
+              setPartyModalState({ open: true, party: null });
+            } else if (kind === 'product') {
+              setProductModalState({ open: true, product: null });
+            } else {
+              if (kind === 'check') setCheckPrefill(null);
+              if (kind === 'settlement') setInitialModalPartyId(undefined);
+              setQuickModal(kind);
+            }
+          }}
+          onRunQuickAiPrompt={(prompt) => void handleRunCommand(prompt)}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           language={i18n.lang}
@@ -1823,9 +1868,6 @@ export default function App() {
           onToggleVoice={handleVoiceMic}
           onTriggerScanCamera={() => fileInputRef.current?.click()}
           onTriggerUploadFile={() => docUploadInputRef.current?.click()}
-          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-          onOpenQuickAdd={() => setNewMenuOpen(true)}
-          primaryActionLabel={primaryActionLabel}
           canGoBack={navHistory.length > 0 || activePillar !== 'home'}
           onGoBack={goBack}
           authToken={token}
@@ -2686,43 +2728,6 @@ export default function App() {
           </Suspense>
         </OsShellLayout>
 
-        <Suspense fallback={null}>
-          {inlineAiMounted && (
-          <AiInlineConversationPanel
-            open={inlineAiOpen}
-            queuedQuestion={pendingInlineQuestion}
-            onQuestionConsumed={(id) =>
-              setPendingInlineQuestion((current) => current?.id === id ? null : current)
-            }
-            token={token ?? ''}
-            businessId={`${workspace.business.id}:${currentUser.id}`}
-            aiProviderMode={aiProviderMode}
-            lang={i18n.lang}
-            activeWorkspace={activePillar}
-            activeSubTab={activeSubTarget}
-            onAiStatusChange={setAiStatus}
-            onAssistantBusyChange={setAssistantBusy}
-            onSaveDraftFromAgent={handleSaveDraftFromAgent}
-            onNavigate={navigateTo}
-            onNavigateHub={handleSelectPillar}
-            onTriggerScan={() => fileInputRef.current?.click()}
-            onOpenHistoricalDocuments={
-              currentUser?.role === 'owner' || currentUser?.role === 'accountant'
-                ? () => setHistoricalDocumentOpen(true)
-                : undefined
-            }
-            onRefreshWorkspace={async () => {
-              if (token) await fetchWorkspace(token);
-            }}
-            onOpenFullAssistant={() => {
-              setInlineAiOpen(false);
-              navigateTo('assistant');
-            }}
-            onClose={() => setInlineAiOpen(false)}
-          />
-          )}
-        </Suspense>
-
                 {/* ONE-TAP VERTICAL SOURCE-TRACE TIMELINE SHEET */}
         <SourceTraceTimelineSheet
           trace={detailItem?.kind === 'trace' ? detailItem.trace : null}
@@ -2754,188 +2759,6 @@ export default function App() {
           onConfirmDraft={handleConfirmDraft}
           onReverseInvoice={handleReverseInvoice}
         />
-
-        {/* QUICK CREATE & ROLE-AWARE SESSION TASKS MENU (Ctrl/Cmd + N) */}
-        <QuickCreateMenu
-          open={newMenuOpen}
-          onClose={() => setNewMenuOpen(false)}
-          onSelectAction={(kind) => {
-            if (kind === 'party') {
-              setPartyModalState({ open: true, party: null });
-            } else if (kind === 'product') {
-              setProductModalState({ open: true, product: null });
-            } else {
-              if (kind === 'check') setCheckPrefill(null);
-              if (kind === 'settlement') setInitialModalPartyId(undefined);
-              setQuickModal(kind);
-            }
-          }}
-          onRunAiPrompt={(prompt) => handleRunCommand(prompt)}
-          onTriggerScan={() => handleSelectPillar('work_center', 'ocr')}
-          onQuickNavigate={(target) => {
-            if (target === 'home') handleSelectPillar('home');
-            else if (target === 'work_center') handleSelectPillar('work_center');
-            else if (target === 'review') handleSelectPillar('work_center', 'review');
-            else if (target === 'settings') handleSelectPillar('system_admin');
-            else handleSelectPillar('business_space', target);
-          }}
-          notificationCount={pendingReviewsCount + dueSoonChecksCount + syncConflicts.length}
-          syncConflictCount={syncConflicts.length}
-          onOpenNotifications={() => setNotifOpen(true)}
-          onOpenSyncConflicts={() => setConflictModalOpen(true)}
-          onToggleLanguage={() => {
-            if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
-              void apiMutate('/api/settings', 'POST', { language: i18n.lang === 'fa' ? 'en' : 'fa' }, 'تغییر زبان').catch(
-                (err) => showToast(err instanceof Error ? err.message : 'خطا در تغییر زبان')
-              );
-            }
-          }}
-        />
-
-          {/* SLIDE-OVER NOTIFICATION DRAWER */}
-          <AnimatePresence>
-            {notifOpen && (
-              <div className="fixed inset-0 z-50 flex justify-end">
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  onClick={() => setNotifOpen(false)}
-                  className="fixed inset-0 bg-black/35 backdrop-blur-xs"
-                />
-                <motion.aside
-                  initial={{ x: isLtr ? 360 : -360 }}
-                  animate={{ x: 0 }}
-                  exit={{ x: isLtr ? 360 : -360 }}
-                  transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-                  aria-label={i18n.t('پنل اعلان‌ها', 'Notifications drawer')}
-                  className={`relative z-10 w-full max-w-[360px] h-full frosted-surface ${
-                    isLtr ? 'border-l' : 'border-r'
-                  } border-[var(--border-hairline)] p-5 overflow-y-auto shadow-2xl space-y-4`}
-                >
-                  <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)]">
-                    <div className="flex items-center gap-2 font-bold text-sm">
-                      <Bell className="w-4 h-4 text-[var(--brand-primary)]" />
-                      <span>{i18n.t('اعلان‌های شخصی', 'Your Notifications')}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {unreadNotificationCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => void markUserNotificationRead()}
-                          className="text-[11px] font-medium text-[var(--brand-primary)] hover:underline cursor-pointer whitespace-nowrap"
-                        >
-                          {i18n.t('خواندن همه', 'Mark all read')}
-                        </button>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setNotifOpen(false)}
-                      aria-label={i18n.t('بستن اعلان‌ها', 'Close notifications')}
-                      className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <div className="space-y-3 text-xs">
-                    {notificationError && (
-                      <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-[var(--status-danger)]">
-                        {notificationError}
-                      </p>
-                    )}
-                    {workNotifications.length === 0 ? (
-                      <p className="rounded-xl bg-[var(--bg-canvas)] p-4 text-[var(--text-secondary)] text-center">
-                        {i18n.t('اعلان مستقیمی برای حساب شما ثبت نشده است.', 'There are no notifications for your account.')}
-                      </p>
-                    ) : (
-                      <div className="space-y-2">
-                        {workNotifications.map((notification) => (
-                          <button
-                            key={notification.id}
-                            type="button"
-                            disabled={notification.isRead}
-                            onClick={() => void markUserNotificationRead(notification.id)}
-                            className="w-full text-start p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] disabled:opacity-70 disabled:cursor-default transition-colors"
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <span className="font-semibold text-[var(--text-primary)]">{notification.title}</span>
-                              {!notification.isRead && (
-                                <span className="w-2 h-2 rounded-full bg-[var(--brand-primary)] shrink-0 mt-1.5" />
-                              )}
-                            </div>
-                            <p className="mt-1 leading-relaxed text-[var(--text-secondary)]">{notification.body}</p>
-                            <span className="block mt-2 text-[10px] text-[var(--text-tertiary)] tabular-nums">
-                              {new Date(notification.createdAtIso).toLocaleString(i18n.lang === 'fa' ? 'fa-IR' : 'en-US')}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="pt-2 border-t border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--text-secondary)]">
-                      {i18n.t('دسترسی سریع به صف‌های کاری', 'Quick access to work queues')}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNotifOpen(false);
-                        navigateTo('business', 'review');
-                      }}
-                      className="w-full text-start p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <div>
-                        <div className="font-semibold">{i18n.t('صف بررسی عکس فاکتور', 'Photo OCR Queue')}</div>
-                        <div className="text-[var(--text-secondary)] mt-0.5">
-                          {i18n.formatNum(pendingReviewsCount)} {i18n.t('مورد منتظر تأیید شماست', 'pending review')}
-                        </div>
-                      </div>
-                      <Camera className="w-4 h-4 text-[var(--brand-gold)] shrink-0" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNotifOpen(false);
-                        navigateTo('finance', 'checks');
-                      }}
-                      className="w-full text-start p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                      <div>
-                        <div className="font-semibold">{i18n.t('چک‌های صیادی', 'Sayad Checks')}</div>
-                        <div className="text-[var(--text-secondary)] mt-0.5">
-                          {i18n.formatNum(dueSoonChecksCount)} {i18n.t('چک در جریان و خوابانده', 'active checks in flow')}
-                        </div>
-                      </div>
-                      <CreditCard className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
-                    </button>
-
-                    {syncConflicts.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotifOpen(false);
-                          setConflictModalOpen(true);
-                        }}
-                        className="w-full text-start p-3.5 rounded-2xl bg-red-500/10 border border-[var(--status-danger)]/30 flex items-center justify-between gap-2 cursor-pointer"
-                      >
-                        <div>
-                          <div className="font-semibold text-[var(--status-danger)]">
-                            {i18n.t('تضاد همگام‌سازی آفلاین', 'Offline Sync Conflicts')}
-                          </div>
-                          <div className="text-[var(--text-secondary)] mt-0.5">
-                            {i18n.formatNum(syncConflicts.length)} {i18n.t('مورد نیازمند تصمیم', 'conflicts to resolve')}
-                          </div>
-                        </div>
-                        <AlertTriangle className="w-4 h-4 text-[var(--status-danger)] shrink-0" />
-                      </button>
-                    )}
-                  </div>
-                </motion.aside>
-              </div>
-            )}
-          </AnimatePresence>
 
           {/* Sync Conflict Resolution Modal */}
           {conflictModalOpen && syncConflicts.length > 0 && (
@@ -3111,33 +2934,6 @@ export default function App() {
               showToast('کالای جدید به انبار اضافه شد ✓');
             }}
           />
-
-          {/* Global Command Palette (Ctrl+K) */}
-          <Suspense fallback={null}>
-            {commandPaletteOpen && (
-            <CommandPaletteModal
-              open={commandPaletteOpen}
-              workspace={workspace}
-              onClose={() => setCommandPaletteOpen(false)}
-              onNavigate={navigateTo}
-              onSelectDetail={(item) => setDetailItem(item)}
-              onOpenQuickModal={(kind) => {
-                if (kind === 'party') {
-                  setPartyModalState({ open: true, party: null });
-                } else if (kind === 'product') {
-                  setProductModalState({ open: true, product: null });
-                } else {
-                  setCheckPrefill(null);
-                  setInitialModalPartyId(undefined);
-                  setQuickModal(kind);
-                }
-              }}
-              onRunAiCommand={(text) => handleRunCommand(text)}
-              onFilterSearch={(q) => setSearchQuery(q)}
-              onApplyUserPolicy={handleApplyUserPolicy}
-            />
-            )}
-          </Suspense>
 
           {/* Approval Fatigue Guardrail Confirmation Modal */}
           {fatigueConfirm && (

@@ -33,8 +33,13 @@ describe('Beris glass and rendering performance guardrails', () => {
   });
 
   it('uses a spring transition for floating windows and respects reduced motion', () => {
-    expect(panel).toContain("type: 'spring'");
-    expect(panel).toContain("willChange: 'transform, opacity'");
+    // Springs now come from the shared vocabulary (src/lib/motion.ts); will-change is no longer left on permanently.
+    expect(panel).toContain('materialise(');
+    expect(panel).toContain('useReducedMotion');
+    expect(panel).not.toContain('willChange');
+    expect(glassSheets).not.toContain('willChange');
+    expect(modalPanels).not.toContain('willChange');
+    expect(readFileSync(join(process.cwd(), 'src/lib/motion.ts'), 'utf8')).toContain("type: 'spring'");
     expect(glassSheets).toContain('mac-glass-window');
     expect(modalPanels).toContain('mac-glass-window');
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');

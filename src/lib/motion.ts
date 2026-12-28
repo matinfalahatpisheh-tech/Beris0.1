@@ -24,6 +24,32 @@ export const viewTransition = {
   exitTransition: { duration: 0.12, ease: 'easeIn' },
 } as const;
 
+/** Fast exit (<= 160 ms): things leave along the path they came, quickly. */
+export const exitFast = { duration: 0.14, ease: [0.4, 0, 1, 1] } as const;
+
+/**
+ * Materialise: opacity + scale 0.98 -> 1 (plus blur-in on small glass surfaces only).
+ * Spread onto a motion element: `<motion.div {...materialise(reduced)} />`.
+ * Reduced motion: opacity-only cross-fade, no scale/blur.
+ */
+export function materialise(reduced: boolean | null | undefined, options: { blur?: boolean } = {}) {
+  const hidden = reduced
+    ? { opacity: 0 }
+    : options.blur
+      ? { opacity: 0, scale: 0.98, filter: 'blur(8px)' }
+      : { opacity: 0, scale: 0.98 };
+  const shown = reduced
+    ? { opacity: 1 }
+    : options.blur
+      ? { opacity: 1, scale: 1, filter: 'blur(0px)' }
+      : { opacity: 1, scale: 1 };
+  return {
+    initial: hidden,
+    animate: { ...shown, transition: motionFor(reduced, 'default') },
+    exit: { ...hidden, transition: reduced ? reducedFade : exitFast },
+  };
+}
+
 /** Pick the spring, or a plain fade when reduced motion is requested. */
 export function motionFor(reduced: boolean | null | undefined, preset: keyof typeof spring = 'default') {
   return reduced ? reducedFade : spring[preset];

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceProvider } from '../../contexts/WorkspaceContext.tsx';
 import type { EffectivePermissionContext } from '../../engine/authorization.ts';
@@ -142,7 +142,8 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     cleanup();
   });
 
-  it('removes narrow max-w-5xl clamp from OsShellLayout and moves AI controls into bottom AI Dock', () => {
+  // Updated for the bottom island: the AI controls AND the search now share one bottom surface.
+  it('removes narrow max-w-5xl clamp from OsShellLayout and keeps search + AI controls in the bottom island', () => {
     const shellSource = readFileSync(join(process.cwd(), 'src/components/OsShellLayout.tsx'), 'utf8');
     expect(shellSource).not.toContain('max-w-5xl');
     expect(shellSource).toContain('max-w-[1920px]');
@@ -184,22 +185,20 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     );
 
     const header = screen.getByRole('banner');
-    const aiDock = screen.getByTestId('beris-ai-dock');
-    expect(header.contains(screen.getByRole('button', { name: 'اسکن فوری با دوربین' }))).toBe(false);
-    expect(header.contains(screen.getByRole('button', { name: 'دستور صوتی' }))).toBe(false);
-    expect(header.querySelector('[aria-label="گفتگو و تاریخچه"]')).toBeNull();
+    const island = screen.getByTestId('beris-island');
+    const searchInput = screen.getByRole('combobox', { name: 'جست‌وجو یا پرسش از بریس' });
+    const voice = screen.getByRole('button', { name: 'دستور صوتی' });
+    expect(header.contains(voice)).toBe(false);
+    expect(header.contains(searchInput)).toBe(false);
+    expect(island.contains(voice)).toBe(true);
+    expect(island.contains(searchInput)).toBe(true);
 
-    expect(aiDock.contains(screen.getByRole('button', { name: 'اسکن فوری با دوربین' }))).toBe(true);
-    expect(aiDock.contains(screen.getByRole('button', { name: 'دستور صوتی' }))).toBe(true);
-    expect(aiDock.contains(screen.getByRole('button', { name: 'گفتگو و تاریخچه' }))).toBe(true);
-    expect(aiDock.contains(screen.getByRole('button', { name: 'آپلود تصویر یا فایل PDF' }))).toBe(true);
-    expect(aiDock.contains(screen.getByRole('textbox', { name: 'کنسول فرمان هوش مصنوعی' }))).toBe(true);
-    expect(header.contains(screen.getByRole('combobox', { name: 'جست‌وجوی سراسری در اطلاعات مجاز' }))).toBe(true);
-
-    fireEvent.click(screen.getByRole('button', { name: 'جمع کردن نوار هوشمند' }));
-    expect(screen.getByRole('button', { name: 'باز کردن نوار هوشمند' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'باز کردن نوار هوشمند' }));
-    expect(screen.getByRole('button', { name: 'گفتگو و تاریخچه' })).toBeTruthy();
+    // Camera scan, upload and the conversation are one tap deeper, inside the same surface.
+    fireEvent.click(screen.getByRole('button', { name: 'ایجاد سریع' }));
+    expect(island.contains(screen.getByRole('option', { name: /اسکن فاکتور با دوربین/ }))).toBe(true);
+    expect(island.contains(screen.getByRole('option', { name: /بارگذاری تصویر یا PDF/ }))).toBe(true);
+    expect(island.contains(screen.getByRole('tab', { name: 'گفتگو با بریس' }))).toBe(true);
+    expect(header.querySelector('[role="tab"]')).toBeNull();
   });
 
   it('hides Quick Create button completely for restricted read-only users', () => {
@@ -239,6 +238,8 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     );
 
     expect(screen.queryByRole('button', { name: 'ثبت سریع' })).toBeNull();
+    // The island's "+" (the only create entry) is also hidden for restricted users.
+    expect(screen.queryByRole('button', { name: 'ایجاد سریع' })).toBeNull();
     expect(canUserCreateTasks('restricted')).toBe(false);
   });
 
@@ -401,7 +402,8 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     expect(dataUrl.startsWith('data:application/pdf;base64,')).toBe(true);
   });
 
-  it('decouples centered top Global Search from bottom AI Command Console and runs commands with waveform & AI FX', () => {
+  // Owner decision: search and the AI command are ONE input in the bottom island (no separate top search).
+  it('unifies search and the AI command in the bottom island and runs commands with waveform & AI FX', () => {
     const onSubmitCommand = vi.fn();
     const onCommandInputChange = vi.fn();
     const onSearchQueryChange = vi.fn();
@@ -445,28 +447,23 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     );
 
     const header = screen.getByRole('banner');
-    const aiDock = screen.getByTestId('beris-ai-dock');
+    const island = screen.getByTestId('beris-island');
 
-    // Top search stays independent & empty when bottom AI command has text
-    const searchInput = screen.getByRole('combobox', { name: 'جست‌وجوی سراسری در اطلاعات مجاز' }) as HTMLInputElement;
-    expect(header.contains(searchInput)).toBe(true);
-    expect(searchInput.value).toBe('');
-
-    // Top bar includes suggested right-side controls (Simple/Pro toggle + Quick Create)
+    // One input, in the island; the top bar keeps the Simple/Pro toggle but no search and no create button.
+    const islandInput = screen.getByRole('combobox', { name: 'جست‌وجو یا پرسش از بریس' }) as HTMLInputElement;
+    expect(island.contains(islandInput)).toBe(true);
+    expect(header.contains(islandInput)).toBe(false);
     expect(header.contains(screen.getByRole('button', { name: 'تغییر به نمای ساده' }))).toBe(true);
-    expect(header.querySelectorAll('[aria-label="ثبت سریع"]').length).toBeGreaterThanOrEqual(1);
+    expect(header.querySelectorAll('[aria-label="ثبت سریع"]').length).toBe(0);
 
-    // Bottom AI console holds the command and executes via 'اجرا'
-    const consoleInput = screen.getByRole('textbox', { name: 'کنسول فرمان هوش مصنوعی' }) as HTMLInputElement;
-    expect(aiDock.contains(consoleInput)).toBe(true);
-    expect(consoleInput.value).toBe('به آقای رضایی ۱۰ جعبه دستکش نسیه بفروش');
-
-    fireEvent.click(screen.getByRole('button', { name: 'اجرای دستور هوش مصنوعی' }));
+    // A transaction sentence puts «از بریس بپرس» first, tagged as a smart draft, and Enter sends it.
+    fireEvent.change(islandInput, { target: { value: 'به آقای رضایی ۱۰ جعبه دستکش نسیه بفروش' } });
+    const firstRow = within(island).getAllByRole('option')[0];
+    expect(firstRow.textContent).toContain('پیش‌نویس هوشمند');
+    fireEvent.keyDown(islandInput, { key: 'Enter' });
     expect(onSubmitCommand).toHaveBeenCalledWith('به آقای رضایی ۱۰ جعبه دستکش نسیه بفروش');
-
-    // Expand AI capabilities tray
-    fireEvent.click(screen.getByRole('button', { name: 'قابلیت‌ها و فرمان‌های آماده هوشمند' }));
-    expect(screen.getByTestId('ai-capabilities-tray')).toBeTruthy();
+    expect(island.getAttribute('data-island-mode')).toBe('conversation');
+    fireEvent.keyDown(islandInput, { key: 'Escape' });
 
     // Recording voice shows animated waveform visualizer
     rerender(

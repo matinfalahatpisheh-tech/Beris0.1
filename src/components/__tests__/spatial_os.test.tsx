@@ -437,7 +437,8 @@ describe('Spatial Future OS UX Components', () => {
     expect(detectCommandIntent('سقف تایید فروشنده را ۵ میلیون کن')).toBe('policy');
   });
 
-  it('OsShellLayout renders independent Notification Bell with count and calls onOpenNotifications', () => {
+  // The top-bar bell and the inbox orb became one attention badge on the bottom island.
+  it('OsShellLayout shows the island attention badge with count and calls onOpenNotifications', () => {
     const onOpenNotifications = vi.fn();
     render(
       <OsShellLayout
@@ -475,10 +476,13 @@ describe('Spatial Future OS UX Components', () => {
       </OsShellLayout>
     );
 
-    const bellBtn = screen.getByRole('button', { name: 'اعلان‌ها و هشدارها' });
-    expect(bellBtn.textContent).toContain('۴');
-    fireEvent.click(bellBtn);
+    expect(screen.queryByRole('button', { name: 'اعلان‌ها و هشدارها' })).toBeNull();
+    const badgeBtn = screen.getByRole('button', { name: 'اعلان‌ها و موارد نیازمند توجه' });
+    expect(screen.getByTestId('beris-island').contains(badgeBtn)).toBe(true);
+    expect(badgeBtn.textContent).toContain('۴');
+    fireEvent.click(badgeBtn);
     expect(onOpenNotifications).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('beris-island').getAttribute('data-island-mode')).toBe('attention');
   });
 
   it('OsShellLayout adapts mobile bottom tabs per active role', () => {
@@ -834,7 +838,9 @@ describe('Spatial Future OS UX Components', () => {
     expect(screen.getAllByRole('button', { name: /AI Workforce/ }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByRole('button', { name: /System Admin/ }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/AI Authority Contract: drafts and analysis only/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Notifications and alerts' })).toBeTruthy();
+    // Notifications live on the bottom island now (one badge: 2 approvals + 3 notifications).
+    expect(screen.getByRole('button', { name: 'Notifications and items needing attention' }).textContent).toContain('5');
+    expect(screen.getByRole('combobox', { name: 'Search or ask Beris' })).toBeTruthy();
   });
 
   it('TodayPulseView renders English greeting, hero CTAs, and Available Liquidity when language is en', () => {
@@ -1084,7 +1090,7 @@ describe('Spatial Future OS UX Components', () => {
     expect(onSubmitCommand).toHaveBeenCalledWith('خلاصه این فاکتور را بده');
   });
 
-  it('OsShellLayout opens the unified assistant conversation from the dock', () => {
+  it('OsShellLayout opens the unified assistant conversation from the island', () => {
     const onOpenAiConversation = vi.fn();
     render(
       <OsShellLayout
@@ -1122,8 +1128,12 @@ describe('Spatial Future OS UX Components', () => {
       </OsShellLayout>
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'گفتگو و تاریخچه' }));
+    fireEvent.focus(screen.getByRole('combobox', { name: 'جست‌وجو یا پرسش از بریس' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'گفتگو با بریس' }));
     expect(onOpenAiConversation).toHaveBeenCalledTimes(1);
+    // Ctrl+J also reaches the conversation (already open here, so no second call).
+    fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
+    expect(screen.getByTestId('beris-island').getAttribute('data-island-mode')).toBe('conversation');
   });
 
   it('computeFourBucketStock computes exact physical, reserved, quarantined, in-transit, and available-to-sell quantities', () => {

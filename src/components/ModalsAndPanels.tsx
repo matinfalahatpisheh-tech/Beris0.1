@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { exitFast, materialise } from '../lib/motion.ts';
 import { AlertCircle, CheckCircle2, CreditCard, Info, Plus, Trash2, X } from 'lucide-react';
 import { computeInvoiceTotals, computePartyBalance, simulateInvoiceImpact, validateSayadId } from '../engine/accounting.ts';
 import { addDaysIso, diffDaysIso, jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
@@ -46,6 +47,10 @@ export function DetailPanel({
 }: DetailPanelProps) {
   const [endorsePartyId, setEndorsePartyId] = useState(parties.find((p) => p.type === 'supplier')?.id ?? parties[0]?.id ?? '');
   const today = todayIsoDate();
+  const reduced = useReducedMotion();
+  const surface = materialise(reduced);
+  // The panel sits on the left edge: it slides in from there and leaves the same way.
+  const edgeX = reduced ? 0 : -48;
 
   return (
     <AnimatePresence>
@@ -55,20 +60,18 @@ export function DetailPanel({
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+            exit={{ opacity: 0, transition: exitFast }}
             onClick={onClose}
-            className="fixed inset-0 bg-black/35 backdrop-blur-xs z-40 xl:hidden"
+            className="scrim-blur fixed inset-0 bg-black/35 backdrop-blur-xs z-40 xl:hidden"
           />
 
           {/* Collapsible left-edge panel */}
           <motion.aside
-            initial={{ x: -340, opacity: 0 }}
-            animate={{ x: 0, opacity: 1 }}
-            exit={{ x: -340, opacity: 0 }}
-            transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+            initial={{ ...surface.initial, x: edgeX }}
+            animate={{ ...surface.animate, x: 0 }}
+            exit={{ ...surface.exit, x: edgeX }}
             aria-label="جزئیات انتخاب‌شده"
-            style={{ willChange: 'transform, opacity' }}
-            className="mac-glass-window fixed top-0 left-0 bottom-0 w-full max-w-[360px] z-50 xl:static xl:w-[340px] xl:shrink-0 frosted-surface border-r border-[var(--border-hairline)] p-5 overflow-y-auto shadow-xl xl:shadow-none"
+            className="mac-glass-window fixed top-0 left-0 bottom-0 w-full max-w-[360px] z-50 xl:static xl:w-[340px] xl:shrink-0 frosted-surface border-r border-[var(--border-hairline)] p-5 overflow-y-auto xl:shadow-none"
           >
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-[var(--border-hairline)]">
               <div className="font-semibold text-sm flex items-center gap-2">
@@ -349,6 +352,8 @@ export function CommandDraftSheet({
   onInspectTrace: (trace: SourceTrace) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const reduced = useReducedMotion();
+  const surface = materialise(reduced);
 
   return (
     <AnimatePresence>
@@ -357,17 +362,14 @@ export function CommandDraftSheet({
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
+            exit={{ opacity: 0, transition: exitFast }}
             onClick={onClose}
-            className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50"
+            className="scrim-blur fixed inset-0 bg-black/40 backdrop-blur-xs z-50"
           />
           <motion.div
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-            style={{ willChange: 'transform, opacity' }}
-            className="mac-glass-window fixed bottom-0 left-0 right-0 sm:max-w-xl sm:mx-auto sm:bottom-6 sm:rounded-3xl rounded-t-3xl frosted-surface border border-[var(--border-hairline)] p-5 z-50 shadow-2xl"
+            {...surface}
+            style={{ transformOrigin: '50% 100%' }}
+            className="mac-glass-window fixed bottom-0 left-0 right-0 sm:max-w-xl sm:mx-auto sm:bottom-6 sm:rounded-3xl rounded-t-3xl frosted-surface border border-[var(--border-hairline)] p-5 z-50"
           >
             <div className="w-10 h-1.5 bg-black/15 dark:bg-white/20 rounded-full mx-auto mb-4 sm:hidden" />
 
@@ -732,18 +734,26 @@ export function QuickActionModal({
     return { invPreview: preview, impactSim: sim };
   }, [isInvoiceModal, modalType, lines, discountToman, partyId, today, dueDays, paymentMode, products, currentLiquidRial]);
 
+  const reducedMotion = useReducedMotion();
+  const modalSurface = materialise(reducedMotion);
+
   if (!modalType) return null;
 
   const hasUnpickedLine = lines.some((l) => !l.productId);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-      <div onClick={onClose} className="fixed inset-0 bg-black/45 backdrop-blur-xs" />
       <motion.div
-        initial={{ y: 40, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-        className="relative w-full max-w-lg frosted-surface border border-[var(--border-hairline)] sm:rounded-3xl rounded-t-3xl p-5 z-10 max-h-[88vh] overflow-y-auto shadow-2xl"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1, transition: { duration: 0.18 } }}
+        onClick={onClose}
+        className="scrim-blur fixed inset-0 bg-black/45 backdrop-blur-xs"
+      />
+      <motion.div
+        initial={modalSurface.initial}
+        animate={modalSurface.animate}
+        style={{ transformOrigin: '50% 100%', boxShadow: 'var(--edge-highlight), var(--shadow-floating)' }}
+        className="relative w-full max-w-lg frosted-surface border border-[var(--border-hairline)] sm:rounded-3xl rounded-t-3xl p-5 z-10 max-h-[88vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between pb-3 mb-4 border-b border-[var(--border-hairline)]">
           <h2 className="text-lg font-bold">

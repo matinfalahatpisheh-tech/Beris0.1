@@ -7,6 +7,7 @@
  * - Zero fake progress, zero auto-commit, always-visible undo after confirm
  * - Monetary amounts are integer Rial from the deterministic engine
  */
+import { spring } from '../../lib/motion.ts';
 
 export type CapsuleState =
   | 'idle'
@@ -81,20 +82,10 @@ export interface CapsuleMachineSnapshot {
   backgroundTasks: CapsuleEvent[];
 }
 
-/** Single shared spring configuration for the Live Capsule (per spec §3). */
-export const CAPSULE_SPRING = {
-  type: 'spring' as const,
-  stiffness: 320,
-  damping: 25,
-  mass: 0.9,
-};
+/** The island morphs with the app-wide spring vocabulary (src/lib/motion.ts). */
+export const CAPSULE_SPRING = spring.default;
 
-export const CAPSULE_HEIGHT_SPRING = {
-  type: 'spring' as const,
-  stiffness: 250,
-  damping: 25,
-  mass: 0.95,
-};
+export const CAPSULE_HEIGHT_SPRING = spring.default;
 
 export const CAPSULE_CONTENT_EASE = [0.2, 0.8, 0.2, 1] as const;
 

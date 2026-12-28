@@ -87,6 +87,8 @@ interface AiInlineConversationPanelProps {
   onRefreshWorkspace: () => Promise<void>;
   onOpenFullAssistant: () => void;
   onClose: () => void;
+  /** Render inside the bottom island panel (no own position, material or grabber). */
+  embedded?: boolean;
 }
 
 /**
@@ -142,6 +144,7 @@ export function AiInlineConversationPanel({
   onRefreshWorkspace,
   onOpenFullAssistant,
   onClose,
+  embedded = false,
 }: AiInlineConversationPanelProps) {
   const { t, formatMoney, formatDate, formatNum } = useI18n();
   const isEn = lang === 'en';
@@ -527,16 +530,20 @@ export function AiInlineConversationPanel({
       role="region"
       aria-label={t('گفتگوی هوشمند بریس', 'Beris AI conversation')}
       className={
-        'ai-inline-panel fixed inset-x-3 z-[34] mx-auto w-auto rounded-[28px] border overflow-hidden ' +
-        (expanded || historyOpen
-          ? 'ai-inline-panel-expanded bottom-[calc(4.75rem+4.75rem+env(safe-area-inset-bottom))] md:bottom-[5.75rem] max-w-[780px]'
-          : 'ai-inline-panel-compact bottom-[calc(4.75rem+4.75rem+env(safe-area-inset-bottom))] md:bottom-[5.75rem] max-w-[580px]')
+        embedded
+          ? 'relative w-full text-[#f8fafc]'
+          : 'ai-inline-panel fixed inset-x-3 z-[34] mx-auto w-auto rounded-[28px] border overflow-hidden ' +
+            (expanded || historyOpen
+              ? 'ai-inline-panel-expanded bottom-[calc(4.75rem+4.75rem+env(safe-area-inset-bottom))] md:bottom-[5.75rem] max-w-[780px]'
+              : 'ai-inline-panel-compact bottom-[calc(4.75rem+4.75rem+env(safe-area-inset-bottom))] md:bottom-[5.75rem] max-w-[580px]')
       }
     >
-      <div aria-hidden="true" className="flex justify-center pt-2 pb-1">
-        <span className="ai-sheet-grabber" />
-      </div>
-      <header className="flex items-center justify-between gap-2 px-4 pb-2 border-b border-white/[0.07]">
+      {!embedded && (
+        <div aria-hidden="true" className="flex justify-center pt-2 pb-1">
+          <span className="ai-sheet-grabber" />
+        </div>
+      )}
+      <header className={'flex items-center justify-between gap-2 px-4 pb-2 border-b border-white/[0.07]' + (embedded ? ' pt-1' : '')}>
         <div className="flex items-center gap-2 min-w-0">
           <div className="min-w-0">
             <div className="text-[11.5px] font-semibold text-white/90">{t('دستیار بریس', 'Beris Assistant')}</div>
@@ -593,15 +600,18 @@ export function AiInlineConversationPanel({
             <span className="hidden sm:inline">{t('محیط کامل', 'Full view')}</span>
             <ArrowUpLeft className="w-3 h-3" />
           </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t('بستن گفتگو', 'Close conversation')}
-            title={t('بستن گفتگو', 'Close conversation')}
-            className="w-7 h-7 rounded-full text-white/55 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer transition-colors"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          {/* Inside the island the panel's own close control is the island's. */}
+          {!embedded && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t('بستن گفتگو', 'Close conversation')}
+              title={t('بستن گفتگو', 'Close conversation')}
+              className="w-7 h-7 rounded-full text-white/55 hover:text-white hover:bg-white/10 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       </header>
 
