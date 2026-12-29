@@ -650,7 +650,7 @@ export function HistoricalDocumentIntakeModal({
 
         {isOffline && (
           <div className="rounded-xl border border-[var(--status-warning)]/30 bg-[var(--status-warning)]/10 p-3 text-xs text-[var(--text-secondary)]">
-            {t('تشخیص هوشمند PDF و اسناد قدیمی به اتصال آنلاین و کلید Gemini روی سرور نیاز دارد. فایل اصلی در بریس ذخیره نمی‌شود.', 'AI analysis requires an online connection and a Gemini server key. The original file is not stored in Beris.')}
+            {t('خواندن PDF و اسناد قدیمی به ارتباط با سرور بریس نیاز دارد. فایل اصلی در بریس ذخیره نمی‌شود.', 'Reading documents needs the Beris server. The original file is not stored in Beris.')}
           </div>
         )}
 

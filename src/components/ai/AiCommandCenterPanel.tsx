@@ -104,7 +104,7 @@ interface ObservabilitySummary {
 
 interface AiCommandCenterPanelProps {
   token: string;
-  aiProviderMode: 'gemini' | 'local';
+  aiProviderMode: 'beris' | 'local';
   activeWorkspace?: string;
   activeSubTab?: string;
   userRole: string;

@@ -3,7 +3,7 @@ import type { WorkTask } from '../../src/types/workCenter.ts';
 
 export type AssistantNavigationTarget = {
   label: string;
-  targetSection: 'home' | 'business' | 'finance' | 'analytics' | 'assistant';
+  targetSection: 'home' | 'business' | 'finance' | 'analytics' | 'assistant' | 'settings';
   targetSubTab?: string;
 };
 

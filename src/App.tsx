@@ -259,10 +259,10 @@ import {
   type SyncConflictItem,
 } from './lib/offline.ts';
 import {
-  type BrowserSpeechHandle,
   describeVoiceError,
   pickSupportedAudioMimeType,
-  startBrowserSpeechRecognition,
+  canRecordAudio,
+  describeVoiceUnavailable,
 } from './lib/voiceInput.ts';
 import type {
   AnalyticsSubTab,
@@ -289,6 +289,7 @@ export default function App() {
   const [section, setSection] = useState<NavSection>('home');
   const [businessSubTab, setBusinessSubTab] = useState<BusinessSubTab>('sales');
   const [workflowTab, setWorkflowTab] = useState<'inbox' | 'my_desk' | 'approvals' | 'pods' | 'ocr' | 'sales' | 'purchases' | 'inventory' | 'parties' | 'assistant'>('approvals');
+  const [enterpriseTab, setEnterpriseTab] = useState<'procurement' | 'treasury'>('procurement');
   const [commandTab, setCommandTab] = useState<'analytics' | 'policies' | 'enterprise' | 'modules' | 'settings'>('settings');
 
   const [pendingPolicyPrompt, setPendingPolicyPrompt] = useState<string>('');
@@ -358,14 +359,14 @@ export default function App() {
   }, [offlineScope]);
 
   // AI & Modals
-  const [aiProviderMode, setAiProviderMode] = useState<'gemini' | 'local'>('gemini');
+  const [aiProviderMode, setAiProviderMode] = useState<'beris' | 'local'>('beris');
   const [aiStatus, setAiStatus] = useState<{
     mode: 'online' | 'local';
     model: string;
     attemptedModel?: string;
     fallbackUsed: boolean;
     reason?: string;
-  }>({ mode: 'online', model: 'gemini-helium', fallbackUsed: false });
+  }>({ mode: 'local', model: '', fallbackUsed: false });
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [draftSheetOpen, setDraftSheetOpen] = useState(false);
   const [draftPreview, setDraftPreview] = useState<AssistantDraftPreview | null>(null);
@@ -404,7 +405,6 @@ export default function App() {
   const docUploadInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
-  const speechHandleRef = useRef<BrowserSpeechHandle | null>(null);
   const recentRiskyApprovalsRef = useRef<number[]>([]);
   // Mirror of the ref for rendering: children (ApprovalInboxView) must see updates.
   const [recentRiskyApprovals, setRecentRiskyApprovals] = useState<number[]>([]);
@@ -688,8 +688,7 @@ export default function App() {
 
   useEffect(() => {
     if (!token) return;
-    const refreshParam = aiProviderMode === 'gemini' ? '&refresh=1' : '';
-    fetch(`/api/ai/status?providerMode=${aiProviderMode}${refreshParam}`, {
+    fetch(`/api/ai/status?providerMode=${aiProviderMode}`, {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((r) => (r.ok ? r.json() : null))
@@ -761,7 +760,8 @@ export default function App() {
         if (subTab) nextAnalyticsSubTab = subTab as AnalyticsSubTab;
       } else if (next === 'settings') {
         nextCommandTab =
-          subTab === 'policies' ? 'policies' : subTab === 'modules' ? 'modules' : 'settings';
+          subTab === 'policies' ? 'policies' : subTab === 'modules' ? 'modules' : subTab === 'treasury' ? 'enterprise' : 'settings';
+        setEnterpriseTab(subTab === 'treasury' ? 'treasury' : 'procurement');
       }
 
       const routeChanged =
@@ -1173,132 +1173,90 @@ export default function App() {
     );
   };
 
-  const startBrowserSpeechFallback = () => {
-    setIsRecordingVoice(true);
-    const handle = startBrowserSpeechRecognition({
-      lang: i18n.lang,
-      onTranscript: (transcript) => {
-        setIsRecordingVoice(false);
-        speechHandleRef.current = null;
-        setCommandInput('');
-        handleDynamicCommandSubmit(transcript);
-      },
-      onError: (msg) => {
-        setIsRecordingVoice(false);
-        speechHandleRef.current = null;
-        showToast(msg);
-      },
-      onEnd: () => {
-        setIsRecordingVoice(false);
-        speechHandleRef.current = null;
-      },
-    });
-    if (!handle) {
-      setIsRecordingVoice(false);
-    } else {
-      speechHandleRef.current = handle;
-      showToast(i18n.t('در حال گوش دادن… فرمان خود را بگویید.', 'Listening… speak your command.'));
-    }
-  };
-
   const handleVoiceMic = async () => {
     if (isRecordingVoice) {
-      if (mediaRecorderRef.current) {
-        mediaRecorderRef.current.stop();
-      } else if (speechHandleRef.current) {
-        speechHandleRef.current.stop();
-        speechHandleRef.current = null;
-      }
+      mediaRecorderRef.current?.stop();
       setIsRecordingVoice(false);
       return;
     }
 
-    if (
-      !isOffline &&
-      aiProviderMode !== 'local' &&
-      token &&
-      typeof navigator !== 'undefined' &&
-      navigator.mediaDevices?.getUserMedia &&
-      typeof MediaRecorder !== 'undefined'
-    ) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        mediaStreamRef.current = stream;
-        const mime = pickSupportedAudioMimeType();
-        const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-        const resolvedMime = mime || recorder.mimeType || 'audio/webm';
-        const chunks: BlobPart[] = [];
-        recorder.ondataavailable = (ev) => {
-          if (ev.data.size > 0) chunks.push(ev.data);
-        };
-        recorder.onstop = async () => {
-          mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
-          mediaStreamRef.current = null;
-          mediaRecorderRef.current = null;
-          const blob = new Blob(chunks, { type: resolvedMime });
-          if (blob.size < 200) {
-            showToast(i18n.t('صدایی ضبط نشد؛ لطفاً هنگام صحبت کمی بیشتر صبر کنید.', 'No audio captured; please speak slightly longer.'));
-            return;
-          }
-
-          setAssistantBusy(true);
-          setDraftPreview(null);
-          setClarifyingQ(null);
-          setQueryMsg(null);
-          try {
-            const audioDataUrl = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result));
-              reader.onerror = () => reject(new Error('خواندن فایل صوتی ناموفق بود.'));
-              reader.readAsDataURL(blob);
-            });
-            const res = await fetch('/api/ai/transcribe-command', {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${token}`,
-              },
-              body: JSON.stringify({ audioDataUrl, providerMode: aiProviderMode, lang: i18n.lang, transcribeOnly: true }),
-            });
-            const data = await safeReadJson<{
-              transcript?: string;
-              aiStatus?: typeof aiStatus;
-            }>(res, 'تبدیل صدا انجام نشد');
-            if (data.aiStatus) {
-              setAiStatus(data.aiStatus);
-            }
-            if (!data.transcript?.trim()) {
-              throw new Error(i18n.t('متن قابل تشخیصی از صدا دریافت نشد.', 'No speech transcript was detected.'));
-            }
-            setCommandInput('');
-            handleDynamicCommandSubmit(data.transcript);
-          } catch (err) {
-            if (err instanceof HttpJsonError && err.payload && typeof err.payload === 'object' && 'aiStatus' in err.payload) {
-              setAiStatus((err.payload as { aiStatus: typeof aiStatus }).aiStatus);
-            }
-            showToast(err instanceof Error ? err.message : 'خطا در تبدیل صوت');
-          } finally {
-            setAssistantBusy(false);
-          }
-        };
-        mediaRecorderRef.current = recorder;
-        recorder.start();
-        setIsRecordingVoice(true);
-        showToast(i18n.t('در حال ضبط صدا… برای ارسال دوباره دکمه میکروفون را بزنید.', 'Recording… tap mic again to send.'));
-        return;
-      } catch (err) {
+    if (isOffline || !token) {
+      showToast(i18n.t('فرمان صوتی به سرور بریس نیاز دارد؛ دستور را تایپ کنید.', 'Voice needs the Beris server; please type.'));
+      return;
+    }
+    if (aiProviderMode === 'local' || !canRecordAudio()) {
+      showToast(describeVoiceUnavailable(aiProviderMode === 'local', i18n.lang));
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const mime = pickSupportedAudioMimeType();
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      const resolvedMime = mime || recorder.mimeType || 'audio/webm';
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = async () => {
         mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
         mediaStreamRef.current = null;
-        const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
-        if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          showToast(describeVoiceError(err, i18n.lang));
+        mediaRecorderRef.current = null;
+        const blob = new Blob(chunks, { type: resolvedMime });
+        if (blob.size < 200) {
+          showToast(i18n.t('صدایی ضبط نشد؛ لطفاً هنگام صحبت کمی بیشتر صبر کنید.', 'No audio captured; please speak slightly longer.'));
           return;
         }
-        // Fallback to browser SpeechRecognition if microphone MediaRecorder initialization fails
-      }
-    }
 
-    startBrowserSpeechFallback();
+        setAssistantBusy(true);
+        setDraftPreview(null);
+        setClarifyingQ(null);
+        setQueryMsg(null);
+        try {
+          const audioDataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(new Error('خواندن فایل صوتی ناموفق بود.'));
+            reader.readAsDataURL(blob);
+          });
+          const res = await fetch('/api/ai/transcribe-command', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ audioDataUrl, providerMode: aiProviderMode, lang: i18n.lang, transcribeOnly: true }),
+          });
+          const data = await safeReadJson<{
+            transcript?: string;
+            aiStatus?: typeof aiStatus;
+          }>(res, 'تبدیل صدا انجام نشد');
+          if (data.aiStatus) {
+            setAiStatus(data.aiStatus);
+          }
+          if (!data.transcript?.trim()) {
+            throw new Error(i18n.t('متن قابل تشخیصی از صدا دریافت نشد.', 'No speech transcript was detected.'));
+          }
+          setCommandInput('');
+          handleDynamicCommandSubmit(data.transcript);
+        } catch (err) {
+          if (err instanceof HttpJsonError && err.payload && typeof err.payload === 'object' && 'aiStatus' in err.payload) {
+            setAiStatus((err.payload as { aiStatus: typeof aiStatus }).aiStatus);
+          }
+          showToast(err instanceof Error ? err.message : 'خطا در تبدیل صوت');
+        } finally {
+          setAssistantBusy(false);
+        }
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecordingVoice(true);
+      showToast(i18n.t('در حال ضبط صدا… برای ارسال دوباره دکمه میکروفون را بزنید.', 'Recording… tap mic again to send.'));
+    } catch (err) {
+      mediaStreamRef.current?.getTracks().forEach((tr) => tr.stop());
+      mediaStreamRef.current = null;
+      showToast(describeVoiceError(err, i18n.lang));
+    }
   };
 
   // ---- Derived values (memoised; hooks must stay above the early returns) ----
@@ -2632,6 +2590,7 @@ export default function App() {
                     <GovernanceIntelligencePanel mode="ai_workforce" workspace={workspace} />
                     <AssistantWorkspaceView
                       workspace={workspace}
+                      currentRole={currentUser.role}
                       token={token}
                       aiProviderMode={aiProviderMode}
                       aiStatus={aiStatus}
@@ -2706,6 +2665,8 @@ export default function App() {
 
                     {commandTab === 'enterprise' && (
                       <EnterpriseOpsView
+                        key={enterpriseTab}
+                        initialTab={enterpriseTab}
                         // Orders, receipts, dispatch and warehouse returns are for goods; services go straight on an invoice.
                         workspace={goodsWorkspace ?? workspace}
                         authToken={token}

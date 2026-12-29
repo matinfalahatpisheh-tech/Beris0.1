@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Building2, FileSpreadsheet, KeyRound, Moon, Palette, Shield, Sun, Wifi, WifiOff } from 'lucide-react';
 import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
-import { AiAccountSetting } from './settings/AiAccountSetting.tsx';
+import { BerisAiSetting } from './settings/BerisAiSetting.tsx';
 import { ValuationMethodSetting } from './settings/ValuationMethodSetting.tsx';
 import { UiModeSetting } from './experience/UiModeSetting.tsx';
 import { TradeProfileSetting } from './trade/TradeProfileSetting.tsx';
@@ -23,13 +23,13 @@ import { UserPoliciesPanel } from './UserPoliciesPanel.tsx';
 interface SettingsViewProps {
   workspace: WorkspaceSnapshot;
   currentRole: UserRole;
-  aiProviderMode: 'gemini' | 'local';
-  /** Session token for the person's own AI account calls, which must never be queued offline. */
+  aiProviderMode: 'beris' | 'local';
+  /** Session token for the AI card, which asks the server directly. */
   authToken?: string | null;
   darkMode: boolean;
   simulateOffline: boolean;
   onToggleDarkMode: () => void;
-  onChangeAiProvider: (mode: 'gemini' | 'local') => void;
+  onChangeAiProvider: (mode: 'beris' | 'local') => void;
   onToggleSimulateOffline: () => void;
   onUpdateSettings: (patch: {
     enableMoadianPrep?: boolean;
@@ -267,7 +267,12 @@ export function SettingsView({
         <section className="soft-card p-5 space-y-4">
           <h2 className="text-base font-semibold">هوش مصنوعی، زبان و حسابداری</h2>
 
-          <AiAccountSetting authToken={authToken} providerMode={aiProviderMode} onChangeProviderMode={onChangeAiProvider} />
+          <BerisAiSetting
+            authToken={authToken}
+            providerMode={aiProviderMode}
+            onChangeProviderMode={onChangeAiProvider}
+            canChoose={currentRole === 'owner'}
+          />
 
           <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]">
             <div>

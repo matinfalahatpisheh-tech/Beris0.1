@@ -1,15 +1,7 @@
 import { createHash } from 'node:crypto';
-import { type AiSource, generateJsonWith } from './sources.ts';
 import { inflateRawSync } from 'node:zlib';
-import {
-  AI_MODELS,
-  createGeminiClient,
-  getConfiguredGeminiApiKey,
-  recordAiFallback,
-  recordAiOnlineSuccess,
-  runWithAiTimeout,
-  safeParseAiJson,
-} from './config.ts';
+import { safeParseAiJson } from './config.ts';
+import { describeAiFailure, type LocalAi, NO_MODEL_FA, noteAiFailure } from './sources.ts';
 
 export interface WorkbookColumnEvidence {
   column: string;
@@ -127,8 +119,81 @@ const MAX_ROWS_PER_SHEET = 125_000;
 const MAX_TOTAL_ROWS = 150_000;
 const MAX_POPULATED_CELLS = 1_500_000;
 const MAX_COLUMNS = 100;
-const MAX_AI_EVIDENCE_CHARS = 90_000;
-const WORKBOOK_AI_TOTAL_DEADLINE_MS = 90_000;
+/**
+ * What the model is given must fit the 32k-token context the setup script asks for, with room for the
+ * instruction and the answer. A longer text would be cut without a word by the program running the model.
+ */
+const MAX_AI_EVIDENCE_CHARS = 48_000;
+
+/** How much of each sheet is described, from full to bare; the first that fits is used. */
+const EVIDENCE_DETAIL = [
+  { headers: 80, columns: 60, examples: 2, rows: 5, regions: 20, formulas: 8, notes: 50, wholeSheet: true },
+  { headers: 50, columns: 40, examples: 1, rows: 2, regions: 12, formulas: 4, notes: 30, wholeSheet: false },
+  { headers: 40, columns: 30, examples: 1, rows: 1, regions: 8, formulas: 2, notes: 15, wholeSheet: false },
+  { headers: 0, columns: 24, examples: 1, rows: 0, regions: 5, formulas: 1, notes: 10, wholeSheet: false },
+  { headers: 0, columns: 16, examples: 0, rows: 0, regions: 3, formulas: 0, notes: 5, wholeSheet: false },
+  { headers: 0, columns: 8, examples: 0, rows: 0, regions: 2, formulas: 0, notes: 3, wholeSheet: false },
+];
+
+function describeForModel(evidence: WorkbookEvidence, detail: (typeof EVIDENCE_DETAIL)[number]): string {
+  const describeColumns = (columns: WorkbookColumnEvidence[]) =>
+    columns.slice(0, detail.columns).map((column) => ({
+      column: column.column,
+      header: column.header,
+      valueKinds: column.valueKinds,
+      ...(column.formulaCount > 0
+        ? { formulaCount: column.formulaCount, formulaWithoutCachedValueCount: column.formulaWithoutCachedValueCount }
+        : {}),
+      ...(detail.examples > 0 ? { examples: column.examples.slice(0, detail.examples) } : {}),
+    }));
+  return JSON.stringify({
+    fileName: evidence.fileName,
+    fileSizeBytes: evidence.fileSizeBytes,
+    workbookDateSystem: evidence.workbookDateSystem,
+    estimatedDataRows: evidence.estimatedDataRows,
+    formulaCount: evidence.formulaCount,
+    unsupportedFormulaCount: evidence.unsupportedFormulaCount,
+    definedNames: evidence.definedNames.slice(0, detail.notes),
+    warnings: evidence.warnings.slice(0, detail.notes),
+    sheets: evidence.sheets.map((sheet) => ({
+      name: sheet.name,
+      visibility: sheet.visibility,
+      estimatedDataRows: sheet.estimatedDataRows,
+      maxColumnCount: sheet.maxColumnCount,
+      headerRowNumber: sheet.headerRowNumber,
+      regions: sheet.regions.slice(0, detail.regions).map((region) => ({
+        id: region.id,
+        startColumn: region.startColumn,
+        endColumn: region.endColumn,
+        headerRowNumber: region.headerRowNumber,
+        estimatedDataRows: region.estimatedDataRows,
+        ...(detail.headers > 0 ? { headers: region.headers.slice(0, detail.headers) } : {}),
+        columns: describeColumns(region.columns),
+        ...(detail.rows > 0 ? { sampleRows: region.sampleRows.slice(0, detail.rows) } : {}),
+        formulaCount: region.formulaCount,
+        formulaWithoutCachedValueCount: region.formulaWithoutCachedValueCount,
+        warnings: region.warnings.slice(0, detail.notes),
+      })),
+      // The regions already describe the same columns; the sheet as a whole repeats them when there is room.
+      ...(detail.wholeSheet || sheet.regions.length === 0
+        ? {
+            headers: sheet.headers.slice(0, detail.headers),
+            columns: describeColumns(sheet.columns),
+            sampleRows: sheet.sampleRows.slice(0, detail.rows),
+          }
+        : {}),
+      formulaCount: sheet.formulaCount,
+      formulaWithoutCachedValueCount: sheet.formulaWithoutCachedValueCount,
+      unsupportedFormulaCount: sheet.unsupportedFormulaCount,
+      unsupportedFormulaExamples: sheet.unsupportedFormulaExamples.slice(0, detail.formulas),
+      formulaExamples: sheet.formulaExamples.slice(0, detail.formulas),
+      formulaSheetDependencies: sheet.formulaSheetDependencies,
+      warnings: sheet.warnings.slice(0, detail.notes),
+    })),
+  });
+}
+/** A wide workbook is a long read for a model on one computer. */
+const WORKBOOK_TIMEOUT_MS = 280_000;
 
 function xmlDecode(value: string): string {
   return value
@@ -665,74 +730,27 @@ export function normalizeWorkbookInterpretation(parsed: Record<string, unknown>,
 export async function analyzeWorkbookWithAi(
   buffer: Buffer,
   fileName: string,
-  /** The person's own account and the business's own model, asked before the shared service. */
-  sources: AiSource[] = []
+  /** The business's own model; without it the file cannot be explained. */
+  ai: LocalAi | null
 ): Promise<{
   evidence: WorkbookEvidence;
   interpretation: WorkbookAiInterpretation;
   providerName: string;
   modelId: string;
 }> {
+  if (!ai) throw new Error(NO_MODEL_FA);
   const evidence = extractWorkbookEvidence(buffer, fileName);
-  const apiKey = getConfiguredGeminiApiKey();
-  if (!apiKey && sources.length === 0) {
-    throw new Error('برای تحلیل هوشمند فایل Excel باید GEMINI_API_KEY روی سرور تنظیم شده باشد، یا حساب هوش مصنوعی خودتان را در تنظیمات وصل کنید.');
-  }
 
-  const compactEvidence = {
-    fileName: evidence.fileName, fileSizeBytes: evidence.fileSizeBytes,
-    workbookDateSystem: evidence.workbookDateSystem, estimatedDataRows: evidence.estimatedDataRows,
-    formulaCount: evidence.formulaCount, unsupportedFormulaCount: evidence.unsupportedFormulaCount,
-    definedNames: evidence.definedNames.slice(0, 50), warnings: evidence.warnings.slice(0, 50),
-    sheets: evidence.sheets.map((sheet) => ({
-      name: sheet.name, visibility: sheet.visibility, estimatedDataRows: sheet.estimatedDataRows,
-      maxColumnCount: sheet.maxColumnCount, headerRowNumber: sheet.headerRowNumber,
-      headers: sheet.headers.slice(0, 80),
-      regions: sheet.regions.slice(0, 20).map((region) => ({
-        id: region.id, startColumn: region.startColumn, endColumn: region.endColumn,
-        headerRowNumber: region.headerRowNumber, estimatedDataRows: region.estimatedDataRows,
-        headers: region.headers.slice(0, 80),
-        columns: region.columns.slice(0, 60).map((column) => ({
-          column: column.column, header: column.header, valueKinds: column.valueKinds,
-          formulaCount: column.formulaCount, formulaWithoutCachedValueCount: column.formulaWithoutCachedValueCount,
-          examples: column.examples.slice(0, 2),
-        })),
-        sampleRows: region.sampleRows.slice(0, 5),
-        formulaCount: region.formulaCount,
-        formulaWithoutCachedValueCount: region.formulaWithoutCachedValueCount,
-        warnings: region.warnings,
-      })),
-      columns: sheet.columns.slice(0, 80).map((column) => ({
-        column: column.column, header: column.header, valueKinds: column.valueKinds,
-        formulaCount: column.formulaCount, formulaWithoutCachedValueCount: column.formulaWithoutCachedValueCount,
-        examples: column.examples.slice(0, 2),
-      })),
-      sampleRows: sheet.sampleRows.slice(0, 7),
-      formulaCount: sheet.formulaCount, formulaWithoutCachedValueCount: sheet.formulaWithoutCachedValueCount,
-      unsupportedFormulaCount: sheet.unsupportedFormulaCount,
-      unsupportedFormulaExamples: sheet.unsupportedFormulaExamples.slice(0, 5),
-      formulaExamples: sheet.formulaExamples.slice(0, 8),
-      formulaSheetDependencies: sheet.formulaSheetDependencies, warnings: sheet.warnings,
-    })),
-  };
-  let evidenceText = JSON.stringify(compactEvidence);
-  if (evidenceText.length > MAX_AI_EVIDENCE_CHARS) {
-    compactEvidence.sheets = compactEvidence.sheets.map((sheet) => ({
-      ...sheet, sampleRows: sheet.sampleRows.slice(0, 3),
-      columns: sheet.columns.slice(0, 40).map((column) => ({ ...column, examples: column.examples.slice(0, 1) })),
-      regions: sheet.regions.slice(0, 12).map((region) => ({
-        ...region,
-        headers: region.headers.slice(0, 40),
-        columns: region.columns.slice(0, 30).map((column) => ({ ...column, examples: column.examples.slice(0, 1) })),
-        sampleRows: region.sampleRows.slice(0, 2),
-      })),
-      formulaExamples: sheet.formulaExamples.slice(0, 4),
-      headers: sheet.headers.slice(0, 50),
-    }));
-    evidenceText = JSON.stringify(compactEvidence);
+  let evidenceText: string | null = null;
+  for (const detail of EVIDENCE_DETAIL) {
+    const text = describeForModel(evidence, detail);
+    if (text.length <= MAX_AI_EVIDENCE_CHARS) {
+      evidenceText = text;
+      break;
+    }
   }
-  if (evidenceText.length > MAX_AI_EVIDENCE_CHARS) {
-    throw new Error('ساختار فایل بسیار بزرگ است؛ نسخه سبک‌تر یا شیت‌های موردنظر را جداگانه بارگذاری کنید.');
+  if (evidenceText === null) {
+    throw new Error('ساختار فایل بسیار بزرگ است؛ شیت‌های موردنظر را در فایل جدا بفرستید.');
   }
 
   const systemInstruction = [
@@ -789,55 +807,17 @@ export async function analyzeWorkbookWithAi(
     },
     required: ['summaryFa', 'workbookPurpose', 'businessDomains', 'workflows', 'sheets', 'dataRisks', 'recommendedNextSteps', 'warnings'],
   };
-  for (const source of sources) {
-    try {
-      const text = await generateJsonWith(source, {
-        system: systemInstruction,
-        parts: [{ type: 'text', text: 'ساختار استخراج‌شده Workbook (نمونه‌ها ماسک شده‌اند):\n' + evidenceText }],
-        schema,
-        timeoutMs: 60_000,
-      });
-      if (text.trim()) {
-        const interpretation = normalizeWorkbookInterpretation(safeParseAiJson<Record<string, unknown>>(text), evidence);
-        return { evidence, interpretation, providerName: `${source.label} · ${source.model}`, modelId: source.model };
-      }
-    } catch {
-      // The next source, then the shared service.
-    }
-  }
-  if (!apiKey) throw new Error('منبع هوش مصنوعی شما برای تحلیل این فایل پاسخ نداد. کمی بعد دوباره تلاش کنید.');
   try {
-    const client = createGeminiClient(apiKey);
-    let lastError: unknown, selectedModel = AI_MODELS.agent, outputText = '';
-    const deadlineAt = Date.now() + WORKBOOK_AI_TOTAL_DEADLINE_MS;
-    for (const modelId of [AI_MODELS.agent, AI_MODELS.fastMultimodal]) {
-      const remainingMs = deadlineAt - Date.now();
-      if (remainingMs <= 0) {
-        lastError = lastError ?? new Error('WORKBOOK_ANALYSIS_DEADLINE_EXCEEDED');
-        break;
-      }
-      selectedModel = modelId;
-      try {
-        const interaction = await runWithAiTimeout(client.interactions.create({
-          model: modelId,
-          input: 'ساختار استخراج‌شده Workbook (نمونه‌ها ماسک شده‌اند):\n' + evidenceText,
-          system_instruction: systemInstruction,
-          generation_config: { thinking_level: 'low' },
-          response_format: { type: 'text', mime_type: 'application/json', schema },
-          store: false,
-        }), Math.min(60_000, remainingMs), 'WORKBOOK_ANALYSIS_TIMEOUT_' + modelId);
-        outputText = (interaction as { output_text?: string }).output_text ?? '';
-        if (outputText.trim()) break;
-        lastError = new Error('پاسخ خالی از مدل تحلیل Workbook دریافت شد.');
-      } catch (error) { lastError = error; }
-    }
-    if (!outputText.trim()) throw lastError ?? new Error('مدل هوشمند نتوانست ساختار Workbook را تحلیل کند.');
-    const parsed = safeParseAiJson<Record<string, unknown>>(outputText);
-    const interpretation = normalizeWorkbookInterpretation(parsed, evidence);
-    recordAiOnlineSuccess(selectedModel);
-    return { evidence, interpretation, providerName: selectedModel + ' · تحلیل ساختار Workbook', modelId: selectedModel };
+    const text = await ai.transport.generateJson({
+      system: systemInstruction,
+      parts: [{ type: 'text', text: 'ساختار استخراج‌شده Workbook (نمونه‌ها ماسک شده‌اند):\n' + evidenceText }],
+      schema,
+      timeoutMs: WORKBOOK_TIMEOUT_MS,
+    });
+    const interpretation = normalizeWorkbookInterpretation(safeParseAiJson<Record<string, unknown>>(text), evidence);
+    return { evidence, interpretation, providerName: `${ai.label} · ${ai.model}`, modelId: ai.model };
   } catch (error) {
-    recordAiFallback(AI_MODELS.agent, error);
-    throw error;
+    noteAiFailure(error);
+    throw new Error(describeAiFailure(error), { cause: error });
   }
 }

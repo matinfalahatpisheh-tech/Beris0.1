@@ -4,6 +4,7 @@ import {
   Brain,
   CheckCircle2,
   Cpu,
+  FileSpreadsheet,
   FileText,
   Mic,
   Plus,
@@ -11,19 +12,21 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Volume2,
   Wrench,
 } from 'lucide-react';
-import type { AiMemoryItem } from '../engine/types.ts';
+import type { AiMemoryItem, UserRole } from '../engine/types.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
 import { HttpJsonError } from '../lib/http.ts';
 import { RequestScopeGuard } from '../lib/requestScopeGuard.ts';
 import {
-  type BrowserSpeechHandle,
+  canRecordAudio,
   describeVoiceError,
+  describeVoiceUnavailable,
   pickSupportedAudioMimeType,
-  startBrowserSpeechRecognition,
 } from '../lib/voiceInput.ts';
+import { speakText, type Speaking } from '../lib/speechOutput.ts';
 import type { BusinessSubTab, FinanceSubTab, NavSection, WorkspaceSnapshot } from '../types/workspace.ts';
 import { AiCommandCenterPanel } from './ai/AiCommandCenterPanel.tsx';
 
@@ -63,8 +66,10 @@ interface AgentMessage {
 
 interface AssistantWorkspaceViewProps {
   workspace: WorkspaceSnapshot;
+  /** Files are analysed for the owner and the accountant only, as on the server. */
+  currentRole?: UserRole;
   token: string;
-  aiProviderMode: 'gemini' | 'local';
+  aiProviderMode: 'beris' | 'local';
   aiStatus: {
     mode: 'online' | 'local';
     model: string;
@@ -123,6 +128,7 @@ function buildWelcomeMessage(
 
 export function AssistantWorkspaceView({
   workspace,
+  currentRole,
   token,
   aiProviderMode,
   aiStatus,
@@ -169,7 +175,10 @@ export function AssistantWorkspaceView({
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const speechRef = useRef<BrowserSpeechHandle | null>(null);
+  const speakingRef = useRef<Speaking | null>(null);
+  const speakRequestRef = useRef(0);
+  const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const workbookInputRef = useRef<HTMLInputElement | null>(null);
   const requestScopeGuardRef = useRef(new RequestScopeGuard());
 
   // Business Memory composer
@@ -251,8 +260,10 @@ export function AssistantWorkspaceView({
       }
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
-      speechRef.current?.stop();
-      speechRef.current = null;
+      speakRequestRef.current += 1;
+      speakingRef.current?.stop();
+      speakingRef.current = null;
+      setSpeakingId(null);
     };
   }, [token, workspace.business.id]);
 
@@ -416,129 +427,160 @@ export function AssistantWorkspaceView({
     const voiceScopeToken = requestScopeGuardRef.current.capture();
     setVoiceError(null);
     if (recording) {
-      if (recorderRef.current) {
-        recorderRef.current.stop();
-      } else if (speechRef.current) {
-        speechRef.current.stop();
-        speechRef.current = null;
-      }
+      recorderRef.current?.stop();
       setRecording(false);
       return;
     }
 
-    if (
-      aiProviderMode !== 'local' &&
-      typeof navigator !== 'undefined' &&
-      navigator.mediaDevices?.getUserMedia &&
-      typeof MediaRecorder !== 'undefined'
-    ) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) {
-          stream.getTracks().forEach((track) => track.stop());
-          return;
-        }
-        streamRef.current = stream;
-        const mime = pickSupportedAudioMimeType();
-        const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-        const resolvedMime = mime || recorder.mimeType || 'audio/webm';
-        const chunks: BlobPart[] = [];
-        recorder.ondataavailable = (ev) => {
-          if (ev.data.size > 0) chunks.push(ev.data);
-        };
-        recorder.onstop = async () => {
-          streamRef.current?.getTracks().forEach((tr) => tr.stop());
-          streamRef.current = null;
-          recorderRef.current = null;
-          const blob = new Blob(chunks, { type: resolvedMime });
-          if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
-          if (blob.size < 200) {
-            setVoiceError(t('صدایی ضبط نشد؛ لطفاً هنگام صحبت کمی بیشتر صبر کنید.', 'No audio captured; please speak slightly longer.'));
-            return;
-          }
-          setBusy(true);
-          try {
-            const audioDataUrl = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result));
-              reader.onerror = () => reject(new Error('خطا در خواندن فایل صوتی'));
-              reader.readAsDataURL(blob);
-            });
-            if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
-            const data = await mutateApiJson<{
-              transcript?: string;
-              aiStatus?: AssistantWorkspaceViewProps['aiStatus'];
-            }>({
-              url: '/api/ai/transcribe-command',
-              method: 'POST',
-              token,
-              signal: abortRef.current?.signal,
-              body: { audioDataUrl, providerMode: aiProviderMode, lang },
-            });
-            if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
-            if (data.aiStatus && onAiStatusChange) {
-              onAiStatusChange(data.aiStatus);
-            }
-            if (data.transcript) {
-              setBusy(false);
-              await sendQuestion(data.transcript, voiceScopeToken);
-              return;
-            }
-          } catch (err) {
-            if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
-            if (err instanceof HttpJsonError && err.payload && typeof err.payload === 'object' && 'aiStatus' in err.payload && onAiStatusChange) {
-              onAiStatusChange((err.payload as { aiStatus: AssistantWorkspaceViewProps['aiStatus'] }).aiStatus);
-            }
-            setVoiceError(err instanceof Error ? err.message : t('خطا در تبدیل صوت به متن', 'Voice transcription failed'));
-          } finally {
-            if (requestScopeGuardRef.current.isCurrent(voiceScopeToken)) setBusy(false);
-          }
-        };
-        recorderRef.current = recorder;
-        recorder.start();
-        setRecording(true);
+    if (aiProviderMode === 'local' || !canRecordAudio()) {
+      setVoiceError(describeVoiceUnavailable(aiProviderMode === 'local', lang));
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) {
+        stream.getTracks().forEach((track) => track.stop());
         return;
-      } catch (err) {
-        if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
+      }
+      streamRef.current = stream;
+      const mime = pickSupportedAudioMimeType();
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      const resolvedMime = mime || recorder.mimeType || 'audio/webm';
+      const chunks: BlobPart[] = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = async () => {
         streamRef.current?.getTracks().forEach((tr) => tr.stop());
         streamRef.current = null;
-        const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
-        if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          setVoiceError(describeVoiceError(err, lang));
+        recorderRef.current = null;
+        const blob = new Blob(chunks, { type: resolvedMime });
+        if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
+        if (blob.size < 200) {
+          setVoiceError(t('صدایی ضبط نشد؛ لطفاً هنگام صحبت کمی بیشتر صبر کنید.', 'No audio captured; please speak slightly longer.'));
           return;
         }
-        // Fallback to browser SpeechRecognition if MediaRecorder setup fails
-      }
-    }
-
-    if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
-    setRecording(true);
-    const handle = startBrowserSpeechRecognition({
-      lang,
-      onTranscript: (transcript) => {
-        if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
-        setRecording(false);
-        speechRef.current = null;
-        sendQuestion(transcript, voiceScopeToken);
-      },
-      onError: (msg) => {
-        if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
-        setRecording(false);
-        speechRef.current = null;
-        setVoiceError(msg);
-      },
-      onEnd: () => {
-        if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
-        setRecording(false);
-        speechRef.current = null;
-      },
-    });
-    if (!handle) {
-      setRecording(false);
-    } else {
-      speechRef.current = handle;
+        setBusy(true);
+        try {
+          const audioDataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(new Error('خطا در خواندن فایل صوتی'));
+            reader.readAsDataURL(blob);
+          });
+          if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
+          const data = await mutateApiJson<{
+            transcript?: string;
+            aiStatus?: AssistantWorkspaceViewProps['aiStatus'];
+          }>({
+            url: '/api/ai/transcribe-command',
+            method: 'POST',
+            token,
+            signal: abortRef.current?.signal,
+            body: { audioDataUrl, providerMode: aiProviderMode, lang, transcribeOnly: true },
+          });
+          if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
+          if (data.aiStatus && onAiStatusChange) {
+            onAiStatusChange(data.aiStatus);
+          }
+          if (data.transcript) {
+            setBusy(false);
+            await sendQuestion(data.transcript, voiceScopeToken);
+            return;
+          }
+        } catch (err) {
+          if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
+          if (err instanceof HttpJsonError && err.payload && typeof err.payload === 'object' && 'aiStatus' in err.payload && onAiStatusChange) {
+            onAiStatusChange((err.payload as { aiStatus: AssistantWorkspaceViewProps['aiStatus'] }).aiStatus);
+          }
+          setVoiceError(err instanceof Error ? err.message : t('خطا در تبدیل صوت به متن', 'Voice transcription failed'));
+        } finally {
+          if (requestScopeGuardRef.current.isCurrent(voiceScopeToken)) setBusy(false);
+        }
+      };
+      recorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+    } catch (err) {
+      if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
+      streamRef.current?.getTracks().forEach((tr) => tr.stop());
+      streamRef.current = null;
+      setVoiceError(describeVoiceError(err, lang));
     }
   };
+
+  /** The file is analysed first; the assistant then explains it through its own tool. */
+  const handleWorkbook = async (file: File | undefined) => {
+    if (!file || busy) return;
+    const scopeToken = requestScopeGuardRef.current.capture();
+    setVoiceError(null);
+    if (!/\.xlsx$/i.test(file.name) || file.size > 9 * 1024 * 1024) {
+      setVoiceError(t('فقط فایل XLSX تا ۹ مگابایت پذیرفته می‌شود.', 'Only XLSX files up to 9 MB are accepted.'));
+      return;
+    }
+    setBusy(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error(t('فایل خوانده نشد.', 'The file could not be read.')));
+        reader.readAsDataURL(file);
+      });
+      await mutateApiJson({
+        url: '/api/ai/workbooks/analyze',
+        method: 'POST',
+        token,
+        signal: abortRef.current?.signal,
+        body: {
+          // Browsers name the type differently (or not at all); the server checks the bytes themselves.
+          workbookDataUrl: dataUrl.replace(/^data:[^,]*,/, 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,'),
+          sourceName: file.name,
+        },
+      });
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
+      await sendQuestion(
+        t(`فایل اکسل «${file.name}» را فرستادم. بگو چه اطلاعاتی دارد، چه ایرادهایی دارد و قدم بعدی چیست.`, `I sent the Excel file "${file.name}". Tell me what it holds, what is wrong with it and what to do next.`),
+        scopeToken
+      );
+    } catch (err) {
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
+      setVoiceError(err instanceof Error ? err.message : t('تحلیل فایل انجام نشد.', 'The file could not be analysed.'));
+    } finally {
+      if (requestScopeGuardRef.current.isCurrent(scopeToken)) setBusy(false);
+    }
+  };
+
+  const toggleSpeaking = async (id: string, text: string) => {
+    const request = ++speakRequestRef.current;
+    speakingRef.current?.stop();
+    speakingRef.current = null;
+    if (speakingId === id) {
+      setSpeakingId(null);
+      return;
+    }
+    setVoiceError(null);
+    setSpeakingId(id);
+    const isCurrent = () => speakRequestRef.current === request;
+    try {
+      const speaking = await speakText({ text, lang, token, onEnd: () => isCurrent() && setSpeakingId(null) });
+      if (!isCurrent()) {
+        speaking?.stop();
+        return;
+      }
+      speakingRef.current = speaking;
+      if (!speaking) {
+        setSpeakingId(null);
+        setVoiceError(t('مدل خواندن متن روی این رایانه نصب نیست.', 'No speaking model is installed on this computer.'));
+      }
+    } catch (err) {
+      if (!isCurrent()) return;
+      setSpeakingId(null);
+      setVoiceError(err instanceof Error ? err.message : t('پخش صدا انجام نشد.', 'Could not play the voice.'));
+    }
+  };
+  const toggleSpeakingRef = useRef(toggleSpeaking);
+  toggleSpeakingRef.current = toggleSpeaking;
+  const stableToggleSpeaking = useCallback((id: string, text: string) => void toggleSpeakingRef.current(id, text), []);
 
   const quickPrompts =
     lang === 'en'
@@ -546,12 +588,14 @@ export function AssistantWorkspaceView({
           'Scan the business for anomalies, overdue debt, and expiring batches',
           'Summarize current cash, operating profit, and 30-day forecast',
           'Which products are below reorder point?',
+          'Reconcile the bank lines and tell me which have no match',
           'Remember: never approve credit sales above 20M Toman without a check',
         ]
       : [
           'کل کسب‌وکار را برای ناهنجاری، بدهی معوق و انقضا بررسی کن',
           'وضعیت نقدینگی، سود عملیاتی و پیش‌بینی ۳۰ روزه را بده',
           'کدام کالاها زیر نقطه سفارش هستند؟',
+          'مغایرت بانکی را بگیر و بگو کدام ردیف‌ها جفت ندارند',
           'به خاطر بسپار فروش نسیه بالای ۲۰ میلیون بدون چک ثبت نشود',
         ];
 
@@ -634,11 +678,11 @@ export function AssistantWorkspaceView({
           >
             <Cpu className="w-3.5 h-3.5" />
             <span>
-              {aiStatus.mode === 'online' && !aiStatus.fallbackUsed
-                ? `${t('آنلاین', 'Online')} · ${aiStatus.model}`
-                : aiStatus.fallbackUsed
-                  ? `${t('محلی (بازگشت از', 'Local (fallback from')} ${aiStatus.attemptedModel || 'gemini'}${t(')', ')')}`
-                  : `${t('محلی', 'Local')} · ${aiStatus.model}`}
+              {aiStatus.mode === 'online'
+                ? aiStatus.model
+                : aiStatus.attemptedModel
+                  ? t('مدل پاسخ نداد؛ قواعد داخلی', 'Model failed; built-in rules')
+                  : t('قواعد داخلی', 'Built-in rules')}
             </span>
           </span>
         </div>
@@ -665,7 +709,14 @@ export function AssistantWorkspaceView({
             </div>
           )}
           {displayMessages.map((m) => (
-            <MessageBubble key={m.id} m={m} onNavigate={stableNavigate} onSaveDraft={stableSaveDraft} />
+            <MessageBubble
+              key={m.id}
+              m={m}
+              onNavigate={stableNavigate}
+              onSaveDraft={stableSaveDraft}
+              speaking={speakingId === m.id}
+              onToggleSpeaking={stableToggleSpeaking}
+            />
           ))}
           {busy && (
             <div className="text-xs text-[var(--text-secondary)] animate-pulse px-2">
@@ -700,6 +751,30 @@ export function AssistantWorkspaceView({
           >
             {recording ? <Square className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
           </button>
+          {(currentRole === 'owner' || currentRole === 'accountant') && aiProviderMode !== 'local' && (
+            <>
+              <input
+                ref={workbookInputRef}
+                type="file"
+                accept=".xlsx"
+                className="hidden"
+                aria-label={t('انتخاب فایل اکسل برای دستیار', 'Choose an Excel file for the assistant')}
+                onChange={(e) => {
+                  void handleWorkbook(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => workbookInputRef.current?.click()}
+                disabled={busy || conversationLoading}
+                aria-label={t('پیوست فایل اکسل', 'Attach an Excel file')}
+                className="w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 cursor-pointer transition-colors bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--brand-primary)] hover:border-[var(--brand-primary)] disabled:opacity-50"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+              </button>
+            </>
+          )}
           <input
             type="text"
             value={input}
@@ -713,7 +788,7 @@ export function AssistantWorkspaceView({
                     'Ask about cashflow, overdue customers, inventory, or draft an order…'
                   )
             }
-            className="flex-1 h-11 px-4 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:border-[var(--brand-primary)]"
+            className="flex-1 min-w-0 h-11 px-4 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:border-[var(--brand-primary)]"
           />
           <button
             type="submit"
@@ -859,8 +934,12 @@ const MessageBubble = memo(function MessageBubble({
   m,
   onNavigate,
   onSaveDraft,
+  speaking,
+  onToggleSpeaking,
 }: {
   m: AgentMessage;
+  speaking: boolean;
+  onToggleSpeaking: (id: string, text: string) => void;
   onNavigate: AssistantWorkspaceViewProps['onNavigate'];
   onSaveDraft: (draft: AgentDraftPreview, confirmNow: boolean) => Promise<void>;
 }) {
@@ -943,7 +1022,15 @@ const MessageBubble = memo(function MessageBubble({
         )}
       </div>
       {m.providerName && (
-        <span className="text-[10px] text-[var(--text-secondary)] mt-1 px-1">
+        <span className="text-[10px] text-[var(--text-secondary)] mt-1 px-1 inline-flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onToggleSpeaking(m.id, m.text)}
+            aria-label={speaking ? t('توقف صدا', 'Stop speaking') : t('خواندن پاسخ با صدا', 'Read the answer aloud')}
+            className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--bg-surface-muted)] hover:text-[var(--brand-primary)]"
+          >
+            {speaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+          </button>
           {m.providerName}
         </span>
       )}

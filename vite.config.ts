@@ -43,6 +43,8 @@ export default defineConfig(() => {
     test: {
       // HTTP-security suites seed a shared SQLite database; serialize files to avoid lock races.
       fileParallelism: false,
+      // Tests never talk to a model that happens to run on this computer; they start their own.
+      env: { LOCAL_AI_DISCOVERY: 'off' },
     },
     build: {
       rolldownOptions: {

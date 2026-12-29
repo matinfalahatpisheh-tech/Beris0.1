@@ -1,4 +1,6 @@
+import type { LocalAiEndpoint } from './localModels.ts';
 import {
+  AiAbilityMissingError,
   AiServiceError,
   jsonInstruction,
   redactSecrets,
@@ -12,34 +14,32 @@ import {
 
 export interface OpenAiCompatibleOptions {
   label: string;
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-  /** Model for pictures when it differs from the chat model (a local server often has two). */
-  visionModel?: string;
-  speechToTextModel?: string | null;
-  textToSpeechModel?: string | null;
-  textToSpeechVoice?: string;
-  fetchImpl?: typeof fetch;
+  chat: LocalAiEndpoint | null;
+  vision: LocalAiEndpoint | null;
+  hear: LocalAiEndpoint | null;
+  speak: LocalAiEndpoint | null;
+  speakVoice?: string;
 }
 
-/** Thinking models and small local machines both need more time than a hosted fast model. */
-const MIN_TIMEOUT_MS = 45_000;
-const AGENT_STEP_TIMEOUT_MS = 60_000;
+/** The first question after a quiet spell also waits for the model to be loaded from disk. */
+const AGENT_STEP_TIMEOUT_MS = 120_000;
+const AUDIO_TIMEOUT_MS = 120_000;
 
 type ChatMessage = Record<string, unknown>;
 
 interface ChatCompletion {
   choices?: Array<{
+    finish_reason?: string;
     message?: {
       content?: string | null;
-      tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string } }>;
+      tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: string | Record<string, unknown> } }>;
     };
   }>;
 }
 
-function parseArgs(raw: string | undefined): Record<string, unknown> {
+function parseArgs(raw: string | Record<string, unknown> | undefined): Record<string, unknown> {
   if (!raw) return {};
+  if (typeof raw === 'object') return Array.isArray(raw) ? {} : raw;
   try {
     const parsed: unknown = JSON.parse(raw);
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
@@ -53,41 +53,58 @@ function audioFileName(mimeType: string): string {
   return `command.${ext}`;
 }
 
+/** Local servers turn a schema into a grammar, and a length limit into thousands of rules. The answer is cut by the caller. */
+function withoutLengthLimits(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(withoutLengthLimits);
+  if (!schema || typeof schema !== 'object') return schema;
+  return Object.fromEntries(
+    Object.entries(schema)
+      .filter(([key, value]) => !(key === 'maxLength' && typeof value === 'number'))
+      .map(([key, value]) => [key, withoutLengthLimits(value)])
+  );
+}
+
+/** Some models write their reasoning into the answer itself. */
+function withoutThinking(text: string): string {
+  return text.replace(/^\s*<think>[\s\S]*?<\/think>/i, '').trim();
+}
+
 /**
- * Talks to any server that speaks the OpenAI HTTP API: OpenAI itself, xAI Grok, and the
- * business's own local server (Ollama, vLLM, llama.cpp, LM Studio).
+ * Talks to the programs that run models on the business's own computer (Ollama, LM Studio,
+ * llama.cpp, vLLM, the Beris speech server): they all speak the OpenAI HTTP API.
  */
 export class OpenAiCompatibleTransport implements AiTransport {
   readonly label: string;
   readonly modelId: string;
   private readonly options: OpenAiCompatibleOptions;
-  private readonly fetchImpl: typeof fetch;
 
   constructor(options: OpenAiCompatibleOptions) {
     this.options = options;
     this.label = options.label;
-    this.modelId = options.model;
-    this.fetchImpl = options.fetchImpl ?? fetch;
-    if (options.speechToTextModel) this.transcribe = this.transcribeAudio.bind(this);
-    if (options.textToSpeechModel) this.speak = this.synthesize.bind(this);
+    this.modelId = (options.chat ?? options.vision ?? options.hear ?? options.speak)?.model ?? '';
+    const { hear, speak } = options;
+    if (hear) this.transcribe = (audio, mimeType, lang) => this.transcribeAudio(hear, audio, mimeType, lang);
+    if (speak) this.speak = (text) => this.synthesize(speak, text);
   }
 
   transcribe?: AiTransport['transcribe'];
   speak?: AiTransport['speak'];
 
-  private async call(path: string, init: RequestInit, timeoutMs: number, signal?: AbortSignal): Promise<Response> {
+  private async call(endpoint: LocalAiEndpoint, path: string, init: RequestInit, timeoutMs: number, signal?: AbortSignal): Promise<Response> {
     const timeout = AbortSignal.timeout(timeoutMs);
     let response: Response;
     try {
-      response = await this.fetchImpl(`${this.options.baseUrl}${path}`, {
+      response = await fetch(`${endpoint.baseUrl}${path}`, {
         ...init,
-        headers: { Authorization: `Bearer ${this.options.apiKey}`, ...(init.headers as Record<string, string> | undefined) },
+        headers: { Authorization: `Bearer ${endpoint.apiKey}`, ...(init.headers as Record<string, string> | undefined) },
+        // Business data goes to the address Beris chose and nowhere that address points to.
+        redirect: 'error',
         signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       });
     } catch (err) {
-      if (timeout.aborted) throw new AiServiceError(`TIMEOUT_${this.label}`);
+      if (timeout.aborted) throw new AiServiceError(`TIMEOUT_${endpoint.model}`);
       const reason = err instanceof Error ? err.message : String(err ?? '');
-      throw new AiServiceError(`${this.label}: ${redactSecrets(reason, [this.options.apiKey])}`);
+      throw new AiServiceError(`UNREACHABLE_${endpoint.model}: ${redactSecrets(reason, [endpoint.apiKey])}`);
     }
     if (!response.ok) {
       let detail = '';
@@ -95,20 +112,31 @@ export class OpenAiCompatibleTransport implements AiTransport {
         const body = (await response.json()) as { error?: { message?: string } | string };
         detail = typeof body.error === 'string' ? body.error : (body.error?.message ?? '');
       } catch {
-        // A body that is not JSON carries nothing worth showing.
+        // A body that is not JSON carries nothing worth logging.
       }
       throw new AiServiceError(
-        `${this.label} ${response.status}${detail ? `: ${redactSecrets(detail, [this.options.apiKey])}` : ''}`,
+        `${endpoint.model} ${response.status}${detail ? `: ${redactSecrets(detail, [endpoint.apiKey])}` : ''}`,
         response.status
       );
     }
     return response;
   }
 
-  private async chat(body: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<ChatCompletion> {
+  private async chat(endpoint: LocalAiEndpoint, body: Record<string, unknown>, timeoutMs: number, signal?: AbortSignal): Promise<ChatCompletion> {
     const response = await this.call(
+      endpoint,
       '/chat/completions',
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: endpoint.model,
+          temperature: 0,
+          // Thinking models would spend a minute before a one-line answer. Only Ollama is known to take 'none'.
+          ...(endpoint.isOllama ? { reasoning_effort: 'none' } : {}),
+          ...body,
+        }),
+      },
       timeoutMs,
       signal
     );
@@ -116,32 +144,55 @@ export class OpenAiCompatibleTransport implements AiTransport {
   }
 
   async generateJson(request: StructuredRequest): Promise<string> {
-    if (request.parts.some((part) => part.type === 'document')) {
-      throw new AiServiceError(`${this.label}: این سرویس فایل PDF را مستقیم نمی‌خواند؛ عکس صفحه را بفرستید.`);
-    }
     const hasImage = request.parts.some((part) => part.type === 'image');
-    const content = request.parts.map((part) =>
-      part.type === 'text'
-        ? { type: 'text', text: part.text }
-        : { type: 'image_url', image_url: { url: `data:${part.mimeType};base64,${part.data}` } }
-    );
-    const completion = await this.chat(
-      {
-        model: hasImage ? (this.options.visionModel ?? this.options.model) : this.options.model,
-        messages: [
-          { role: 'system', content: jsonInstruction(request.system, request.schema) },
-          { role: 'user', content: hasImage ? content : request.parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n') },
-        ],
-        response_format: { type: 'json_object' },
-      },
-      Math.max(request.timeoutMs, MIN_TIMEOUT_MS)
-    );
-    const text = completion.choices?.[0]?.message?.content ?? '';
-    if (!text.trim()) throw new AiServiceError(`EMPTY_RESPONSE_${this.label}`);
+    const endpoint = hasImage ? this.options.vision : this.options.chat;
+    if (!endpoint) {
+      throw new AiAbilityMissingError(
+        hasImage
+          ? 'مدلی که عکس را بخواند نصب نیست. در تنظیمات، بخش هوش مصنوعی، یک مدل با توانایی دیدن عکس انتخاب کنید.'
+          : 'مدل گفت‌وگو نصب نیست. در تنظیمات، بخش هوش مصنوعی، راه وصل کردن آن آمده است.'
+      );
+    }
+    const content = hasImage
+      ? request.parts.map((part) =>
+          part.type === 'text'
+            ? { type: 'text', text: part.text }
+            : { type: 'image_url', image_url: { url: `data:${part.mimeType};base64,${part.data}` } }
+        )
+      : request.parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n');
+    const messages = [
+      { role: 'system', content: jsonInstruction(request.system, request.schema) },
+      { role: 'user', content },
+    ];
+    const deadline = Date.now() + request.timeoutMs;
+    let completion: ChatCompletion;
+    try {
+      completion = await this.chat(
+        endpoint,
+        {
+          messages,
+          response_format:
+            request.schema === undefined
+              ? { type: 'json_object' }
+              : { type: 'json_schema', json_schema: { name: 'answer', schema: withoutLengthLimits(request.schema) } },
+        },
+        request.timeoutMs
+      );
+    } catch (err) {
+      // A server that cannot hold the model to a schema still gets the schema in the instruction.
+      if (!(err instanceof AiServiceError) || (err.status !== 400 && err.status !== 422)) throw err;
+      completion = await this.chat(endpoint, { messages }, Math.max(1_000, deadline - Date.now()));
+    }
+    // A cut answer can still be read as JSON, with rows missing and nothing to show for it.
+    if (completion.choices?.[0]?.finish_reason === 'length') throw new AiServiceError(`CUT_OFF_${endpoint.model}`);
+    const text = withoutThinking(completion.choices?.[0]?.message?.content ?? '');
+    if (!text) throw new AiServiceError(`EMPTY_RESPONSE_${endpoint.model}`);
     return text;
   }
 
   startAgent(start: AgentStart): AgentConversation {
+    const endpoint = this.options.chat;
+    if (!endpoint) throw new AiAbilityMissingError('مدل گفت‌وگو نصب نیست.');
     const messages: ChatMessage[] = [
       { role: 'system', content: start.system },
       { role: 'user', content: start.userText },
@@ -156,57 +207,55 @@ export class OpenAiCompatibleTransport implements AiTransport {
           messages.push({ role: 'tool', tool_call_id: result.callId, content: result.result });
         }
         const completion = await this.chat(
-          { model: this.options.model, messages, ...(tools.length > 0 ? { tools } : {}) },
+          endpoint,
+          { messages, ...(tools.length > 0 ? { tools } : {}) },
           AGENT_STEP_TIMEOUT_MS,
           start.signal
         );
         const message = completion.choices?.[0]?.message ?? {};
-        messages.push({ role: 'assistant', ...message });
-        return {
-          text: (message.content ?? '').trim(),
-          calls: (message.tool_calls ?? []).map((call, index) => ({
-            id: call.id ?? `call_${index}`,
-            name: call.function?.name ?? 'unknown',
-            args: parseArgs(call.function?.arguments),
-          })),
-        };
+        const turn = messages.length;
+        const calls = (message.tool_calls ?? []).map((call, index) => ({
+          id: call.id || `call_${turn}_${index}`,
+          name: call.function?.name ?? 'unknown',
+          args: parseArgs(call.function?.arguments),
+        }));
+        messages.push({
+          role: 'assistant',
+          content: message.content ?? '',
+          ...(calls.length > 0
+            ? { tool_calls: calls.map((call) => ({ id: call.id, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } })) }
+            : {}),
+        });
+        return { text: withoutThinking(message.content ?? ''), calls };
       },
     };
   }
 
-  async listModels(): Promise<string[]> {
-    const response = await this.call('/models', { method: 'GET' }, 15_000);
-    const body = (await response.json()) as { data?: Array<{ id?: unknown }> };
-    return (body.data ?? [])
-      .map((entry) => entry.id)
-      .filter((id): id is string => typeof id === 'string' && id.length > 0)
-      .sort((a, b) => a.localeCompare(b));
-  }
-
-  private async transcribeAudio(audioBase64: string, mimeType: string, lang: 'fa' | 'en'): Promise<string> {
+  private async transcribeAudio(endpoint: LocalAiEndpoint, audioBase64: string, mimeType: string, lang: 'fa' | 'en'): Promise<string> {
     const form = new FormData();
     form.append('file', new Blob([Buffer.from(audioBase64, 'base64')], { type: mimeType }), audioFileName(mimeType));
-    form.append('model', String(this.options.speechToTextModel));
+    form.append('model', endpoint.model);
     form.append('language', lang);
-    const response = await this.call('/audio/transcriptions', { method: 'POST', body: form }, 30_000);
+    const response = await this.call(endpoint, '/audio/transcriptions', { method: 'POST', body: form }, AUDIO_TIMEOUT_MS);
     const body = (await response.json()) as { text?: unknown };
     return typeof body.text === 'string' ? body.text.trim() : '';
   }
 
-  private async synthesize(text: string): Promise<string | null> {
+  private async synthesize(endpoint: LocalAiEndpoint, text: string): Promise<string | null> {
     const response = await this.call(
+      endpoint,
       '/audio/speech',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: this.options.textToSpeechModel,
+          model: endpoint.model,
           input: text,
-          voice: this.options.textToSpeechVoice ?? 'alloy',
+          voice: this.options.speakVoice ?? 'default',
           response_format: 'wav',
         }),
       },
-      30_000
+      AUDIO_TIMEOUT_MS
     );
     const audio = Buffer.from(await response.arrayBuffer());
     return audio.length > 0 ? audio.toString('base64') : null;

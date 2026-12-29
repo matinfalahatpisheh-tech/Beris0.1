@@ -23,8 +23,8 @@ Written for whoever (person or assistant) picks this branch up on another machin
 | Windows test build | `npm run build:exe`, which writes `build/exe/Beris.exe` |
 
 - Node 22.5 or newer for `node:sqlite`; the exe build needs Node 25.5 or newer (`node --build-sea`). This was built with Node 26.13.
-- The database is `data/business.db`, created and seeded with demo businesses on first start. `data/` and `.env` are git-ignored and never leave the machine. A change on the server side needs a restart of `npm run dev`; migrations run at start-up (the last one is `042_product_kind`).
-- Without `GEMINI_API_KEY` in `.env` the app runs with its rule-based fallback; see `docs/ai-providers.md`.
+- The database is `data/business.db`, created and seeded with demo businesses on first start. `data/` and `.env` are git-ignored and never leave the machine. A change on the server side needs a restart of `npm run dev`; migrations run at start-up (the last one is `043_drop_personal_ai_keys`).
+- AI runs only on a model on the same computer. Without one the app uses its rule-based fallback; see `docs/ai-providers.md`.
 - The working copy on the first machine is CRLF. `src/lib/__tests__/__snapshots__/fix_homeAggregation_equivalence.test.ts.snap` rewrites itself on every test run; discard it, never commit it.
 
 ### The Windows test build
@@ -41,8 +41,11 @@ are on (`BERIS_SERVE_BUILT_CLIENT=1` instead of `NODE_ENV=production`), and it a
    no sidebar, tabs inside the island. Pro mode: sidebar and dense tables. A business with one user hides team-only
    screens. Mode, team shape and trade are display lenses; they never change permissions or posting.
 2. **The island** (`src/components/island/`): one figure and one main action per page, `Alt+N` runs the action.
-3. **AI accounts** (`docs/ai-providers.md`): each person can use their own Gemini, OpenAI, Claude or Grok key, or the
-   business's own local model. Keys are stored per user in `data/`.
+3. **Beris AI** (`docs/ai-providers.md`): one AI, on the business's own computer. Personal keys and the shared Gemini
+   key are gone. Beris finds the model server by itself, says in Settings what works and what is missing, scans the
+   hardware, recommends models from `scripts/beris-ai/model-tiers.json` and downloads them when the owner asks. The
+   setup script and the speech server are in `scripts/beris-ai/`; the exe unpacks them beside itself. Built against a
+   fake model server: no real model has answered yet.
 4. **Two audits and their fixes** (`docs/audits/`): 15 roles-and-permissions findings and 15 accounting-and-inventory
    findings, all fixed, each with tests. Migrations 027 to 041.
 5. **Trades** (`src/engine/trades.ts`, `src/components/trade/`): a business picks a trade in Settings; a trade is a preset
@@ -107,7 +110,7 @@ Smaller leftovers:
 - The old modules tab (`CommandModulesBrowser`) still toggles three modules by its own route.
 - The quick-create grid still says "new product" for a business that only sells services (the action itself opens the
   service form).
-- Command-centre intent refinement uses only the shared Gemini key. A dark flash on first load was seen once.
+- A dark flash on first load was seen once.
 - Existing data after the audit migrations: cheques re-deposited and corrected by hand could double; warehouses with
   negative stock refuse sales until counted; old drafts with incomplete cheques or missing lots cannot be confirmed.
 

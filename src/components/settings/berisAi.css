@@ -21,9 +21,8 @@
 .ai-source-row[aria-checked='true'] { background: color-mix(in srgb, var(--brand-primary) 8%, transparent); }
 .ai-source-row:disabled { cursor: default; opacity: 0.6; }
 .ai-source-row:focus-visible,
-.ai-vendor-option:focus-visible,
-.ai-account-btn:focus-visible,
-.ai-account-input:focus-visible {
+.ai-setting-btn:focus-visible,
+.ai-model-select:focus-visible {
   outline: 2px solid var(--brand-primary);
   outline-offset: -2px;
 }
@@ -45,25 +44,7 @@
 }
 .dark .ai-source-row[aria-checked='true'] .ai-source-mark { background: var(--brand-primary); color: #04130f; }
 
-.ai-vendor-option {
-  min-height: 44px;
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-hairline);
-  font-size: 0.8125rem;
-  color: var(--text-primary);
-  text-align: center;
-  cursor: pointer;
-  transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.ai-vendor-option:hover { background: var(--bg-surface-muted); }
-.ai-vendor-option[aria-checked='true'] {
-  border-color: var(--brand-primary);
-  background: color-mix(in srgb, var(--brand-primary) 10%, transparent);
-  font-weight: 600;
-}
-
-.ai-account-input {
+.ai-model-select {
   min-height: 44px;
   padding: 8px 12px;
   border-radius: var(--radius-sm);
@@ -71,11 +52,9 @@
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-size: 0.875rem;
-  caret-color: var(--brand-primary);
 }
-.ai-account-input::selection { background: color-mix(in srgb, var(--brand-primary) 28%, transparent); }
 
-.ai-account-btn {
+.ai-setting-btn {
   min-height: 44px;
   padding: 8px 14px;
   border-radius: var(--radius-sm);
@@ -86,23 +65,19 @@
   cursor: pointer;
   transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.ai-account-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--text-primary) 10%, transparent); }
-.ai-account-btn:disabled { cursor: default; opacity: 0.5; }
-.ai-account-btn-primary {
+.ai-setting-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--text-primary) 10%, transparent); }
+.ai-setting-btn:disabled { cursor: default; opacity: 0.5; }
+.ai-setting-btn-primary {
   background: color-mix(in srgb, var(--brand-primary) 82%, #000);
   color: #fff;
   font-weight: 600;
 }
-.ai-account-btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--brand-primary) 72%, #000); }
-.dark .ai-account-btn-primary { background: var(--brand-primary); color: #04130f; }
-.dark .ai-account-btn-primary:hover:not(:disabled) { background: var(--brand-primary-hover); }
-.ai-account-btn-danger { background: transparent; color: var(--status-danger); }
-.ai-account-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--status-danger) 10%, transparent); }
-.ai-account-error { color: var(--status-danger); }
+.ai-setting-btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--brand-primary) 72%, #000); }
+.dark .ai-setting-btn-primary { background: var(--brand-primary); color: #04130f; }
+.dark .ai-setting-btn-primary:hover:not(:disabled) { background: var(--brand-primary-hover); }
 
 @media (prefers-reduced-motion: reduce) {
   .ai-source-row,
   .ai-source-mark,
-  .ai-vendor-option,
-  .ai-account-btn { transition: none; }
+  .ai-setting-btn { transition: none; }
 }

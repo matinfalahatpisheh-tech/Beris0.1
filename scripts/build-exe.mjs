@@ -60,6 +60,10 @@ console.log('3/3 Making the executable…');
 const assets = Object.fromEntries(
   filesUnder(distDir).map((file) => [path.relative(root, file).split(path.sep).join('/'), file])
 );
+// The AI setup files, unpacked into a folder beside the exe so they can be run from there.
+for (const file of filesUnder(path.join(root, 'scripts', 'beris-ai')).filter((name) => !name.includes('__pycache__'))) {
+  assets[`beris-ai/${path.basename(file)}`] = file;
+}
 fs.writeFileSync(
   configPath,
   JSON.stringify(

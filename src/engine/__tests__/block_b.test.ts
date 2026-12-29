@@ -3,21 +3,13 @@ import express from 'express';
 import http from 'node:http';
 import { computeScaledDimensions, isHeicOrHeifFile, prepareUploadImageDataUrl } from '../../lib/imageUpload.ts';
 import { HttpJsonError, safeReadJson } from '../../lib/http.ts';
-import { describeVoiceError, pickSupportedAudioMimeType, startBrowserSpeechRecognition } from '../../lib/voiceInput.ts';
+import { describeVoiceError, pickSupportedAudioMimeType } from '../../lib/voiceInput.ts';
 import { apiErrorHandler, apiNotFoundHandler } from '../../../server/middleware/errorHandler.ts';
-import {
-  clearAiRuntimeCooldown,
-  formatGeminiErrorSummary,
-  getDefaultAiStatus,
-  recordAiFallback,
-  recordAiOnlineSuccess,
-} from '../../../server/ai/config.ts';
 import { formatNumberFa } from '../persian.ts';
 import { formatRial, formatToman, tomanToRial } from '../money.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  clearAiRuntimeCooldown();
 });
 
 describe('Block B1: Phone photo compression, 10MB 413 JSON handling & safeReadJson', () => {
@@ -166,41 +158,7 @@ describe('Block B1: Phone photo compression, 10MB 413 JSON handling & safeReadJs
   });
 });
 
-describe('Block B2: Honest Gemini runtime telemetry & fallback tracking', () => {
-  it('never reports online status when a request fell back to local rules', () => {
-    const prevKey = process.env.GEMINI_API_KEY;
-    process.env.GEMINI_API_KEY = 'test-key-for-unit';
-    try {
-      recordAiOnlineSuccess('gemini-4-hydrogen');
-      expect(getDefaultAiStatus('gemini').mode).toBe('online');
-      expect(getDefaultAiStatus('gemini').fallbackUsed).toBe(false);
-
-      recordAiFallback('gemini-4-hydrogen', new Error('429 Rate limit exceeded'));
-      const status = getDefaultAiStatus('gemini');
-      expect(status.mode).toBe('local');
-      expect(status.fallbackUsed).toBe(true);
-      expect(status.attemptedModel).toBe('gemini-4-hydrogen');
-      expect(status.reason).toContain('سقف مصرف');
-    } finally {
-      if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
-      else process.env.GEMINI_API_KEY = prevKey;
-    }
-  });
-
-  it('formats 429, 401/403, and 404 Gemini errors into understandable Persian explanations', () => {
-    expect(formatGeminiErrorSummary(new Error('HTTP 429 resource_exhausted'), 'gemini-4-hydrogen')).toMatchObject({
-      isRateLimit: true,
-    });
-    expect(formatGeminiErrorSummary(new Error('403 API key invalid'), 'gemini-4-hydrogen').persianReason).toContain(
-      'معتبر نیست'
-    );
-    expect(formatGeminiErrorSummary(new Error('404 model not found'), 'gemini-4-hydrogen').persianReason).toContain(
-      'در دسترس نیست'
-    );
-  });
-});
-
-describe('Block B3: Voice MIME negotiation, permission diagnostics & SpeechRecognition fallback', () => {
+describe('Block B3: Voice MIME negotiation, permission diagnostics', () => {
   it('selects the first browser-supported audio MIME type in preference order', () => {
     vi.stubGlobal('MediaRecorder', {
       isTypeSupported: (mime: string) => mime === 'audio/mp4',
@@ -217,53 +175,6 @@ describe('Block B3: Voice MIME negotiation, permission diagnostics & SpeechRecog
     expect(describeVoiceError({ name: 'NotAllowedError' }, 'fa')).toContain('اجازه دسترسی به میکروفون');
     expect(describeVoiceError({ name: 'NotFoundError' }, 'fa')).toContain('میکروفونی');
     expect(describeVoiceError({ error: 'no-speech' }, 'fa')).toContain('صدایی شنیده نشد');
-  });
-
-  it('uses fa-IR in browser SpeechRecognition fallback and forwards transcripts & errors', () => {
-    interface MockRecInstance {
-      lang: string;
-      onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-      onerror: (ev: { error?: string }) => void;
-    }
-    let createdInstance: MockRecInstance | null = null;
-
-    class MockSpeechRec {
-      lang = '';
-      interimResults = false;
-      maxAlternatives = 1;
-      continuous = false;
-      onresult: (ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void = () => {};
-      onerror: (ev: { error?: string }) => void = () => {};
-      onend = () => {};
-      start = vi.fn(() => {
-        createdInstance = this;
-      });
-      stop = vi.fn();
-    }
-
-    vi.stubGlobal('window', {
-      webkitSpeechRecognition: MockSpeechRec,
-    });
-
-    const onTranscript = vi.fn();
-    const onError = vi.fn();
-    const handle = startBrowserSpeechRecognition({
-      lang: 'fa',
-      onTranscript,
-      onError,
-    });
-
-    expect(handle).not.toBeNull();
-    const inst = createdInstance as MockRecInstance | null;
-    expect(inst?.lang).toBe('fa-IR');
-
-    inst?.onresult({
-      results: [[{ transcript: 'فروش ۵ کارتن دستکش به کلینیک نور' }]],
-    });
-    expect(onTranscript).toHaveBeenCalledWith('فروش ۵ کارتن دستکش به کلینیک نور');
-
-    inst?.onerror({ error: 'no-speech' });
-    expect(onError).toHaveBeenCalledWith(expect.stringContaining('صدایی شنیده نشد'));
   });
 });
 

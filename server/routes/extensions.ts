@@ -40,8 +40,7 @@ import {
   runBusinessAgent,
   scanBusinessAnomalies,
 } from '../ai/agent.ts';
-import { isGeminiConfigured } from '../ai/config.ts';
-import { aiSourcesFor, canSpeak, speakForOwner } from '../ai/sources.ts';
+import { localAiFor, noteAiFailure } from '../ai/sources.ts';
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { requirePermission, requireRole } from '../services/authorizationService.ts';
 import {
@@ -805,7 +804,7 @@ export function registerExtensionRoutes(app: Express): void {
         snapshot,
         session: { userId: s.userId, role: s.role },
         providerMode: providerMode === 'local' ? 'local' : undefined,
-        aiSources: aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }),
+        ai: providerMode === 'local' ? null : await localAiFor(db, s.businessId),
         lang: lang === 'en' ? 'en' : snapshot.business.settings.language ?? 'fa',
       });
       res.json({ agent: result });
@@ -1917,30 +1916,20 @@ export function registerExtensionRoutes(app: Express): void {
     }
   );
 
-  // 14. Audio Morning Briefing TTS (Gemini 3.8 Flash Lite TTS with graceful fallback signal)
+  // 14. Reads a text aloud on the local speech model
   app.post('/api/ai/tts', requireAuth, aiAgentLimiter, async (req: AuthenticatedRequest, res) => {
     const { text, lang } = req.body ?? {};
     if (!text || String(text).trim().length < 2) {
       res.status(400).json({ error: 'متنی برای خواندن ارسال نشده است.' });
       return;
     }
-    const session = req.session!;
-    const speechSources = aiSourcesFor(db, { businessId: session.businessId, userId: session.userId }).filter(canSpeak);
-    if (!isGeminiConfigured() && speechSources.length === 0) {
-      res.json({ fallbackToBrowser: true, reason: 'سرویس گفتار سرور در دسترس نیست' });
-      return;
-    }
     try {
-      const audioBase64 = await speakForOwner(String(text), lang === 'en' ? 'en' : 'fa', speechSources);
-      if (!audioBase64) {
-        res.json({ fallbackToBrowser: true });
-        return;
-      }
-      res.json({
-        audioDataUrl: `data:audio/wav;base64,${audioBase64}`,
-        provider: speechSources[0] ? `${speechSources[0].label}` : 'gemini-3.8-flash-lite-tts',
-      });
-    } catch {
+      const ai = await localAiFor(db, req.session!.businessId);
+      // The browser may still read it with a voice installed on the device.
+      const audioBase64 = ai?.transport.speak ? await ai.transport.speak(String(text).slice(0, 1500), lang === 'en' ? 'en' : 'fa') : null;
+      res.json(audioBase64 ? { audioDataUrl: `data:audio/wav;base64,${audioBase64}`, provider: ai!.label } : { fallbackToBrowser: true });
+    } catch (err) {
+      noteAiFailure(err);
       res.json({ fallbackToBrowser: true });
     }
   });

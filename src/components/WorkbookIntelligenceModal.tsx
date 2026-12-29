@@ -128,7 +128,6 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<WorkbookAnalysisResult | null>(null);
@@ -137,7 +136,6 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
     if (!selected) return;
     setError('');
     setResult(null);
-    setConsent(false);
     if (!/\.xlsx$/i.test(selected.name)) {
       setFile(null);
       setError(t('فعلاً فقط فایل Excel با پسوند XLSX پشتیبانی می‌شود؛ فایل XLS قدیمی را ابتدا به XLSX تبدیل کنید.', 'Only XLSX workbooks are supported. Convert legacy XLS files to XLSX first.'));
@@ -162,7 +160,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
   };
 
   const analyze = async () => {
-    if (!file || !token || isOffline || !consent || busy) return;
+    if (!file || !token || isOffline || busy) return;
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
@@ -181,7 +179,6 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
         body: {
           workbookDataUrl: workbookDataUrl.replace(/^data:application\/octet-stream;base64,/, 'data:' + XLSX_MIME + ';base64,'),
           sourceName: file.name,
-          confirmExternalAnalysis: true,
         },
       });
       if (controller.signal.aborted) return;
@@ -199,7 +196,6 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
 
   const reset = () => {
     setFile(null);
-    setConsent(false);
     setResult(null);
     setError('');
     if (inputRef.current) inputRef.current.value = '';
@@ -263,31 +259,21 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
             <GlassCard className="p-4 space-y-3">
               <div className="flex items-center gap-2">
                 <LockKeyhole className="w-4 h-4 text-[var(--brand-primary)]" />
-                <h3 className="text-sm font-bold">{t('حریم خصوصی و ارسال به Gemini', 'Privacy and Gemini processing')}</h3>
+                <h3 className="text-sm font-bold">{t('فایل کجا بررسی می‌شود؟', 'Where is the file read?')}</h3>
               </div>
               <p className="text-xs text-[var(--text-secondary)] leading-6">
-                {t('فایل اصلی در بریس ذخیره نمی‌شود. فقط ساختار شیت‌ها، عنوان ستون‌ها، فرمول‌ها و چند نمونه‌ی محدود برای تفسیر به Gemini ارسال می‌شود. نام‌های مشتری و تأمین‌کننده در ستون‌های شناسایی‌شده و شماره تماس، ایمیل، شبا و شناسه‌ها تا حد امکان پیش از ارسال ماسک می‌شوند. با این حال، قبل از تأیید مطمئن شو فایل حاوی رمز، کلید دسترسی یا داده‌ای نیست که اجازه ارسال آن را نداری.', 'The original workbook is not stored in Beris. Only sheet structure, headers, formulas, and limited samples are sent to Gemini. Detected customer/supplier names and phone, email, IBAN, and ID values are masked locally where recognized. Before proceeding, make sure the workbook contains no passwords, access keys, or data you are not authorized to send.')}
+                {t('فایل روی رایانهٔ خود کسب‌وکار و با هوش مصنوعی بریس بررسی می‌شود و به سرویس بیرونی فرستاده نمی‌شود. فایل اصلی ذخیره نمی‌شود؛ فقط ساختار شیت‌ها و چند نمونهٔ پوشانده‌شده برای توضیح به مدل داده می‌شود.', 'The file is read on the business’s own computer by Beris AI and is not sent to an outside service. The original is not stored; the model only gets the sheet structure and a few masked samples.')}
               </p>
-              <label className="flex items-start gap-2.5 text-xs leading-6 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={consent}
-                  onChange={(event) => setConsent(event.target.checked)}
-                  disabled={busy || isOffline}
-                  className="mt-1 accent-[var(--brand-primary)]"
-                />
-                <span>{t('تأیید می‌کنم نمونه‌های محدود و ماسک‌شده برای تحلیل ساختار فایل به Gemini ارسال شوند.', 'I approve sending limited, locally masked workbook samples to Gemini for structural analysis.')}</span>
-              </label>
             </GlassCard>
             {isOffline && (
-              <p className="text-xs text-[var(--status-warning)]">{t('برای تحلیل هوشمند فایل Excel باید آنلاین باشید.', 'Workbook AI analysis requires an online connection.')}</p>
+              <p className="text-xs text-[var(--status-warning)]">{t('برای تحلیل فایل باید به سرور بریس وصل باشید.', 'Analysing a file needs the Beris server.')}</p>
             )}
             {!token && <p className="text-xs text-[var(--status-warning)]">{t('ابتدا وارد حساب کاربری شوید.', 'Sign in first.')}</p>}
             {error && <p role="alert" className="text-xs text-[var(--status-danger)] bg-[var(--status-danger)]/10 rounded-xl p-3">{error}</p>}
             <button
               type="button"
               onClick={() => void analyze()}
-              disabled={!file || !token || isOffline || !consent || busy}
+              disabled={!file || !token || isOffline || busy}
               className="min-h-[46px] w-full rounded-xl bg-[var(--brand-primary)] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-45"
             >
               {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}

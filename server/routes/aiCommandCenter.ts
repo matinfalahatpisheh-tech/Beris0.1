@@ -8,6 +8,7 @@ import {
   persistFailedExecutionMetric,
   planAiCommand,
 } from '../ai/commandCenter/commandEngine.ts';
+import { localAiFor } from '../ai/sources.ts';
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { db } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
@@ -56,7 +57,8 @@ export function registerAiCommandCenterRoutes(app: Express): void {
         {
           commandText: commandText.slice(0, 1200),
           uiContext: uiContext && typeof uiContext === 'object' ? uiContext : undefined,
-          providerMode: providerMode === 'local' ? 'local' : providerMode === 'gemini' ? 'gemini' : undefined,
+          providerMode: providerMode === 'local' ? 'local' : undefined,
+          ai: providerMode === 'local' ? null : await localAiFor(db, s.businessId),
         }
       );
       res.json(result);

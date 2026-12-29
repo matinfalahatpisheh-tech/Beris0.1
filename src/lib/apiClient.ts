@@ -28,14 +28,13 @@ export const createIdempotencyKey = createClientIdempotencyKey;
 /** Default network timeout for JSON API calls (ms). */
 export const DEFAULT_API_TIMEOUT_MS = 30_000;
 
-/**
- * Timeout for endpoints that legitimately take long: AI calls (the server allows a model up to
- * 90 s plus a fallback), bulk imports and backups. Must stay above the server-side deadlines.
- */
+/** Timeout for bulk imports and backups. Must stay above the server-side deadlines. */
 export const SLOW_API_TIMEOUT_MS = 150_000;
 
+/** The model runs on the business's own computer and may take minutes over a document (the server allows 280 s). */
+export const AI_API_TIMEOUT_MS = 300_000;
+
 const SLOW_API_PATH_PREFIXES = [
-  '/api/ai/',
   '/api/onboarding/import',
   '/api/backup',
   '/api/enterprise/treasury/statements',
@@ -43,6 +42,7 @@ const SLOW_API_PATH_PREFIXES = [
 
 export function defaultApiTimeoutFor(url: string): number {
   const path = url.replace(/^https?:\/\/[^/]+/i, '');
+  if (path.startsWith('/api/ai/')) return AI_API_TIMEOUT_MS;
   return SLOW_API_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))
     ? SLOW_API_TIMEOUT_MS
     : DEFAULT_API_TIMEOUT_MS;

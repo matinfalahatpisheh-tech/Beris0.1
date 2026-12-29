@@ -19,7 +19,7 @@ function makeProps(overrides: Record<string, unknown> = {}) {
     onQuestionConsumed: vi.fn(),
     token: 'test-token',
     businessId: 'biz_1',
-    aiProviderMode: 'gemini' as const,
+    aiProviderMode: 'beris' as const,
     lang: 'fa' as const,
     activeWorkspace: 'business_space',
     activeSubTab: 'sales',
