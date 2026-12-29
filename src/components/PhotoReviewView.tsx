@@ -62,7 +62,6 @@ export function PhotoReviewView({
   const [editedPartyId, setEditedPartyId] = useState<string>('');
   const [editedIssueDateIso, setEditedIssueDateIso] = useState<string>('');
   const [editedLines, setEditedLines] = useState<OcrReviewItem['lines']>([]);
-  const [verifiedConfident, setVerifiedConfident] = useState<boolean>(false);
   const [manualVerifiedMap, setManualVerifiedMap] = useState<Record<string, string[]>>({});
   const [handoffPodId, setHandoffPodId] = useState<string>('');
   const [handoffUserId, setHandoffUserId] = useState<string>('');
@@ -133,7 +132,6 @@ export function PhotoReviewView({
     );
     setEditedIssueDateIso(item.issueDateIso || '');
     setEditedLines(item.lines.map((line) => ({ ...line })));
-    setVerifiedConfident(false);
     setFocusedFieldKey(null);
     setResolveError(null);
   };
@@ -359,18 +357,10 @@ export function PhotoReviewView({
                   {toPersianDigits(reviewCount)} مورد برای بررسی از {toPersianDigits(totalFields)} فیلد
                 </p>
               </div>
-              {activeItem.status === 'pending' && (
-                <button
-                  type="button"
-                  onClick={() => setVerifiedConfident(true)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-                    verifiedConfident
-                      ? 'bg-[var(--status-success)] text-white border-[var(--status-success)]'
-                      : 'border-[var(--brand-primary)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary-soft)]'
-                  }`}
-                >
-                  {verifiedConfident ? 'موارد مطمئن تأیید شدند ✓' : 'تأیید همه‌ی موارد مطمئن'}
-                </button>
+              {activeItem.status === 'pending' && totalFields > reviewCount && (
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {toPersianDigits(totalFields - reviewCount)} فیلد با اطمینان خوانده شده و تأیید جداگانه نمی‌خواهد.
+                </p>
               )}
             </div>
 
@@ -503,7 +493,7 @@ export function PhotoReviewView({
                     className={`p-3 rounded-xl border transition-colors ${
                       isFocused
                         ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)]/25'
-                        : needsReview && !verifiedConfident
+                        : needsReview
                           ? 'border-[var(--status-warning)] bg-[var(--brand-gold-soft)]/50'
                           : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)]/50'
                     } space-y-2`}

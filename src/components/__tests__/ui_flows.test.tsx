@@ -388,9 +388,6 @@ describe('Beris critical UI flows (draft -> confirm -> undo & source trace)', ()
 
     expect(screen.getByText(/۱ مورد برای بررسی از ۲ فیلد/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'تأیید همه‌ی موارد مطمئن' }));
-    expect(screen.getByRole('button', { name: 'موارد مطمئن تأیید شدند ✓' })).toBeTruthy();
-
     const confirmBtn = screen.getByRole('button', { name: 'تأیید و ثبت فاکتور' });
     expect(confirmBtn.hasAttribute('disabled')).toBe(true);
 

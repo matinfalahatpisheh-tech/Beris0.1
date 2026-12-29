@@ -889,7 +889,9 @@ describe('Spatial Future OS UX Components', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'بررسی و تأیید همین مورد' }));
+    fireEvent.click(screen.getByRole('button', { name: 'نام، تاریخ و جمع را دیدم و تأیید می‌کنم' }));
+    // The words name exactly the fields that are confirmed.
+    expect(onVerifyOcrFields).toHaveBeenCalledWith(expect.any(String), ['partyName', 'issueDateIso', 'totalAmountRial']);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('خطای موقت در ثبت تأیید');
   });

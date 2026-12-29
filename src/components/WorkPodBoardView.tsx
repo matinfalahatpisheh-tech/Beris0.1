@@ -304,7 +304,7 @@ export function WorkPodBoardView({
                     }}
                     className="min-h-[44px] px-4 rounded-full bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-xs font-semibold cursor-pointer"
                   >
-                    بررسی و تأیید همین مورد
+                    نام، تاریخ و جمع را دیدم و تأیید می‌کنم
                   </button>
                 )}
 
