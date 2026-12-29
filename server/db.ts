@@ -1542,6 +1542,15 @@ export function getWorkspaceSnapshot(
     createdAt: r.created_at,
   }));
 
+  const settledByInvoice = new Map(
+    (
+      prepareCached(
+        db,
+        `SELECT invoice_id, SUM(allocated_amount_rial) AS total FROM settlement_allocations
+         WHERE business_id = ? AND status = 'active' GROUP BY invoice_id`
+      ).all(businessId) as Array<{ invoice_id: string; total: number }>
+    ).map((r) => [r.invoice_id, Number(r.total)])
+  );
   const invoices = (
     prepareCached(db, 'SELECT data_json, version, doc_kind FROM invoices WHERE business_id = ? ORDER BY issue_date_iso DESC, created_at DESC')
       .all(businessId) as Array<{ data_json: string; version?: number; doc_kind?: InvoiceRecord['docKind'] }>
@@ -1549,6 +1558,8 @@ export function getWorkspaceSnapshot(
     const parsed = JSON.parse(r.data_json) as InvoiceRecord;
     parsed.version = r.version ?? parsed.version ?? 1;
     parsed.docKind = parsed.docKind ?? r.doc_kind ?? 'invoice';
+    const settledRial = settledByInvoice.get(parsed.id) ?? 0;
+    if (settledRial > 0) parsed.openBalanceRial = Math.max(0, parsed.remainingCreditRial - settledRial);
     return parsed;
   });
 
@@ -1570,6 +1581,7 @@ export function getWorkspaceSnapshot(
       endorsed_to_party_id: string | null;
       endorsed_to_party_name: string | null;
       invoice_id: string | null;
+      settlement_payment_id: string | null;
       notes: string;
       version?: number;
       created_at: string;
@@ -1591,6 +1603,7 @@ export function getWorkspaceSnapshot(
     endorsedToPartyId: r.endorsed_to_party_id ?? undefined,
     endorsedToPartyName: r.endorsed_to_party_name ?? undefined,
     invoiceId: r.invoice_id ?? undefined,
+    settlementPaymentId: r.settlement_payment_id ?? undefined,
     notes: r.notes,
     version: r.version ?? 1,
     createdAt: r.created_at,
@@ -1624,6 +1637,24 @@ export function getWorkspaceSnapshot(
     createdAt: r.created_at,
   }));
 
+  // Entries posted for a party that was merged later are read as entries of the remaining party.
+  const mergedParties = new Map(
+    (
+      prepareCached(db, 'SELECT merged_party_id, primary_party_id FROM party_merges WHERE business_id = ?').all(businessId) as Array<{
+        merged_party_id: string;
+        primary_party_id: string;
+      }>
+    ).map((r) => [r.merged_party_id, r.primary_party_id])
+  );
+  const parseJournalLines = (json: string): JournalEntry['lines'] => {
+    const lines = JSON.parse(json) as JournalEntry['lines'];
+    if (mergedParties.size === 0) return lines;
+    return lines.map((l) => {
+      const primary = l.partyId ? mergedParties.get(l.partyId) : undefined;
+      return primary ? { ...l, partyId: primary } : l;
+    });
+  };
+
   const journalEntries = (
     prepareCached(db, 'SELECT * FROM journal_entries WHERE business_id = ? ORDER BY date_iso DESC, created_at DESC')
       .all(businessId) as Array<{
@@ -1646,7 +1677,7 @@ export function getWorkspaceSnapshot(
     referenceType: r.reference_type,
     referenceId: r.reference_id,
     description: r.description,
-    lines: JSON.parse(r.lines_json),
+    lines: parseJournalLines(r.lines_json),
     createdBy: r.created_by,
     createdAt: r.created_at,
     isReversal: r.is_reversal === 1,

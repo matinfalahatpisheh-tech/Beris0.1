@@ -16,6 +16,7 @@ import {
   computeCashFlowForecast,
   computeLiquiditySummary,
   computeProfitAndLoss,
+  invoiceOpenBalanceRial,
 } from '../engine/accounting.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, rialToToman } from '../engine/money.ts';
@@ -84,7 +85,7 @@ export function InvoicesListView({
     for (const inv of workspace.invoices) {
       if (inv.status === 'confirmed' && (mode === 'sales' ? inv.type === 'sale' : inv.type === 'purchase')) {
         amount += inv.grandTotalRial;
-        remaining += inv.remainingCreditRial;
+        remaining += invoiceOpenBalanceRial(inv);
       }
     }
     return { totalAmount: amount, totalRemaining: remaining };
@@ -268,10 +269,12 @@ export function InvoicesListView({
                           ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                           : inv.status === 'draft'
                             ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                            : 'bg-red-500/12 text-red-700 dark:text-red-300'
+                            : inv.status === 'converted'
+                              ? 'bg-black/5 dark:bg-white/10 text-[var(--text-secondary)]'
+                              : 'bg-red-500/12 text-red-700 dark:text-red-300'
                       }`}
                     >
-                      {inv.status === 'confirmed' ? 'ثبت قطعی' : inv.status === 'draft' ? 'پیش‌نویس' : 'برگردان شده'}
+                      {inv.status === 'confirmed' ? 'ثبت قطعی' : inv.status === 'draft' ? 'پیش‌نویس' : inv.status === 'converted' ? 'تبدیل‌شده به فاکتور' : 'برگردان شده'}
                     </span>
                     {(inv.type === 'sale_return' || inv.type === 'purchase_return') && (
                       <span className="text-[11px] px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/10">
@@ -304,7 +307,7 @@ export function InvoicesListView({
                   <div className="text-left tabular-nums">
                     <div className="text-base font-bold">{formatToman(inv.grandTotalRial)}</div>
                     <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1 justify-end">
-                      <span>مانده: {formatToman(inv.remainingCreditRial)}</span>
+                      <span>مانده: {formatToman(invoiceOpenBalanceRial(inv))}</span>
                       <SourceTraceButton trace={inv.trace} onInspect={onInspectTrace} />
                     </div>
                   </div>

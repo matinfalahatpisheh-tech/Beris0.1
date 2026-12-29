@@ -301,7 +301,7 @@ describe('Enterprise OS Transformation — Integrity & End-to-End Scenarios', ()
       instruments: [
         { kind: 'cash', amountRial: 400_000 },
         { kind: 'bank_transfer', amountRial: 600_000, referenceNumber: 'TRX-99' },
-        { kind: 'cheque', amountRial: 300_000, sayadId: '1234567890123456' },
+        { kind: 'cheque', amountRial: 300_000, sayadId: '1234567890123456', serialNumber: '778', bankName: 'ملت', dueDateIso: '2027-01-20' },
       ],
       allocations: [
         { invoiceId: 'inv_c1', amountRial: 700_000 },

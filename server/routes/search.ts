@@ -204,7 +204,7 @@ export function executeScopedGlobalSearch(
     for (const inv of snapshot.invoices) {
       if (enough()) break;
       const isOrder =
-        inv.status === 'draft' || inv.docKind === 'order' || inv.docKind === 'proforma';
+        inv.status !== 'converted' && (inv.status === 'draft' || inv.docKind === 'order' || inv.docKind === 'proforma');
       const cat: SearchCategory = isOrder ? 'orders' : 'invoices';
       if (!shouldInclude(cat)) continue;
 

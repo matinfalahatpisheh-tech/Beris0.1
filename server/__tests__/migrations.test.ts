@@ -39,6 +39,27 @@ describe('runMigrations', () => {
     expect(() => db.exec('BEGIN; COMMIT;')).not.toThrow();
   });
 
+  it('puts the shifted columns of invoices converted by an older version back in place', () => {
+    const db = new DatabaseSync(':memory:');
+    runMigrations(db);
+    db.prepare("DELETE FROM schema_migrations WHERE name = '027_repair_shifted_converted_invoices'").run();
+    const doc = JSON.stringify({
+      id: 'inv_c', businessId: 'b1', number: 'F-1', type: 'sale', status: 'confirmed', convertedFromId: 'inv_q',
+      partyId: 'p1', partyName: 'P', issueDateIso: '2026-12-01', dueDateIso: '2026-12-02',
+      createdBy: 'u1', createdAt: 't1', confirmedAt: 't1', updatedAt: 't1',
+    });
+    db.prepare(
+      `INSERT INTO invoices (id, business_id, number, type, status, party_id, party_name, issue_date_iso, due_date_iso, data_json, created_by, created_at, confirmed_at, doc_kind)
+       VALUES ('inv_c', 'b1', 'F-1', 'sale', 'p1', 'P', '2026-12-01', '2026-12-02', ?, 'u1', 't1', 't1', 't1', 'invoice')`
+    ).run(doc);
+    expect(runMigrations(db)).toEqual(['027_repair_shifted_converted_invoices']);
+    expect(db.prepare('SELECT status, party_id, party_name, issue_date_iso, due_date_iso, data_json, created_by, created_at FROM invoices').get()).toEqual({
+      status: 'confirmed', party_id: 'p1', party_name: 'P', issue_date_iso: '2026-12-01', due_date_iso: '2026-12-02',
+      data_json: doc, created_by: 'u1', created_at: 't1',
+    });
+    expect((db.prepare('SELECT COUNT(*) AS c FROM audit_logs').get() as { c: number }).c).toBe(1);
+  });
+
   it('creates document_sequences and uses indexes for tenant queries', () => {
     const db = new DatabaseSync(':memory:');
     runMigrations(db);

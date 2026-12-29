@@ -262,7 +262,8 @@ export interface InstitutionalContract {
 
 export type InvoiceType = 'sale' | 'purchase' | 'sale_return' | 'purchase_return';
 export type DocKind = 'invoice' | 'quote' | 'proforma' | 'order';
-export type InvoiceStatus = 'draft' | 'confirmed' | 'reversed';
+/** `converted`: a quote, proforma or order that has become an invoice; it is closed and never posted itself. */
+export type InvoiceStatus = 'draft' | 'confirmed' | 'reversed' | 'converted';
 export type PaymentType = 'cash' | 'bank' | 'credit' | 'check' | 'mixed';
 
 export interface InvoiceLineInput {
@@ -274,6 +275,9 @@ export interface InvoiceLineInput {
   discountRial?: number; // integer Rial
   variantLabel?: string;
   preferredBatchId?: string;
+  /** Lot and expiry of batch-tracked goods that come in (purchase, sale return). */
+  lotNumber?: string;
+  expiryDateIso?: string;
 }
 
 export interface ComputedInvoiceLine extends InvoiceLineInput {
@@ -342,14 +346,26 @@ export interface InvoiceRecord extends ComputedInvoice {
   type: InvoiceType;
   docKind?: DocKind;
   convertedFromId?: string;
+  /** Set on a quote, proforma or order once it has become an invoice. */
+  convertedToInvoiceId?: string;
   salesOrderId?: string;
   warehouseId?: string;
   batchAllocations?: BatchAllocationRecord[];
   costAllocations?: CostAllocationRecord[];
   cogsTotalRial?: number;
   valuationMethod?: InventoryValuationMethod;
+  /** Cheque given for `paidCheckRial`; becomes a cheque record when the invoice is posted. */
+  cheque?: ChequeDetails;
   /** OCR purchase bill: GRN owns stock quantity and valuation layers. */
   inventoryReceiptManaged?: boolean;
+  /** The sale a sale return takes goods back from. */
+  originalInvoiceId?: string;
+  /** Cost of the goods a purchase return took out of stock; its price may differ. */
+  stockCostRial?: number;
+  /** The goods receipt this purchase invoice was made from. */
+  goodsReceiptId?: string;
+  /** What is still unpaid after settlements; the server sets it when a settlement was allocated to the invoice. */
+  openBalanceRial?: number;
   status: InvoiceStatus;
   partyId: string;
   partyName: string;
@@ -366,7 +382,15 @@ export interface InvoiceRecord extends ComputedInvoice {
 }
 
 export type CheckDirection = 'receivable' | 'payable';
-export type CheckStatus = 'in_flow' | 'deposited' | 'cleared' | 'bounced' | 'endorsed';
+/** `cancelled`: the invoice or payment the cheque belonged to was reversed. */
+export type CheckStatus = 'in_flow' | 'deposited' | 'cleared' | 'bounced' | 'endorsed' | 'cancelled';
+
+export interface ChequeDetails {
+  sayadId: string;
+  serialNumber: string;
+  bankName: string;
+  dueDateIso: string;
+}
 
 export interface CheckRecord {
   id: string;
@@ -384,6 +408,7 @@ export interface CheckRecord {
   endorsedToPartyId?: string;
   endorsedToPartyName?: string;
   invoiceId?: string;
+  settlementPaymentId?: string;
   notes?: string;
   version?: number;
   createdAt: string;
@@ -413,10 +438,12 @@ export type AccountCode =
   | '2100' // حساب‌های پرداختنی
   | '2120' // اسناد پرداختنی (چک‌های صادرشده)
   | '2200' // مالیات بر ارزش افزوده فروش
+  | '3100' // سرمایه و مانده افتتاحیه
   | '4100' // درآمد فروش
   | '4110' // تخفیفات و برگشت از فروش
   | '5100' // بهای خرید کالا (دوره‌ای/قدیمی)
   | '5200' // بهای تمام‌شده کالای فروش‌رفته (COGS)
+  | '5300' // کسری و اضافی انبار
   | '6100'; // هزینه‌های عملیاتی
 
 export interface JournalLine {
@@ -431,7 +458,7 @@ export interface JournalEntry {
   id: string;
   businessId: string;
   dateIso: string;
-  referenceType: 'invoice' | 'check' | 'expense' | 'reversal' | 'opening';
+  referenceType: 'invoice' | 'check' | 'expense' | 'reversal' | 'opening' | 'inventory';
   referenceId: string;
   description: string;
   lines: JournalLine[];
@@ -614,6 +641,8 @@ export interface ProfitAndLossSummary {
   purchasesRial: number;
   grossProfitRial?: number;
   expensesRial: number;
+  /** Stock shortage (positive) or surplus (negative) posted to 5300; absent when there is none. */
+  inventoryVarianceRial?: number;
   operatingProfitRial: number;
   trace: SourceTrace;
 }
@@ -637,6 +666,9 @@ export interface BalanceSheetSummary {
   };
   equity: {
     retainedOperatingEarningsRial: number;
+    /** Balance of 3100; absent when nothing was posted to it. */
+    openingEquityRial?: number;
+    /** What no account explains. Zero in a healthy ledger; `balanced` is false otherwise. */
     openingAndCapitalImbalanceRial: number;
     totalEquityRial: number;
   };

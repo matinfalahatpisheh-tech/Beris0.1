@@ -48,7 +48,7 @@ export function OperationsStockAndMatchPanel({
 
   const purchasePipeline = useMemo(() => {
     const orders = workspace.invoices.filter(
-      (i) => i.type === 'purchase' && i.status !== 'reversed' && i.docKind === 'order'
+      (i) => i.type === 'purchase' && i.status !== 'reversed' && i.status !== 'converted' && i.docKind === 'order'
     ).length;
     const awaitingReceipt = workspace.invoices.filter(
       (i) => i.type === 'purchase' && i.status === 'draft' && i.docKind !== 'order'

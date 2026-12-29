@@ -7,6 +7,7 @@ import { toAsciiDigits, toPersianDigits } from '../engine/persian.ts';
 import type { AccountCode } from '../engine/types.ts';
 import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
+import { LedgerGapNotice } from './LedgerGapNotice.tsx';
 
 interface AccountantViewProps {
   workspace: WorkspaceSnapshot;
@@ -329,6 +330,8 @@ export function AccountantView({
           </button>
         )}
       </div>
+
+      <LedgerGapNotice token={token} />
 
       {/* Manual Journal Composer */}
       {showManualForm && onCreateManualJournal && (

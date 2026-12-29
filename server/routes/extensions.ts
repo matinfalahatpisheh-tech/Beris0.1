@@ -54,6 +54,15 @@ import type { EffectivePermissionContext } from '../../src/engine/authorization.
 import { appendAuditLog, db, getBusinessById, insertAuditLogRow } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
 import { repairPlaceholderWarehousePolicies } from '../policyRepair.ts';
+import { findChequePaymentsWithoutCheque, registerMissingChequeTx } from '../services/checkLedgerService.ts';
+import { addToBatchTx, assignExistingStockToBatchTx, takeFromBatchesTx, warehouseStockQty } from '../services/batchStockService.ts';
+import {
+  adjustStockTx,
+  computeInventoryLedgerPosition,
+  moveLayersTx,
+  postInventoryLedgerCorrectionTx,
+  postStockValueJournalTx,
+} from '../services/inventoryAdjustmentService.ts';
 import { convertDocumentToInvoiceTx, HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import { executeIdempotentMutation, runInTransaction } from '../services/transaction.ts';
 import { recordAutomationMissionTx } from '../services/workCenterService.ts';
@@ -118,29 +127,8 @@ function listBusinessWarehouses(database: DatabaseSync, businessId: string): Arr
   ).map((w) => ({ id: w.id, isDefault: w.is_default === 1 }));
 }
 
-/**
- * Stock of one product in one warehouse, from the movement ledger (same meaning as
- * computeWarehouseStockMap). Stock that is not explained by any movement (legacy / opening stock
- * kept only in products.stock_qty) is attributed to the default warehouse.
- */
-export function warehouseStockQty(
-  database: DatabaseSync,
-  businessId: string,
-  productId: string,
-  warehouseId: string,
-  defaultWarehouseId: string,
-  productStockQty: number
-): number {
-  const row = database
-    .prepare(
-      `SELECT COALESCE(SUM(qty_delta), 0) AS total,
-              COALESCE(SUM(CASE WHEN warehouse_id = ? THEN qty_delta ELSE 0 END), 0) AS wh
-       FROM inventory_movements WHERE business_id = ? AND product_id = ?`
-    )
-    .get(warehouseId, businessId, productId) as { total: number; wh: number };
-  const residual = warehouseId === defaultWarehouseId ? productStockQty - row.total : 0;
-  return row.wh + residual;
-}
+// Kept importable from here: older callers take it from this module.
+export { warehouseStockQty };
 
 /**
  * The warehouse a manual stock correction applies to. A person limited to some warehouses must stay inside
@@ -194,9 +182,9 @@ export function transferStockTx(
   const notes = input.notes ?? '';
   return runInTransaction(database, () => {
     const prod = database
-      .prepare('SELECT id, name, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
+      .prepare('SELECT id, name, stock_qty, cost_price_rial, track_batches FROM products WHERE id = ? AND business_id = ?')
       .get(productId, actor.businessId) as
-      | { id: string; name: string; stock_qty: number; cost_price_rial: number }
+      | { id: string; name: string; stock_qty: number; cost_price_rial: number; track_batches: number }
       | undefined;
     if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
 
@@ -213,6 +201,29 @@ export function transferStockTx(
 
     const nowIso = new Date().toISOString();
     const refId = `trf_${crypto.randomUUID()}`;
+    if (prod.track_batches === 1) {
+      const moves = takeFromBatchesTx(database, {
+        businessId: actor.businessId,
+        productId: prod.id,
+        productName: prod.name,
+        warehouseId: fromWarehouseId,
+        qty,
+      });
+      for (const m of moves) {
+        addToBatchTx(database, {
+          businessId: actor.businessId,
+          productId: prod.id,
+          warehouseId: toWarehouseId,
+          lotNumber: m.lotNumber,
+          expiryDateIso: m.expiryDateIso,
+          mfgDateIso: m.row.mfg_date_iso,
+          qty: m.qty,
+          unitCostRial: m.row.cost_price_rial,
+          supplierId: m.row.supplier_id,
+        });
+      }
+    }
+    moveLayersTx(database, actor, { productId: prod.id, fromWarehouseId, toWarehouseId, qty, sourceId: refId });
     const insertMov = database.prepare(
       `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
        VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 'transfer', ?, ?, ?, ?)`
@@ -243,27 +254,6 @@ export function transferStockTx(
       actor.userId,
       nowIso
     );
-
-    const srcBatches = database
-      .prepare(
-        "SELECT id, qty_on_hand FROM product_batches WHERE business_id = ? AND product_id = ? AND warehouse_id = ? AND recall_status = 'active' AND qty_on_hand > 0 ORDER BY expiry_date_iso ASC"
-      )
-      .all(actor.businessId, prod.id, fromWarehouseId) as Array<{ id: string; qty_on_hand: number }>;
-    let rem = qty;
-    for (const b of srcBatches) {
-      if (rem <= 0) break;
-      const move = Math.min(rem, b.qty_on_hand);
-      if (move === b.qty_on_hand) {
-        database
-          .prepare('UPDATE product_batches SET warehouse_id = ? WHERE id = ? AND business_id = ?')
-          .run(toWarehouseId, b.id, actor.businessId);
-      } else {
-        database
-          .prepare('UPDATE product_batches SET qty_on_hand = qty_on_hand - ? WHERE id = ? AND business_id = ?')
-          .run(move, b.id, actor.businessId);
-      }
-      rem -= move;
-    }
 
     insertAuditLogRow(database, {
       businessId: actor.businessId,
@@ -310,6 +300,15 @@ export function recallBatchTx(
     database
       .prepare('UPDATE product_batches SET recall_status = ?, recall_notes = ? WHERE id = ? AND business_id = ?')
       .run(nextStatus, reason, row.id, actor.businessId);
+    if (nextStatus !== 'active') {
+      // The same lot may lie in several warehouses. Making it sellable again is decided per batch.
+      database
+        .prepare(
+          `UPDATE product_batches SET recall_status = ?, recall_notes = ?
+           WHERE business_id = ? AND product_id = ? AND lot_number = ? AND recall_status = 'active'`
+        )
+        .run(nextStatus, reason, actor.businessId, row.product_id, row.lot_number);
+    }
 
     const batch: ProductBatch = {
       id: row.id,
@@ -385,7 +384,6 @@ export function stocktakeTx(
     const auth = assertActorPermission(database, actor, 'inventory.adjustment.create', { warehouseId: targetWhId });
     let correctedValueRial = 0;
 
-    const nowIso = new Date().toISOString();
     const stocktakeId = `stk_${crypto.randomUUID()}`;
     const updatedItems: Array<{ productId: string; name: string; oldQty: number; countedQty: number; delta: number }> = [];
     for (const { productId, countedQty } of rows) {
@@ -403,32 +401,16 @@ export function stocktakeTx(
       const delta = countedQty - oldQty;
       correctedValueRial += Math.abs(delta) * prod.cost_price_rial;
       if (delta !== 0) {
-        if (multiWarehouse) {
-          database
-            .prepare('UPDATE products SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ? AND business_id = ?')
-            .run(delta, nowIso, prod.id, actor.businessId);
-        } else {
-          database
-            .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?')
-            .run(countedQty, nowIso, prod.id, actor.businessId);
-        }
-        database
-          .prepare(
-            `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
-             VALUES (?, ?, ?, ?, NULL, 'stocktake', ?, ?, 'stocktake', ?, ?, ?, ?)`
-          )
-          .run(
-            `mov_stk_${crypto.randomUUID()}`,
-            actor.businessId,
-            prod.id,
-            targetWhId,
-            delta,
-            prod.cost_price_rial,
-            stocktakeId,
-            `${input.notes.trim()} (از ${oldQty} به ${countedQty})`,
-            actor.userId,
-            nowIso
-          );
+        adjustStockTx(database, actor, {
+          productId: prod.id,
+          warehouseId: targetWhId,
+          delta,
+          movementType: 'stocktake',
+          referenceType: 'stocktake',
+          referenceId: stocktakeId,
+          notes: `${input.notes.trim()} (از ${oldQty} به ${countedQty})`,
+          allowOtherWarehouses: !multiWarehouse,
+        });
       }
       updatedItems.push({ productId: prod.id, name: prod.name, oldQty, countedQty, delta });
     }
@@ -522,6 +504,25 @@ export function createManualJournalTx(
   });
 }
 
+/** Every table column (besides invoices and journals) that points at a party, with its copy of the name. */
+const PARTY_REFERENCES: ReadonlyArray<readonly [table: string, idColumn: string, nameColumn?: string]> = [
+  ['checks', 'party_id', 'party_name'],
+  ['checks', 'endorsed_to_party_id', 'endorsed_to_party_name'],
+  ['messages', 'party_id'],
+  ['institutional_contracts', 'party_id', 'party_name'],
+  ['payment_promises', 'party_id', 'party_name'],
+  ['party_activities', 'party_id'],
+  ['settlement_payments', 'party_id', 'party_name'],
+  ['sales_orders', 'party_id', 'party_name'],
+  ['delivery_orders', 'party_id', 'party_name'],
+  ['support_tickets', 'party_id', 'party_name'],
+  ['customer_returns', 'party_id', 'party_name'],
+  ['product_batches', 'supplier_id'],
+  ['product_suppliers', 'supplier_id', 'supplier_name'],
+  ['purchase_orders', 'supplier_id', 'supplier_name'],
+  ['goods_receipt_notes', 'supplier_id', 'supplier_name'],
+];
+
 export function mergePartiesTx(
   database: DatabaseSync,
   actor: Actor,
@@ -544,40 +545,27 @@ export function mergePartiesTx(
       updateInvoice.run(primary.id, primary.name, JSON.stringify(inv), nowIso, r.id, actor.businessId);
     }
 
+    for (const [table, idColumn, nameColumn] of PARTY_REFERENCES) {
+      database
+        .prepare(
+          `UPDATE ${table} SET ${idColumn} = ?${nameColumn ? `, ${nameColumn} = ?` : ''} WHERE business_id = ? AND ${idColumn} = ?`
+        )
+        .run(primary.id, ...(nameColumn ? [primary.name] : []), actor.businessId, duplicate.id);
+    }
+
+    // Posted entries are never rewritten: the link below tells readers whose they are now.
+    const duplicateRow = database
+      .prepare('SELECT * FROM parties WHERE id = ? AND business_id = ?')
+      .get(duplicate.id, actor.businessId);
     database
-      .prepare('UPDATE checks SET party_id = ?, party_name = ?, updated_at = ? WHERE business_id = ? AND party_id = ?')
-      .run(primary.id, primary.name, nowIso, actor.businessId, duplicate.id);
-    database
-      .prepare(
-        'UPDATE checks SET endorsed_to_party_id = ?, endorsed_to_party_name = ?, updated_at = ? WHERE business_id = ? AND endorsed_to_party_id = ?'
-      )
-      .run(primary.id, primary.name, nowIso, actor.businessId, duplicate.id);
-    database
-      .prepare('UPDATE messages SET party_id = ? WHERE business_id = ? AND party_id = ?')
+      .prepare('UPDATE party_merges SET primary_party_id = ? WHERE business_id = ? AND primary_party_id = ?')
       .run(primary.id, actor.businessId, duplicate.id);
     database
-      .prepare('UPDATE institutional_contracts SET party_id = ?, party_name = ? WHERE business_id = ? AND party_id = ?')
-      .run(primary.id, primary.name, actor.businessId, duplicate.id);
-    database
-      .prepare('UPDATE payment_promises SET party_id = ?, party_name = ? WHERE business_id = ? AND party_id = ?')
-      .run(primary.id, primary.name, actor.businessId, duplicate.id);
-
-    // Only entries whose lines mention the duplicate party id can change; filter in SQL.
-    const jRows = database
-      .prepare('SELECT id, lines_json FROM journal_entries WHERE business_id = ? AND INSTR(lines_json, ?) > 0')
-      .all(actor.businessId, JSON.stringify(duplicate.id)) as Array<{ id: string; lines_json: string }>;
-    const updateJournal = database.prepare('UPDATE journal_entries SET lines_json = ? WHERE id = ? AND business_id = ?');
-    for (const j of jRows) {
-      const lines = JSON.parse(j.lines_json) as JournalLine[];
-      let changed = false;
-      for (const line of lines) {
-        if (line.partyId === duplicate.id) {
-          line.partyId = primary.id;
-          changed = true;
-        }
-      }
-      if (changed) updateJournal.run(JSON.stringify(lines), j.id, actor.businessId);
-    }
+      .prepare(
+        `INSERT INTO party_merges (merged_party_id, business_id, primary_party_id, party_json, merged_by, merged_at_iso)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(duplicate.id, actor.businessId, primary.id, JSON.stringify(duplicateRow ?? duplicate), actor.userId, nowIso);
 
     database.prepare('DELETE FROM parties WHERE id = ? AND business_id = ?').run(duplicate.id, actor.businessId);
 
@@ -589,7 +577,7 @@ export function mergePartiesTx(
       action: 'ادغام طرف‌حساب تکراری',
       targetType: 'party',
       targetId: primary.id,
-      summary: `ادغام «${duplicate.name}» در پرونده «${primary.name}» با انتقال کامل فاکتورها، چک‌ها و اسناد`,
+      summary: `ادغام «${duplicate.name}» در پرونده «${primary.name}» با انتقال فاکتورها، چک‌ها، تسویه‌ها، سفارش‌ها و رسیدها؛ اسناد حسابداری ثبت‌شده تغییر نکردند`,
     });
   });
 }
@@ -1071,6 +1059,22 @@ export function registerExtensionRoutes(app: Express): void {
       }
 
       try {
+        if (req.body?.existingStock === true) {
+          const assigned = assignExistingStockToBatchTx(
+            db,
+            { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+            {
+              productId: String(productId),
+              warehouseId: String(warehouseId),
+              qty: qtyInt,
+              lotNumber: String(lotNumber),
+              expiryDateIso: String(expiryDateIso),
+              mfgDateIso: mfgDateIso ? String(mfgDateIso) : undefined,
+            }
+          );
+          res.json({ batch: assigned });
+          return;
+        }
         const batch = runInTransaction(db, () => {
           if (!listBusinessWarehouses(db, s.businessId).some((w) => w.id === String(warehouseId))) {
             throw new HttpServiceError(404, 'انبار انتخاب‌شده در این کسب‌وکار یافت نشد.');
@@ -1151,6 +1155,18 @@ export function registerExtensionRoutes(app: Express): void {
           db.prepare(
             'UPDATE products SET stock_qty = stock_qty + ?, cost_price_rial = ?, track_batches = 1, updated_at = ? WHERE id = ? AND business_id = ?'
           ).run(qtyInt, nextCostPrice, nowIso, prod.id, s.businessId);
+          postStockValueJournalTx(
+            db,
+            { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+            {
+              valueDeltaRial: qtyInt * unitCost,
+              counterAccount: '3100',
+              referenceType: 'opening',
+              referenceId: batchObj.id,
+              description: `ورود بچ ${batchObj.lotNumber} کالای «${prod.name}» بدون فاکتور خرید`,
+              dateIso: todayIsoDate(),
+            }
+          );
 
           db.prepare(
             `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
@@ -1380,6 +1396,84 @@ export function registerExtensionRoutes(app: Express): void {
         res.json({ entry });
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در ثبت سند حسابداری.' });
+      }
+    }
+  );
+
+  // Cheque payments posted by older versions without a cheque record, and recording their cheque
+  app.get('/api/checks/missing', requireAuth, requireRole(['owner', 'accountant']), (req: AuthenticatedRequest, res) => {
+    res.json({ missing: findChequePaymentsWithoutCheque(db, req.session!.businessId) });
+  });
+
+  app.post(
+    '/api/checks/missing',
+    requireAuth,
+    requireRole(['owner', 'accountant']),
+    (req: AuthenticatedRequest, res) => {
+      const s = req.session!;
+      const { documentType, documentId, cheque } = req.body ?? {};
+      try {
+        const result = executeIdempotentMutation(db, {
+          businessId: s.businessId,
+          idempotencyKey: req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined),
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 201,
+            body: registerMissingChequeTx(
+              db,
+              { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+              {
+                documentType: documentType === 'settlement' ? 'settlement' : 'invoice',
+                documentId: String(documentId ?? ''),
+                cheque: cheque ?? {},
+              }
+            ),
+          }),
+        });
+        res.status(result.statusCode).json(result.body);
+      } catch (err) {
+        const status = err instanceof HttpServiceError ? err.statusCode : 400;
+        res.status(status).json({ error: err instanceof Error ? err.message : 'خطا در ثبت چک.' });
+      }
+    }
+  );
+
+  // Stock value against account 1200, and the owner-confirmed correction of what older versions left out
+  app.get('/api/accounting/inventory-position', requireAuth, requireRole(['owner', 'accountant']), (req: AuthenticatedRequest, res) => {
+    res.json(computeInventoryLedgerPosition(db, req.session!.businessId));
+  });
+
+  app.post(
+    '/api/accounting/inventory-correction',
+    requireAuth,
+    requireRole(['owner', 'accountant']),
+    (req: AuthenticatedRequest, res) => {
+      const s = req.session!;
+      const expectedGapRial = Number(req.body?.expectedGapRial);
+      if (!Number.isSafeInteger(expectedGapRial)) {
+        res.status(400).json({ error: 'مبلغ اختلافی را که تأیید می‌کنید ارسال کنید.' });
+        return;
+      }
+      try {
+        const result = executeIdempotentMutation(db, {
+          businessId: s.businessId,
+          idempotencyKey: req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined),
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 201,
+            body: postInventoryLedgerCorrectionTx(
+              db,
+              { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+              { expectedGapRial }
+            ),
+          }),
+        });
+        res.status(result.statusCode).json(result.body);
+      } catch (err) {
+        const status = err instanceof HttpServiceError ? err.statusCode : 400;
+        res.status(status).json({ error: err instanceof Error ? err.message : 'خطا در ثبت سند اصلاحی.' });
       }
     }
   );

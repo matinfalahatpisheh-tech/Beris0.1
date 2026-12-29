@@ -28,6 +28,7 @@ import {
   buildLedgerAggregate,
   computeLiquiditySummary,
   computePartyBalances,
+  monthlyNetSalesRial,
   performThreeWayMatch,
 } from '../engine/accounting.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
@@ -307,19 +308,8 @@ export function TodayPulseView({
   const myTargetRial = activePolicy?.monthlyTargetRial ?? 0;
   const myCommissionPct = activePolicy?.commissionRatePct ?? 0;
   const totalConfirmedSalesRial = useMemo(
-    () =>
-      currentUserId
-        ? workspace.invoices.reduce(
-            (sum, invoice) =>
-              invoice.status === 'confirmed' &&
-              invoice.type === 'sale' &&
-              invoice.createdBy === currentUserId
-                ? sum + invoice.grandTotalRial
-                : sum,
-            0
-          )
-        : 0,
-    [currentUserId, workspace.invoices]
+    () => (currentUserId ? Math.max(0, monthlyNetSalesRial(workspace.invoices, today, currentUserId)) : 0),
+    [currentUserId, workspace.invoices, today]
   );
   const targetPct =
     myTargetRial > 0 ? Math.min(100, Math.round((totalConfirmedSalesRial / myTargetRial) * 100)) : 0;

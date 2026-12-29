@@ -65,6 +65,7 @@ interface ProcurementOverview {
     supplierName: string;
     status: string;
     totalReceivedValueRial: number;
+    uninvoiced?: boolean;
     receivedDateIso: string;
     lines: Array<{
       productId: string;
@@ -83,6 +84,7 @@ interface ProcurementOverview {
     acceptedQty: number;
     damagedQty: number;
     status: string;
+    needsLot?: boolean;
   }>;
   matches: Array<{
     id: string;
@@ -92,6 +94,13 @@ interface ProcurementOverview {
     status: string;
     summary: { poNumber?: string; grnNumber?: string; invoiceNumber?: string; discrepancyCount?: number; orderRemainingQty?: number };
     discrepancies: Array<{ kind?: string; detailFa: string; poVal?: number; grnVal?: number; invVal?: number }>;
+  }>;
+  receiptConflicts?: Array<{
+    invoiceId: string;
+    invoiceNumber: string;
+    supplierName: string;
+    grandTotalRial: number;
+    receipts: Array<{ id: string; number: string }>;
   }>;
   permissions: { canApprove: boolean; canReceive: boolean; canMatch: boolean };
 }
@@ -210,7 +219,11 @@ export function EnterpriseOpsView({
     quarantinedQty: string;
     damagedQty: string;
     unitCostRial: string;
+    lotNumber?: string;
+    expiryDateIso?: string;
   }>>({});
+  const [qcLots, setQcLots] = useState<Record<string, { lotNumber: string; expiryDateIso: string }>>({});
+  const isTracked = (productId: string) => Boolean(workspace.products?.find((p) => p.id === productId)?.trackBatches);
   const [matchPoId, setMatchPoId] = useState('');
   const [matchGrnId, setMatchGrnId] = useState('');
   const [matchInvoiceId, setMatchInvoiceId] = useState('');
@@ -415,6 +428,9 @@ export function EnterpriseOpsView({
         quarantinedQty: Number(values.quarantinedQty),
         damagedQty: Number(values.damagedQty),
         unitCostRial: Number(values.unitCostRial),
+        ...(isTracked(line.productId)
+          ? { lotNumber: values.lotNumber?.trim() ?? '', expiryDateIso: values.expiryDateIso ?? '' }
+          : {}),
       };
     });
     const invalidLine = lines.find((line) => {
@@ -438,6 +454,11 @@ export function EnterpriseOpsView({
     );
     if (receivedLines.length === 0) {
       setGrnError(t('مقدار دریافتی حداقل یک کالا را وارد کنید.', 'Enter a received quantity for at least one product.'));
+      return;
+    }
+
+    if (receivedLines.some((line) => 'lotNumber' in line && line.acceptedQty + line.quarantinedQty > 0 && (!line.lotNumber || !line.expiryDateIso))) {
+      setGrnError(t('شماره لات و تاریخ انقضای کالاهای بچ‌دار را وارد کنید.', 'Enter the lot number and expiry date of batch-tracked goods.'));
       return;
     }
 
@@ -935,11 +956,73 @@ export function EnterpriseOpsView({
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--border-hairline)] text-xs">
-                  {procurement?.grns.slice(0, 5).map((g) => (
-                    <div key={g.id} className="py-2">
-                      <span className="font-bold">{g.number}</span> · {g.supplierName} · {formatToman(g.totalReceivedValueRial)} ({g.status})
+                  {(procurement?.receiptConflicts ?? []).map((c) => (
+                    <div key={c.invoiceId} className="py-2 space-y-1.5">
+                      <p className="leading-relaxed">
+                        {t(
+                          `پیش‌نویس ${c.invoiceNumber} (${c.supplierName}، ${formatToman(c.grandTotalRial)}) کالاهایی دارد که با رسید ${c.receipts.map((r) => r.number).join('، ')} وارد انبار شده‌اند. اگر فاکتور همان رسید است، با تطبیق سه‌طرفه وصلش کنید یا از خود رسید فاکتور بسازید.`,
+                          `Draft ${c.invoiceNumber} (${c.supplierName}, ${formatToman(c.grandTotalRial)}) lists goods already received with ${c.receipts.map((r) => r.number).join(', ')}. If it is the bill for that receipt, link them with the three-way match or create the invoice from the receipt.`
+                        )}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={isBusy(`invoice:separate:${c.invoiceId}`)}
+                        onClick={async () => {
+                          try {
+                            await runAction(`invoice:separate:${c.invoiceId}`, async (idempotencyKey) => {
+                              await mutateApiJson({
+                                url: `/api/invoices/${c.invoiceId}/confirm`,
+                                method: 'POST',
+                                token: authToken,
+                                idempotencyKey,
+                                body: { separateFromReceipts: true },
+                              });
+                              await notifyOk(t('خرید جداگانه ثبت قطعی شد ✓', 'Separate purchase posted ✓'), 'procurement');
+                            });
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : t('خطا در ثبت فاکتور.', 'Failed to post the invoice.'));
+                          }
+                        }}
+                        className="min-h-[30px] px-2.5 rounded-lg border border-[var(--border-hairline)] font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {t('خرید جداگانه است؛ ثبت قطعی', 'It is a separate purchase, post it')}
+                      </button>
                     </div>
                   ))}
+                  {procurement?.grns
+                    .filter((g, index) => index < 5 || g.uninvoiced)
+                    .map((g) => (
+                      <div key={g.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          <span className="font-bold">{g.number}</span> · {g.supplierName} · {formatToman(g.totalReceivedValueRial)} ({g.status})
+                        </span>
+                        {g.uninvoiced && g.status !== 'qc_pending' && procurement.permissions.canMatch && (
+                          <button
+                            type="button"
+                            disabled={isBusy(`grn:invoice:${g.id}`)}
+                            onClick={async () => {
+                              try {
+                                await runAction(`grn:invoice:${g.id}`, async (idempotencyKey) => {
+                                  await mutateApiJson({
+                                    url: `/api/enterprise/procurement/grns/${g.id}/invoice-draft`,
+                                    method: 'POST',
+                                    token: authToken,
+                                    idempotencyKey,
+                                    body: {},
+                                  });
+                                  await notifyOk(t('پیش‌نویس فاکتور از رسید ساخته شد ✓', 'Invoice draft created from the receipt ✓'), 'procurement');
+                                });
+                              } catch (err) {
+                                setErrorMsg(err instanceof Error ? err.message : t('خطا در ساخت پیش‌نویس فاکتور.', 'Failed to create the invoice draft.'));
+                              }
+                            }}
+                            className="min-h-[30px] px-2.5 rounded-lg border border-[var(--border-hairline)] font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {t('ساخت پیش‌نویس فاکتور', 'Create invoice draft')}
+                          </button>
+                        )}
+                      </div>
+                    ))}
                   {procurement?.inspections
                     .filter((qc) => qc.status === 'pending')
                     .map((qc) => (
@@ -947,6 +1030,26 @@ export function EnterpriseOpsView({
                         <span>
                           {t('قرنطینه:', 'Quarantine:')} <strong>{qc.productName}</strong> ({fmtNum(qc.quarantinedQty)})
                         </span>
+                        {qc.needsLot &&
+                          (
+                            [
+                              ['lotNumber', t('شماره لات', 'Lot number'), 'text'],
+                              ['expiryDateIso', t('تاریخ انقضا', 'Expiry date'), 'date'],
+                            ] as const
+                          ).map(([key, label, type]) => (
+                            <input
+                              key={key}
+                              type={type}
+                              aria-label={label}
+                              placeholder={label}
+                              value={qcLots[qc.id]?.[key] ?? ''}
+                              onChange={(e) => setQcLots((prev) => ({
+                                ...prev,
+                                [qc.id]: { ...(prev[qc.id] ?? { lotNumber: '', expiryDateIso: '' }), [key]: e.target.value },
+                              }))}
+                              className="min-h-[30px] px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)]"
+                            />
+                          ))}
                         <button
                           type="button"
                           disabled={isBusy(`qc:release:${qc.id}`)}
@@ -958,7 +1061,7 @@ export function EnterpriseOpsView({
                                   method: 'POST',
                                   token: authToken,
                                   idempotencyKey,
-                                  body: { acceptedQty: qc.quarantinedQty, damagedQty: 0, notes: 'تأیید کیفیت سالم' },
+                                  body: { acceptedQty: qc.quarantinedQty, damagedQty: 0, notes: 'تأیید کیفیت سالم', ...qcLots[qc.id] },
                                 });
                                 await notifyOk(t('کالا از قرنطینه آزاد شد ✓', 'Released from quarantine ✓'), 'procurement');
                               });
@@ -1469,6 +1572,27 @@ export function EnterpriseOpsView({
                         />
                       </label>
                     ))}
+                    {isTracked(line.productId) &&
+                      (
+                        [
+                          ['lotNumber', t('شماره لات', 'Lot number'), 'text'],
+                          ['expiryDateIso', t('تاریخ انقضا', 'Expiry date'), 'date'],
+                        ] as const
+                      ).map(([key, label, type]) => (
+                        <label key={key} className="block space-y-1 sm:col-span-2">
+                          <span className="text-[10px] text-[var(--text-secondary)]">{label}</span>
+                          <input
+                            type={type}
+                            value={values[key] ?? ''}
+                            disabled={grnSubmitting}
+                            onChange={(event) => setGrnLineValues((previous) => ({
+                              ...previous,
+                              [line.productId]: { ...values, [key]: event.target.value },
+                            }))}
+                            className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-2.5 text-xs"
+                          />
+                        </label>
+                      ))}
                   </div>
                 </section>
               );

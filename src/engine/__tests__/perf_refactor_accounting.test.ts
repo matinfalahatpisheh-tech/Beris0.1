@@ -820,7 +820,8 @@ function legacy_computeBalanceSheet(
       openingAndCapitalImbalanceRial,
       totalEquityRial,
     },
-    balanced: totalAssetsRial === totalLiabilitiesRial + totalEquityRial,
+    // Deliberate change: this used to be true for every ledger, whatever it could not explain.
+    balanced: openingAndCapitalImbalanceRial === 0,
     trace: {
       label: 'ترازنامه (Balance Sheet)',
       formula: 'دارایی‌ها = بدهی‌ها + حقوق صاحبان سرمایه (سود انباشته عملیاتی)',

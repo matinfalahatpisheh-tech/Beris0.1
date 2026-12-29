@@ -1,4 +1,4 @@
-import { addDaysIso, diffDaysIso } from './jalali.ts';
+import { addDaysIso, diffDaysIso, isIsoDate, toJalali } from './jalali.ts';
 import {
   applyBasisPoints,
   assertIntegerRial,
@@ -49,15 +49,31 @@ export const ACCOUNT_NAMES: Record<AccountCode, string> = {
   '2100': 'حساب‌های پرداختنی (بستانکاران)',
   '2120': 'اسناد پرداختنی (چک‌های صادرشده)',
   '2200': 'مالیات بر ارزش افزوده فروش',
+  '3100': 'سرمایه و مانده افتتاحیه',
   '4100': 'درآمد فروش',
   '4110': 'تخفیفات و برگشت از فروش',
   '5100': 'بهای خرید کالا',
   '5200': 'بهای تمام‌شده کالای فروش‌رفته',
+  '5300': 'کسری و اضافی انبار',
   '6100': 'هزینه‌های عملیاتی',
 };
 
+/** The value of the period lock setting: a real YYYY-MM-DD date, or null for an open period. */
+export function parsePeriodLock(value: unknown): string | null {
+  if (value === null) return null;
+  if (!isIsoDate(value)) throw new Error('تاریخ قفل دوره نامعتبر است؛ تاریخ باید به‌شکل YYYY-MM-DD باشد.');
+  return value;
+}
+
 export function assertPeriodNotLocked(docDateIso: string, lockedUntilIso: string | null): void {
+  // Dates are compared as text, which is only right for exact YYYY-MM-DD.
+  if (!isIsoDate(docDateIso)) {
+    throw new Error('تاریخ سند نامعتبر است؛ تاریخ باید به‌شکل YYYY-MM-DD باشد.');
+  }
   if (!lockedUntilIso) return;
+  if (!isIsoDate(lockedUntilIso)) {
+    throw new Error('تاریخ قفل دوره مالی خوانا نیست؛ آن را در بخش حسابدار دوباره ثبت کنید.');
+  }
   if (docDateIso <= lockedUntilIso) {
     throw new Error(
       `دوره مالی تا تاریخ ${lockedUntilIso} قفل شده است و ثبت یا تغییر سند در این تاریخ مجاز نیست.`
@@ -201,9 +217,10 @@ export function generateJournalForInvoice(
     | 'remainingCreditRial'
     | 'createdBy'
     | 'cogsTotalRial'
+    | 'stockCostRial'
   >,
   nowIso: string,
-  options: { trackInventoryInLedger?: boolean } = {}
+  options: { trackInventoryInLedger?: boolean; nonStockRial?: number } = {}
 ): JournalEntry {
   const lines: JournalLine[] = [];
   const cogsTotalRial =
@@ -211,6 +228,9 @@ export function generateJournalForInvoice(
       ? invoice.cogsTotalRial
       : 0;
   const trackInventory = Boolean(options.trackInventoryInLedger) || cogsTotalRial > 0;
+  // Purchase lines that bring in no goods are an expense of the period.
+  const nonStockRial = trackInventory ? (options.nonStockRial ?? 0) : 0;
+  const goodsRial = invoice.taxableBaseRial - nonStockRial;
   const purchaseAssetAccount: AccountCode = trackInventory ? '1200' : '5100';
   const purchaseVatAccount: AccountCode = trackInventory ? '1310' : '2200';
 
@@ -333,12 +353,17 @@ export function generateJournalForInvoice(
       });
     }
   } else if (invoice.type === 'purchase') {
-    lines.push({
-      accountCode: purchaseAssetAccount,
-      accountName: ACCOUNT_NAMES[purchaseAssetAccount],
-      debitRial: invoice.taxableBaseRial,
-      creditRial: 0,
-    });
+    if (goodsRial > 0 || nonStockRial === 0) {
+      lines.push({
+        accountCode: purchaseAssetAccount,
+        accountName: ACCOUNT_NAMES[purchaseAssetAccount],
+        debitRial: goodsRial,
+        creditRial: 0,
+      });
+    }
+    if (nonStockRial > 0) {
+      lines.push({ accountCode: '6100', accountName: ACCOUNT_NAMES['6100'], debitRial: nonStockRial, creditRial: 0 });
+    }
     if (invoice.taxTotalRial > 0) {
       lines.push({
         accountCode: purchaseVatAccount,
@@ -409,12 +434,28 @@ export function generateJournalForInvoice(
         creditRial: 0,
       });
     }
-    lines.push({
-      accountCode: purchaseAssetAccount,
-      accountName: ACCOUNT_NAMES[purchaseAssetAccount],
-      debitRial: 0,
-      creditRial: invoice.taxableBaseRial,
-    });
+    // Goods leave at their own cost; what the supplier credits more or less is a stock difference.
+    const stockCostRial = trackInventory ? (invoice.stockCostRial ?? goodsRial) : goodsRial;
+    if (stockCostRial > 0) {
+      lines.push({
+        accountCode: purchaseAssetAccount,
+        accountName: ACCOUNT_NAMES[purchaseAssetAccount],
+        debitRial: 0,
+        creditRial: stockCostRial,
+      });
+    }
+    const priceDifferenceRial = goodsRial - stockCostRial;
+    if (priceDifferenceRial !== 0) {
+      lines.push({
+        accountCode: '5300',
+        accountName: ACCOUNT_NAMES['5300'],
+        debitRial: priceDifferenceRial < 0 ? -priceDifferenceRial : 0,
+        creditRial: priceDifferenceRial > 0 ? priceDifferenceRial : 0,
+      });
+    }
+    if (nonStockRial > 0) {
+      lines.push({ accountCode: '6100', accountName: ACCOUNT_NAMES['6100'], debitRial: 0, creditRial: nonStockRial });
+    }
     if (invoice.taxTotalRial > 0) {
       lines.push({
         accountCode: purchaseVatAccount,
@@ -453,6 +494,7 @@ const VALID_CHECK_TRANSITIONS: Record<CheckStatus, CheckStatus[]> = {
   cleared: [],
   bounced: ['deposited', 'cleared'], // re-presented check
   endorsed: [],
+  cancelled: [],
 };
 
 export function assertValidCheckTransition(current: CheckStatus, next: CheckStatus): void {
@@ -526,9 +568,17 @@ export function generateJournalForCheckStatusChange(
 ): JournalEntry | null {
   assertValidCheckTransition(previousStatus, nextStatus);
 
-  if (nextStatus === 'deposited') {
+  if (nextStatus === 'deposited' && previousStatus !== 'bounced') {
     // Memo transition: check is placed at bank for collection, not yet cleared
     return null;
+  }
+  if (nextStatus === 'endorsed') {
+    if (check.direction !== 'receivable') {
+      throw new Error('فقط چک دریافتی قابل واگذاری (ظهرنویسی) است.');
+    }
+    if (!check.endorsedToPartyId) {
+      throw new Error('برای واگذاری چک، طرف‌حساب گیرنده را انتخاب کنید.');
+    }
   }
 
   let lines: JournalLine[] = [];
@@ -546,6 +596,24 @@ export function generateJournalForCheckStatusChange(
         {
           accountCode: creditAccount,
           accountName: ACCOUNT_NAMES[creditAccount],
+          partyId: check.partyId,
+          debitRial: 0,
+          creditRial: check.amountRial,
+        },
+      ];
+    } else if (nextStatus === 'deposited') {
+      // Re-presented after a bounce: the bounce moved the amount back to 1100, so undo that.
+      lines = [
+        {
+          accountCode: '1120',
+          accountName: ACCOUNT_NAMES['1120'],
+          partyId: check.partyId,
+          debitRial: check.amountRial,
+          creditRial: 0,
+        },
+        {
+          accountCode: '1100',
+          accountName: ACCOUNT_NAMES['1100'],
           partyId: check.partyId,
           debitRial: 0,
           creditRial: check.amountRial,
@@ -589,10 +657,11 @@ export function generateJournalForCheckStatusChange(
   } else {
     // payable check
     if (nextStatus === 'cleared') {
+      const debitAccount: AccountCode = previousStatus === 'bounced' ? '2100' : '2120';
       lines = [
         {
-          accountCode: '2120',
-          accountName: ACCOUNT_NAMES['2120'],
+          accountCode: debitAccount,
+          accountName: ACCOUNT_NAMES[debitAccount],
           partyId: check.partyId,
           debitRial: check.amountRial,
           creditRial: 0,
@@ -600,6 +669,23 @@ export function generateJournalForCheckStatusChange(
         {
           accountCode: '1020',
           accountName: ACCOUNT_NAMES['1020'],
+          debitRial: 0,
+          creditRial: check.amountRial,
+        },
+      ];
+    } else if (nextStatus === 'deposited') {
+      lines = [
+        {
+          accountCode: '2100',
+          accountName: ACCOUNT_NAMES['2100'],
+          partyId: check.partyId,
+          debitRial: check.amountRial,
+          creditRial: 0,
+        },
+        {
+          accountCode: '2120',
+          accountName: ACCOUNT_NAMES['2120'],
+          partyId: check.partyId,
           debitRial: 0,
           creditRial: check.amountRial,
         },
@@ -633,6 +719,7 @@ export function generateJournalForCheckStatusChange(
     cleared: 'وصول شده',
     bounced: 'برگشتی',
     endorsed: 'واگذار شده (ظهرنویسی)',
+    cancelled: 'باطل‌شده',
   };
 
   return {
@@ -843,8 +930,30 @@ function isOpenCheckStatus(status: CheckStatus): boolean {
   return status === 'in_flow' || status === 'deposited';
 }
 
+/** Confirmed sales less returns in the Jalali month of `asOfIso`; one person's when `createdBy` is given. */
+export function monthlyNetSalesRial(invoices: InvoiceRecord[], asOfIso: string, createdBy?: string): number {
+  const { jy, jm } = toJalali(asOfIso);
+  const sellerOf = new Map(invoices.map((i) => [i.id, i.createdBy]));
+  let total = 0;
+  for (const inv of invoices) {
+    if (inv.status !== 'confirmed' || (inv.type !== 'sale' && inv.type !== 'sale_return')) continue;
+    const date = toJalali(inv.issueDateIso);
+    if (date.jy !== jy || date.jm !== jm) continue;
+    // A return lowers the figure of whoever made the sale, not of whoever typed the return in.
+    const seller = (inv.originalInvoiceId && sellerOf.get(inv.originalInvoiceId)) || inv.createdBy;
+    if (createdBy && seller !== createdBy) continue;
+    total += inv.type === 'sale' ? inv.grandTotalRial : -inv.grandTotalRial;
+  }
+  return total;
+}
+
+/** Unpaid part of an invoice now. `remainingCreditRial` is what was unpaid on the day it was issued. */
+export function invoiceOpenBalanceRial(inv: Pick<InvoiceRecord, 'openBalanceRial' | 'remainingCreditRial'>): number {
+  return inv.openBalanceRial ?? inv.remainingCreditRial;
+}
+
 function isAgingSaleInvoice(inv: InvoiceRecord): boolean {
-  return inv.status === 'confirmed' && inv.type === 'sale' && inv.remainingCreditRial > 0;
+  return inv.status === 'confirmed' && inv.type === 'sale' && invoiceOpenBalanceRial(inv) > 0;
 }
 
 /**
@@ -887,7 +996,7 @@ function summarizePartyBalance(
 
       for (const inv of confirmedSales) {
         if (remainingToAllocate <= 0) break;
-        const portion = Math.min(remainingToAllocate, inv.remainingCreditRial);
+        const portion = Math.min(remainingToAllocate, invoiceOpenBalanceRial(inv));
         remainingToAllocate -= portion;
         const overdue = diffDaysIso(inv.dueDateIso, asOfIso);
         if (overdue <= 0) {
@@ -1038,14 +1147,14 @@ export function computeLiquiditySummary(
   let checksDue7DaysRial = 0;
 
   for (const inv of invoices) {
-    if (inv.status !== 'confirmed' || inv.remainingCreditRial <= 0) continue;
+    if (inv.status !== 'confirmed' || invoiceOpenBalanceRial(inv) <= 0) continue;
     const daysUntilDue = diffDaysIso(asOfIso, inv.dueDateIso);
     if (daysUntilDue <= 7) {
       if (inv.type === 'sale') {
-        receivablesDue7DaysRial += inv.remainingCreditRial;
+        receivablesDue7DaysRial += invoiceOpenBalanceRial(inv);
         rec7DocIds.push(inv.id);
       } else if (inv.type === 'purchase') {
-        payablesDue7DaysRial += inv.remainingCreditRial;
+        payablesDue7DaysRial += invoiceOpenBalanceRial(inv);
         pay7DocIds.push(inv.id);
       }
     }
@@ -1233,7 +1342,10 @@ export function computeProfitAndLoss(
   const expRow = byCode('6100');
   const expensesRial = expRow ? Math.max(0, expRow.debitTotalRial - expRow.creditTotalRial) : 0;
 
-  const operatingProfitRial = grossProfitRial - expensesRial;
+  const varianceRow = byCode('5300');
+  const inventoryVarianceRial = varianceRow ? varianceRow.debitTotalRial - varianceRow.creditTotalRial : 0;
+
+  const operatingProfitRial = grossProfitRial - expensesRial - inventoryVarianceRial;
 
   return {
     salesRevenueRial,
@@ -1243,10 +1355,13 @@ export function computeProfitAndLoss(
     purchasesRial,
     grossProfitRial,
     expensesRial,
+    ...(inventoryVarianceRial !== 0 ? { inventoryVarianceRial } : {}),
     operatingProfitRial,
     trace: {
       label: 'صورت سود و زیان عملیاتی',
-      formula: 'فروش خالص (۴۱۰۰ − ۴۱۱۰) − بهای تمام‌شده کالای فروش‌رفته (۵۲۰۰) − خرید دوره‌ای (۵۱۰۰) − هزینه‌های عملیاتی (۶۱۰۰)',
+      formula: `فروش خالص (۴۱۰۰ − ۴۱۱۰) − بهای تمام‌شده کالای فروش‌رفته (۵۲۰۰) − خرید دوره‌ای (۵۱۰۰) − هزینه‌های عملیاتی (۶۱۰۰)${
+        inventoryVarianceRial !== 0 ? ' − کسری خالص انبار (۵۳۰۰)' : ''
+      }`,
       documentIds: ledger.referenceIds.slice(),
       details: [
         `فروش ناخالص: ${formatToman(salesRevenueRial)}`,
@@ -1255,6 +1370,9 @@ export function computeProfitAndLoss(
         ...(purchasesRial > 0 ? [`خرید دوره‌ای ثبت‌شده: ${formatToman(purchasesRial)}`] : []),
         `سود ناخالص: ${formatToman(grossProfitRial)}`,
         `هزینه‌های عملیاتی: ${formatToman(expensesRial)}`,
+        ...(inventoryVarianceRial !== 0
+          ? [`${inventoryVarianceRial > 0 ? 'کسری' : 'اضافی'} انبار: ${formatToman(Math.abs(inventoryVarianceRial))}`]
+          : []),
         `سود (زیان) عملیاتی: ${formatToman(operatingProfitRial)}`,
       ],
     },
@@ -1319,26 +1437,26 @@ export function computeCashFlowForecast(
   }
 
   for (const inv of invoices) {
-    if (inv.status !== 'confirmed' || inv.remainingCreditRial <= 0) continue;
+    if (inv.status !== 'confirmed' || invoiceOpenBalanceRial(inv) <= 0) continue;
     const daysAhead = diffDaysIso(asOfIso, inv.dueDateIso);
 
     if (inv.type === 'sale') {
       if (daysAhead < 0) {
         if (scenario === 'collect_overdue_50') {
-          bucketInflows[0] += applyBasisPoints(inv.remainingCreditRial, 5000); // 50% integer calc
+          bucketInflows[0] += applyBasisPoints(invoiceOpenBalanceRial(inv), 5000); // 50% integer calc
           docIds.push(inv.id);
         }
         continue;
       }
       const bIdx = assignToBucket(daysAhead);
       if (bIdx !== null) {
-        bucketInflows[bIdx] += inv.remainingCreditRial;
+        bucketInflows[bIdx] += invoiceOpenBalanceRial(inv);
         docIds.push(inv.id);
       }
     } else if (inv.type === 'purchase') {
       const bIdx = assignToBucket(Math.max(0, daysAhead));
       if (bIdx !== null) {
-        bucketOutflows[bIdx] += inv.remainingCreditRial;
+        bucketOutflows[bIdx] += invoiceOpenBalanceRial(inv);
         docIds.push(inv.id);
       }
     }
@@ -1440,9 +1558,10 @@ export function computeBalanceSheet(
 
   const pnl = computeProfitAndLoss(entries, ledger);
   const retainedOperatingEarningsRial = pnl.operatingProfitRial;
+  const openingEquityRial = netCredit('3100');
   const openingAndCapitalImbalanceRial =
-    totalAssetsRial - totalLiabilitiesRial - retainedOperatingEarningsRial;
-  const totalEquityRial = retainedOperatingEarningsRial + openingAndCapitalImbalanceRial;
+    totalAssetsRial - totalLiabilitiesRial - retainedOperatingEarningsRial - openingEquityRial;
+  const totalEquityRial = retainedOperatingEarningsRial + openingEquityRial + openingAndCapitalImbalanceRial;
 
   return {
     asOfDateIso,
@@ -1463,10 +1582,11 @@ export function computeBalanceSheet(
     },
     equity: {
       retainedOperatingEarningsRial,
+      ...(openingEquityRial !== 0 ? { openingEquityRial } : {}),
       openingAndCapitalImbalanceRial,
       totalEquityRial,
     },
-    balanced: totalAssetsRial === totalLiabilitiesRial + totalEquityRial,
+    balanced: openingAndCapitalImbalanceRial === 0,
     trace: {
       label: 'ترازنامه (Balance Sheet)',
       formula: 'دارایی‌ها = بدهی‌ها + حقوق صاحبان سرمایه (سود انباشته عملیاتی)',

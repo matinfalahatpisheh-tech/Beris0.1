@@ -9,6 +9,7 @@ import {
 import {
   allocateFefoBatches,
   allocatePurchaseCostsToLines,
+  nonStockPurchaseRial,
   computeInventoryCostAllocation,
 } from '../../src/engine/inventory.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
@@ -16,12 +17,14 @@ import { formatToman, roundHalfUp } from '../../src/engine/money.ts';
 import type {
   BatchAllocationRecord,
   Business,
+  ChequeDetails,
   CostAllocationRecord,
   DocKind,
   InventoryValuationMethod,
   InvoiceLineInput,
   InvoiceRecord,
   InvoiceType,
+  JournalEntry,
   OcrReviewItem,
   ProductBatch,
   StockValuationLayer,
@@ -38,6 +41,11 @@ import {
   sodAudit,
   type SodException,
 } from './actorAuthorization.ts';
+import { addToBatchTx, requireLot, takeFromBatchesTx, warehouseStockQty } from './batchStockService.ts';
+import { consumeLayersTx } from './inventoryAdjustmentService.ts';
+import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
+import { assertMatchesOwnReceipt, assertNoReceiptConflict } from './receiptLinkService.ts';
+import { assertReturnSource, hasConfirmedReturns, resolveReturnSource } from './returnLinkService.ts';
 import { runInTransaction } from './transaction.ts';
 
 export interface LifecycleActor {
@@ -69,7 +77,7 @@ interface ProductRow {
   track_batches?: number;
 }
 
-function getBusinessRecord(db: DatabaseSync, businessId: string): Business {
+export function getBusinessRecord(db: DatabaseSync, businessId: string): Business {
   const row = db
     .prepare('SELECT id, name, trade_segment, owner_name, settings_json, created_at FROM businesses WHERE id = ?')
     .get(businessId) as
@@ -95,7 +103,7 @@ function getBusinessRecord(db: DatabaseSync, businessId: string): Business {
   };
 }
 
-function getDefaultWarehouseId(db: DatabaseSync, businessId: string): string {
+export function getDefaultWarehouseId(db: DatabaseSync, businessId: string): string {
   const row = db
     .prepare('SELECT id FROM warehouses WHERE business_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1')
     .get(businessId) as { id: string } | undefined;
@@ -119,7 +127,16 @@ function distinctProductIds(lines: Array<{ productId?: string }>): string[] {
   return [...new Set(lines.map((l) => l.productId).filter((id): id is string => Boolean(id)))];
 }
 
-function loadProductsMap(db: DatabaseSync, businessId: string, productIds?: string[]): Map<string, ProductRow> {
+/** A line that names a product must name one of this business, or its goods would silently miss the stock. */
+function assertProductsExist(db: DatabaseSync, businessId: string, lines: InvoiceLineInput[]): void {
+  const ids = distinctProductIds(lines);
+  if (ids.length === 0) return;
+  const known = loadProductsMap(db, businessId, ids);
+  const missing = lines.find((l) => l.productId && !known.has(l.productId));
+  if (missing) throw new HttpServiceError(400, `کالای ردیف «${missing.description}» در این کسب‌وکار یافت نشد.`);
+}
+
+export function loadProductsMap(db: DatabaseSync, businessId: string, productIds?: string[]): Map<string, ProductRow> {
   const rows = db
     .prepare(
       `SELECT id, business_id, name, unit, cost_price_rial, stock_qty, track_batches FROM products WHERE business_id = ?${productFilterSql('id', productIds)}`
@@ -166,7 +183,7 @@ function loadActiveBatches(db: DatabaseSync, businessId: string, productIds?: st
   }));
 }
 
-function loadValuationLayers(db: DatabaseSync, businessId: string, productIds?: string[]): StockValuationLayer[] {
+export function loadValuationLayers(db: DatabaseSync, businessId: string, productIds?: string[]): StockValuationLayer[] {
   const rows = db
     .prepare(
       `SELECT * FROM stock_valuation_layers WHERE business_id = ? AND remaining_qty > 0${productFilterSql('product_id', productIds)} ORDER BY acquired_date_iso ASC, created_at ASC, id ASC`
@@ -201,7 +218,7 @@ function loadValuationLayers(db: DatabaseSync, businessId: string, productIds?: 
   }));
 }
 
-function insertExactIntegerLayers(
+export function insertExactIntegerLayers(
   db: DatabaseSync,
   layersList: StockValuationLayer[],
   params: {
@@ -297,7 +314,7 @@ function insertExactIntegerLayers(
   return createdIds;
 }
 
-function getProductLayerTotals(
+export function getProductLayerTotals(
   layersList: StockValuationLayer[],
   productId: string
 ): { totalQty: number; totalValueRial: number; avgUnitCostRial: number } {
@@ -317,7 +334,7 @@ function getProductLayerTotals(
  * default warehouse. Weighted-average rebalancing must zero/rewrite only these layers, because the
  * engine's remainingTotalQty/Value are computed from this pool alone. Keep in sync with the engine.
  */
-function selectEngineValuationPool(
+export function selectEngineValuationPool(
   layersList: StockValuationLayer[],
   productId: string,
   warehouseId: string | undefined,
@@ -330,13 +347,23 @@ function selectEngineValuationPool(
   );
 }
 
-/** Outbound stock movements (sale, purchase return) must never silently clamp stock at zero. */
-function assertStockAvailable(prod: ProductRow, qty: number): void {
-  if (prod.stock_qty < qty) {
+/** Outbound stock movements (sale, purchase return) must never silently clamp stock at zero, nor push one warehouse below it. */
+function assertStockAvailable(db: DatabaseSync, prod: ProductRow, qty: number, warehouseId: string, defaultWarehouseId: string): void {
+  const inWarehouse = warehouseStockQty(db, prod.business_id, prod.id, warehouseId, defaultWarehouseId, prod.stock_qty);
+  const available = Math.max(0, Math.min(prod.stock_qty, inWarehouse));
+  if (available < qty) {
+    const warehouse = db.prepare('SELECT name FROM warehouses WHERE id = ? AND business_id = ?').get(warehouseId, prod.business_id) as
+      | { name: string }
+      | undefined;
+    const elsewhere = prod.stock_qty - available;
     throw new HttpServiceError(
       409,
-      `موجودی کالای «${prod.name}» کافی نیست (موجود: ${prod.stock_qty}، درخواستی: ${qty}). ابتدا موجودی را اصلاح یا مقدار را کم کنید.`,
-      { productId: prod.id, availableQty: prod.stock_qty, requestedQty: qty }
+      `موجودی کالای «${prod.name}» در ${warehouse ? `انبار «${warehouse.name}»` : 'انبار'} کافی نیست (موجود: ${available}، درخواستی: ${qty}). ${
+        elsewhere > 0
+          ? `${elsewhere} عدد در انبارهای دیگر است؛ انبار درست را انتخاب کنید یا ابتدا کالا را منتقل کنید.`
+          : 'ابتدا موجودی را اصلاح یا مقدار را کم کنید.'
+      }`,
+      { productId: prod.id, availableQty: available, requestedQty: qty }
     );
   }
 }
@@ -592,8 +619,9 @@ function loadSalesOrderInvoiceSource(
     throw new HttpServiceError(409, 'مقدار تحویل‌شده با مقدار سفارش یکسان نیست.');
   }
 
+  // A returned delivery is back in the warehouse; its replacement is the one that counts.
   const deliveries = db.prepare(
-    'SELECT id, status, lines_json FROM delivery_orders WHERE business_id = ? AND sales_order_id = ? ORDER BY created_at_iso ASC, id ASC'
+    "SELECT id, status, lines_json FROM delivery_orders WHERE business_id = ? AND sales_order_id = ? AND status != 'returned' ORDER BY created_at_iso ASC, id ASC"
   ).all(businessId, salesOrderId) as SalesOrderInvoiceSource['deliveries'];
   if (deliveries.length === 0 || deliveries.some((delivery) => delivery.status !== 'delivered')) {
     throw new HttpServiceError(409, 'تمام حواله‌های سفارش باید دارای رسید تحویل قطعی باشند.');
@@ -734,7 +762,8 @@ function applyConfirmedInventoryEffects(
   actor: LifecycleActor,
   biz: Business,
   inv: InvoiceRecord,
-  nowIso: string
+  nowIso: string,
+  options: { withoutOriginalInvoice?: boolean } = {}
 ): InvoiceRecord {
   const valuationMethod: InventoryValuationMethod = biz.settings.inventoryValuationMethod ?? 'weighted_avg';
   const defaultWh = getDefaultWarehouseId(db, actor.businessId);
@@ -747,6 +776,7 @@ function applyConfirmedInventoryEffects(
     };
   }
 
+  assertProductsExist(db, actor.businessId, inv.lines);
   const productScope = distinctProductIds(inv.lines);
   const productsMap = loadProductsMap(db, actor.businessId, productScope);
   const batches = loadActiveBatches(db, actor.businessId, productScope);
@@ -755,6 +785,8 @@ function applyConfirmedInventoryEffects(
   const batchAllocations: BatchAllocationRecord[] = [];
   const costAllocations: CostAllocationRecord[] = [];
   let cogsTotalRial = 0;
+  let stockCostRial: number | undefined;
+  const returnSource = resolveReturnSource(db, actor.businessId, inv, options.withoutOriginalInvoice);
 
   const insertMovement = db.prepare(
     `INSERT INTO inventory_movements (
@@ -778,7 +810,7 @@ function applyConfirmedInventoryEffects(
       if (!line.productId) return;
       const prod = productsMap.get(line.productId);
       if (!prod) return;
-      assertStockAvailable(prod, line.qty);
+      assertStockAvailable(db, prod, line.qty, targetWhId, defaultWh);
 
       const lineBatchAllocs: BatchAllocationRecord[] = [];
       if (prod.track_batches === 1) {
@@ -927,6 +959,18 @@ function applyConfirmedInventoryEffects(
 
       const totalLineCost = lineCostAllocations[lineIndex]?.allocatedTotalRial ?? line.netRial;
       const unitCost = roundHalfUp(totalLineCost, line.qty);
+      if (prod.track_batches === 1) {
+        const batch = addToBatchTx(db, {
+          ...requireLot(line, prod.name),
+          businessId: actor.businessId,
+          productId: prod.id,
+          warehouseId: targetWhId,
+          qty: line.qty,
+          unitCostRial: unitCost,
+          supplierId: inv.partyId,
+        });
+        batchAllocations.push({ lineIndex, productId: prod.id, ...batch });
+      }
       const createdIds = insertExactIntegerLayers(db, layers, {
         idPrefix: `svl_pur_${inv.id}_${lineIndex}_${Math.random().toString(36).slice(2, 5)}`,
         businessId: actor.businessId,
@@ -978,10 +1022,27 @@ function applyConfirmedInventoryEffects(
       const prod = productsMap.get(line.productId);
       if (!prod) return;
 
+      const fromSale = returnSource?.take(prod.id, line.qty);
       const currentTotals = getProductLayerTotals(layers, prod.id);
-      const unitCost = currentTotals.totalQty > 0 ? currentTotals.avgUnitCostRial : prod.cost_price_rial || line.unitPriceRial;
-      const totalRestored = line.qty * Math.max(0, unitCost);
+      const averageCost = currentTotals.totalQty > 0 ? currentTotals.avgUnitCostRial : prod.cost_price_rial || line.unitPriceRial;
+      const totalRestored = fromSale?.valueRial ?? line.qty * Math.max(0, averageCost);
+      const unitCost = roundHalfUp(totalRestored, line.qty);
       cogsTotalRial += totalRestored;
+      if (prod.track_batches === 1) {
+        const lots = fromSale && fromSale.lots.length > 0 ? fromSale.lots : [{ ...requireLot(line, prod.name), qty: line.qty }];
+        for (const lot of lots) {
+          const batch = addToBatchTx(db, {
+            lotNumber: lot.lotNumber,
+            expiryDateIso: lot.expiryDateIso,
+            businessId: actor.businessId,
+            productId: prod.id,
+            warehouseId: targetWhId,
+            qty: lot.qty,
+            unitCostRial: unitCost,
+          });
+          batchAllocations.push({ lineIndex, productId: prod.id, ...batch });
+        }
+      }
 
       const createdIds = insertExactIntegerLayers(db, layers, {
         idPrefix: `svl_ret_${inv.id}_${lineIndex}_${Math.random().toString(36).slice(2, 5)}`,
@@ -1034,35 +1095,52 @@ function applyConfirmedInventoryEffects(
       if (!line.productId) return;
       const prod = productsMap.get(line.productId);
       if (!prod) return;
-      assertStockAvailable(prod, line.qty);
+      assertStockAvailable(db, prod, line.qty, targetWhId, defaultWh);
+      if (prod.track_batches === 1) {
+        for (const { batchId, lotNumber, expiryDateIso, qty } of takeFromBatchesTx(db, {
+          businessId: actor.businessId,
+          productId: prod.id,
+          productName: prod.name,
+          warehouseId: targetWhId,
+          qty: line.qty,
+          preferredBatchId: line.preferredBatchId,
+        })) {
+          batchAllocations.push({ lineIndex, productId: prod.id, batchId, lotNumber, expiryDateIso, qty });
+        }
+      }
       const costRes = computeInventoryCostAllocation(layers, prod.id, line.qty, {
         method: valuationMethod,
         warehouseId: targetWhId,
         defaultWarehouseId: defaultWh,
         fallbackUnitCostRial: prod.cost_price_rial,
       });
-      for (const c of costRes.consumptions) {
-        consumeLayerStmt.run(c.qty, c.layerId, actor.businessId);
-        const memLayer = layers.find((l) => l.id === c.layerId);
-        if (memLayer) memLayer.remainingQty = Math.max(0, memLayer.remainingQty - c.qty);
-        costAllocations.push({
-          lineIndex,
-          productId: prod.id,
-          layerId: c.layerId,
-          qty: c.qty,
-          unitCostRial: c.unitCostRial,
-          totalCostRial: c.totalCostRial,
-        });
+      consumeLayersTx(db, actor, {
+        productId: prod.id,
+        warehouseId: targetWhId,
+        qty: line.qty,
+        sourceId: inv.id,
+        dateIso: inv.issueDateIso,
+      });
+      stockCostRial = (stockCostRial ?? 0) + costRes.cogsTotalRial;
+      if (valuationMethod === 'fifo') {
+        for (const c of costRes.consumptions) {
+          costAllocations.push({ lineIndex, productId: prod.id, layerId: c.layerId, qty: c.qty, unitCostRial: c.unitCostRial, totalCostRial: c.totalCostRial });
+        }
       }
+      // Without a layer of its own (pooled average, or stock that had no layer) the reversal builds one from this cost.
+      const restQty = line.qty - (valuationMethod === 'fifo' ? costRes.consumptions.reduce((s, c) => s + c.qty, 0) : 0);
+      if (restQty > 0) {
+        const restRial = costRes.cogsTotalRial - (valuationMethod === 'fifo' ? costRes.consumptions.reduce((s, c) => s + c.totalCostRial, 0) : 0);
+        costAllocations.push({ lineIndex, productId: prod.id, qty: restQty, unitCostRial: roundHalfUp(restRial, restQty), totalCostRial: restRial });
+      }
+      const remainingLayers = loadValuationLayers(db, actor.businessId, productScope);
+      layers.splice(0, layers.length, ...remainingLayers);
+      const totalsAfter = getProductLayerTotals(layers, prod.id);
       // assertStockAvailable guarantees no clamping, so the reversal can add back exactly line.qty.
       const nextStockQty = prod.stock_qty - line.qty;
       prod.stock_qty = nextStockQty;
-      db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
-        nextStockQty,
-        nowIso,
-        prod.id,
-        actor.businessId
-      );
+      if (totalsAfter.totalQty > 0) prod.cost_price_rial = totalsAfter.avgUnitCostRial;
+      updateProductStmt.run(nextStockQty, prod.cost_price_rial, nowIso, prod.id, actor.businessId);
       insertMovement.run(
         `mov_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         actor.businessId,
@@ -1086,11 +1164,30 @@ function applyConfirmedInventoryEffects(
     batchAllocations: batchAllocations.length > 0 ? batchAllocations : inv.batchAllocations,
     costAllocations: costAllocations.length > 0 ? costAllocations : undefined,
     cogsTotalRial: cogsTotalRial > 0 ? cogsTotalRial : undefined,
+    ...(returnSource ? { originalInvoiceId: returnSource.originalInvoiceId } : {}),
+    ...(stockCostRial !== undefined ? { stockCostRial } : {}),
     valuationMethod,
   };
 }
 
-function insertJournalEntryRow(db: DatabaseSync, journal: ReturnType<typeof generateJournalForInvoice>): void {
+/** Posts the entry of a confirmed invoice. One that moves no money and no cost (100% discount) has none; the audit log says so. */
+function postInvoiceJournalTx(db: DatabaseSync, inv: InvoiceRecord, nowIso: string): void {
+  if (!movesNoValue(inv)) insertJournalEntryRow(db, buildInvoiceJournal(inv, nowIso));
+}
+
+function movesNoValue(inv: InvoiceRecord): boolean {
+  return [inv.grandTotalRial, inv.taxableBaseRial, inv.taxTotalRial, inv.cogsTotalRial, inv.stockCostRial].every((v) => !v);
+}
+
+function noEntryNote(inv: InvoiceRecord): string {
+  return inv.status === 'confirmed' && movesNoValue(inv) ? ' — مبلغ صفر، بدون سند حسابداری' : '';
+}
+
+function buildInvoiceJournal(inv: InvoiceRecord, nowIso: string): JournalEntry {
+  return generateJournalForInvoice(inv, nowIso, { trackInventoryInLedger: true, nonStockRial: nonStockPurchaseRial(inv) });
+}
+
+export function insertJournalEntryRow(db: DatabaseSync, journal: ReturnType<typeof generateJournalForInvoice>): void {
   db.prepare(
     `INSERT INTO journal_entries (
       id, business_id, date_iso, reference_type, reference_id, description,
@@ -1111,6 +1208,24 @@ function insertJournalEntryRow(db: DatabaseSync, journal: ReturnType<typeof gene
   );
 }
 
+/** The cheque behind `paidCheckRial` is recorded in the same transaction that posts it to 1120/2120. */
+function recordInvoiceChequeTx(db: DatabaseSync, actor: LifecycleActor, inv: InvoiceRecord): void {
+  if (inv.paidCheckRial <= 0) return;
+  if (inv.type !== 'sale' && inv.type !== 'purchase') {
+    throw new HttpServiceError(400, 'مبلغ سند برگشت با چک تسویه نمی‌شود؛ سند را نسیه ثبت کنید و چک را جداگانه وارد کنید.');
+  }
+  insertPaymentChequeTx(db, actor, {
+    direction: inv.type === 'sale' ? 'receivable' : 'payable',
+    partyId: inv.partyId,
+    partyName: inv.partyName,
+    amountRial: inv.paidCheckRial,
+    issueDateIso: inv.issueDateIso,
+    cheque: inv.cheque,
+    invoiceId: inv.id,
+    documentLabel: `فاکتور ${inv.number}`,
+  });
+}
+
 export interface CreateInvoiceTxParams {
   actor: LifecycleActor;
   type?: InvoiceType;
@@ -1123,11 +1238,21 @@ export interface CreateInvoiceTxParams {
   paidCashRial?: number;
   paidBankRial?: number;
   paidCheckRial?: number;
+  /** Required to post an invoice with `paidCheckRial`. */
+  cheque?: Partial<ChequeDetails>;
   notes?: string;
   confirmNow?: boolean;
   docKind?: DocKind;
   warehouseId?: string;
   salesOrderId?: string;
+  /** Draft of an existing goods receipt: stock stays with the receipt. */
+  goodsReceiptId?: string;
+  /** A person confirmed that these goods are not the ones on an uninvoiced receipt. */
+  separateFromReceipts?: boolean;
+  /** Sale return: the sale the goods come back from. */
+  originalInvoiceId?: string;
+  /** Sale return: a person confirmed that no invoice of these goods exists here. */
+  withoutOriginalInvoice?: boolean;
 }
 
 export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams): { invoice: InvoiceRecord } {
@@ -1143,6 +1268,9 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
     const finalConfirmNow = cleanDocKind === 'invoice' ? Boolean(params.confirmNow) : false;
     const issueDateIso = String(params.issueDateIso || todayIsoDate());
     const dueDateIso = String(params.dueDateIso || issueDateIso);
+
+    const originalInvoiceId = type === 'sale_return' && params.originalInvoiceId ? String(params.originalInvoiceId) : undefined;
+    if (originalInvoiceId) assertReturnSource(db, actor.businessId, String(params.partyId), originalInvoiceId);
 
     let linkedSalesOrder: SalesOrderInvoiceSource | undefined;
     if (params.salesOrderId) {
@@ -1188,6 +1316,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       throw new HttpServiceError(400, 'طرف‌حساب انتخاب‌شده در این کسب‌وکار یافت نشد.');
     }
 
+    assertProductsExist(db, actor.businessId, params.lines);
     assertPeriodNotLocked(issueDateIso, biz.settings.lockedUntilIso);
     const id = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
     const effectiveTaxBps =
@@ -1214,6 +1343,12 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
 
     const defaultWh = getDefaultWarehouseId(db, actor.businessId);
     const targetWhId = params.warehouseId ? String(params.warehouseId) : defaultWh;
+    if (
+      targetWhId !== defaultWh &&
+      !db.prepare('SELECT 1 FROM warehouses WHERE id = ? AND business_id = ?').get(targetWhId, actor.businessId)
+    ) {
+      throw new HttpServiceError(400, 'انبار انتخاب‌شده در این کسب‌وکار یافت نشد.');
+    }
 
     const customerGroupId = type === 'sale' && party.customer_group ? party.customer_group : undefined;
     let sodException: SodException | null = null;
@@ -1261,6 +1396,9 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       version: 1,
       updatedAt: nowIso,
       salesOrderId: params.salesOrderId,
+      ...(originalInvoiceId ? { originalInvoiceId } : {}),
+      ...(params.goodsReceiptId ? { goodsReceiptId: params.goodsReceiptId, inventoryReceiptManaged: true } : {}),
+      cheque: computed.paidCheckRial > 0 && params.cheque ? requireChequeDetails(params.cheque) : undefined,
       moadianStatus: biz.settings.enableMoadianPrep
         ? validateMoadianReadiness(
             { type, taxRateBps: effectiveTaxBps, grandTotalRial: computed.grandTotalRial },
@@ -1271,9 +1409,10 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
     };
 
     if (finalConfirmNow) {
-      record = applyConfirmedInventoryEffects(db, actor, biz, record, nowIso);
-      const journal = generateJournalForInvoice(record, nowIso, { trackInventoryInLedger: true });
-      insertJournalEntryRow(db, journal);
+      assertNoReceiptConflict(db, actor.businessId, record, params.separateFromReceipts);
+      record = applyConfirmedInventoryEffects(db, actor, biz, record, nowIso, params);
+      postInvoiceJournalTx(db, record, nowIso);
+      recordInvoiceChequeTx(db, actor, record);
     }
 
     db.prepare(
@@ -1308,7 +1447,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       action: finalConfirmNow ? 'ثبت قطعی فاکتور' : `ایجاد پیش‌نویس ${cleanDocKind}`,
       targetType: 'invoice',
       targetId: record.id,
-      summary: `${record.number} برای ${record.partyName} به مبلغ ${formatToman(record.grandTotalRial)}`,
+      summary: `${record.number} برای ${record.partyName} به مبلغ ${formatToman(record.grandTotalRial)}${noEntryNote(record)}`,
       afterJson: JSON.stringify({
         id: record.id,
         number: record.number,
@@ -1388,7 +1527,7 @@ function buildPurchaseMatchFingerprint(invoice: Pick<InvoiceRecord, 'lines'>): s
 
 export function confirmDraftInvoiceTx(
   db: DatabaseSync,
-  params: { actor: LifecycleActor; invoiceId: string }
+  params: { actor: LifecycleActor; invoiceId: string; separateFromReceipts?: boolean; originalInvoiceId?: string; withoutOriginalInvoice?: boolean }
 ): { invoice: InvoiceRecord } {
   return runInTransaction(db, () => {
     const { actor, invoiceId } = params;
@@ -1404,8 +1543,25 @@ export function confirmDraftInvoiceTx(
     if (inv.status !== 'draft') {
       throw new HttpServiceError(400, 'فقط فاکتورهای پیش‌نویس قابل تأیید هستند.');
     }
+    if (inv.docKind && inv.docKind !== 'invoice') {
+      throw new HttpServiceError(
+        409,
+        'پیش‌فاکتور، پروفرما و سفارش ثبت قطعی نمی‌شوند؛ ابتدا آن را به فاکتور تبدیل کنید.'
+      );
+    }
 
-    if (inv.type === 'purchase' && inv.inventoryReceiptManaged) {
+    // A draft someone matched with a receipt gets its goods from that receipt, however it was typed in.
+    if (
+      inv.type === 'purchase' &&
+      !inv.inventoryReceiptManaged &&
+      db.prepare('SELECT 1 FROM three_way_match_records WHERE business_id = ? AND invoice_id = ?').get(actor.businessId, inv.id)
+    ) {
+      inv.inventoryReceiptManaged = true;
+    }
+    assertProductsExist(db, actor.businessId, inv.lines);
+    assertNoReceiptConflict(db, actor.businessId, inv, params.separateFromReceipts);
+
+    if (inv.type === 'purchase' && inv.inventoryReceiptManaged && !assertMatchesOwnReceipt(db, actor.businessId, inv)) {
       const match = db
         .prepare(
           `SELECT m.status, m.discrepancy_json, m.summary_json,
@@ -1481,6 +1637,7 @@ export function confirmDraftInvoiceTx(
 
     let updated: InvoiceRecord = {
       ...inv,
+      ...(inv.type === 'sale_return' && params.originalInvoiceId ? { originalInvoiceId: params.originalInvoiceId } : {}),
       status: 'confirmed',
       number: confirmedNumber,
       confirmedAt: nowIso,
@@ -1491,10 +1648,10 @@ export function confirmDraftInvoiceTx(
     // OCR supplier bills are financially posted after confirmation, but physical stock
     // and valuation layers are managed only by the GRN workflow.
     if (!(updated.type === 'purchase' && updated.inventoryReceiptManaged)) {
-      updated = applyConfirmedInventoryEffects(db, actor, biz, updated, nowIso);
+      updated = applyConfirmedInventoryEffects(db, actor, biz, updated, nowIso, params);
     }
-    const journal = generateJournalForInvoice(updated, nowIso, { trackInventoryInLedger: true });
-    insertJournalEntryRow(db, journal);
+    postInvoiceJournalTx(db, updated, nowIso);
+    recordInvoiceChequeTx(db, actor, updated);
 
     db.prepare(
       `UPDATE invoices
@@ -1510,7 +1667,7 @@ export function confirmDraftInvoiceTx(
       action: 'تأیید و ثبت فاکتور',
       targetType: 'invoice',
       targetId: updated.id,
-      summary: `تأیید پیش‌نویس و ثبت سند ${updated.number} (${formatToman(updated.grandTotalRial)})`,
+      summary: `تأیید پیش‌نویس و ثبت سند ${updated.number} (${formatToman(updated.grandTotalRial)})${noEntryNote(updated)}`,
       beforeJson: JSON.stringify(beforeSnap),
       afterJson: JSON.stringify({
         id: updated.id,
@@ -1534,13 +1691,32 @@ export function convertDocumentToInvoiceTx(
     const { actor, sourceInvoiceId } = params;
     const biz = getBusinessRecord(db, actor.businessId);
     const row = db
-      .prepare('SELECT data_json FROM invoices WHERE id = ? AND business_id = ?')
-      .get(sourceInvoiceId, actor.businessId) as { data_json: string } | undefined;
+      .prepare('SELECT data_json, version FROM invoices WHERE id = ? AND business_id = ?')
+      .get(sourceInvoiceId, actor.businessId) as { data_json: string; version?: number } | undefined;
     if (!row) {
       throw new HttpServiceError(404, 'پیش‌فاکتور یا سفارش یافت نشد.');
     }
 
     const sourceDoc = JSON.parse(row.data_json) as InvoiceRecord;
+    if (!sourceDoc.docKind || sourceDoc.docKind === 'invoice') {
+      throw new HttpServiceError(409, 'فقط پیش‌فاکتور، پروفرما یا سفارش قابل تبدیل به فاکتور است.');
+    }
+    // Looks at the resulting invoices as well as the mark on the source: conversions made before
+    // the mark existed must not be repeated either. A reversed invoice frees its source.
+    const alreadyConverted = db
+      .prepare(
+        `SELECT number FROM invoices
+         WHERE business_id = ? AND status != 'reversed' AND json_valid(data_json)
+           AND json_extract(data_json, '$.convertedFromId') = ?
+         LIMIT 1`
+      )
+      .get(actor.businessId, sourceDoc.id) as { number: string } | undefined;
+    if (alreadyConverted) {
+      throw new HttpServiceError(409, `این سند قبلاً به فاکتور ${alreadyConverted.number} تبدیل شده است.`);
+    }
+    if (sourceDoc.status !== 'draft' && sourceDoc.status !== 'converted') {
+      throw new HttpServiceError(409, 'این سند دیگر باز نیست و قابل تبدیل به فاکتور نیست.');
+    }
     const sodException = authorizeInvoicePosting(db, actor, {
       type: sourceDoc.type,
       amountRial: sourceDoc.grandTotalRial,
@@ -1573,6 +1749,7 @@ export function convertDocumentToInvoiceTx(
       },
       invId
     );
+    const targetWarehouseId = sourceDoc.warehouseId ?? getDefaultWarehouseId(db, actor.businessId);
 
     let newInv: InvoiceRecord = {
       id: invId,
@@ -1581,7 +1758,8 @@ export function convertDocumentToInvoiceTx(
       type: sourceDoc.type,
       docKind: 'invoice',
       convertedFromId: sourceDoc.id,
-      warehouseId: sourceDoc.warehouseId ?? getDefaultWarehouseId(db, actor.businessId),
+      cheque: sourceDoc.cheque,
+      warehouseId: targetWarehouseId,
       status: 'confirmed',
       partyId: sourceDoc.partyId,
       partyName: sourceDoc.partyName,
@@ -1596,9 +1774,10 @@ export function convertDocumentToInvoiceTx(
       ...computed,
     };
 
+    assertNoReceiptConflict(db, actor.businessId, newInv);
     newInv = applyConfirmedInventoryEffects(db, actor, biz, newInv, nowIso);
-    const journal = generateJournalForInvoice(newInv, nowIso, { trackInventoryInLedger: true });
-    insertJournalEntryRow(db, journal);
+    postInvoiceJournalTx(db, newInv, nowIso);
+    recordInvoiceChequeTx(db, actor, newInv);
 
     db.prepare(
       `INSERT INTO invoices (
@@ -1610,6 +1789,7 @@ export function convertDocumentToInvoiceTx(
       newInv.businessId,
       newInv.number,
       newInv.type,
+      newInv.status,
       newInv.partyId,
       newInv.partyName,
       newInv.issueDateIso,
@@ -1621,6 +1801,24 @@ export function convertDocumentToInvoiceTx(
       nowIso
     );
 
+    const sourceVersion = (row.version ?? sourceDoc.version ?? 1) + 1;
+    const convertedSource: InvoiceRecord = {
+      ...sourceDoc,
+      status: 'converted',
+      convertedToInvoiceId: newInv.id,
+      version: sourceVersion,
+      updatedAt: nowIso,
+    };
+    db.prepare(
+      `UPDATE invoices SET status = 'converted', data_json = ?, version = ?, updated_at = ? WHERE id = ? AND business_id = ?`
+    ).run(
+      JSON.stringify(convertedSource),
+      sourceVersion,
+      nowIso,
+      sourceDoc.id,
+      actor.businessId
+    );
+
     insertAuditLogRow(db, {
       businessId: actor.businessId,
       userId: actor.userId,
@@ -1629,13 +1827,30 @@ export function convertDocumentToInvoiceTx(
       action: 'تبدیل پیش‌فاکتور/سفارش به فاکتور قطعی',
       targetType: 'invoice',
       targetId: newInv.id,
-      summary: `تبدیل ${sourceDoc.number} به فاکتور ${newInv.number} (${formatToman(newInv.grandTotalRial)})`,
+      summary: `تبدیل ${sourceDoc.number} به فاکتور ${newInv.number} (${formatToman(newInv.grandTotalRial)})${noEntryNote(newInv)}`,
       beforeJson: JSON.stringify({ sourceId: sourceDoc.id, sourceNumber: sourceDoc.number }),
       afterJson: JSON.stringify({ id: newInv.id, number: newInv.number, cogsTotalRial: newInv.cogsTotalRial ?? 0, ...sodAudit(sodException) }),
     });
 
     return { invoice: newInv, moduleEnabled: biz.settings.enabledModules ?? [] };
   });
+}
+
+/** Payments applied to an invoice that no longer exists become credit of the party again. */
+function releaseInvoiceAllocationsTx(db: DatabaseSync, businessId: string, invoiceId: string, nowIso: string): number {
+  const active = db
+    .prepare("SELECT id, payment_id, allocated_amount_rial AS amount FROM settlement_allocations WHERE business_id = ? AND invoice_id = ? AND status = 'active'")
+    .all(businessId, invoiceId) as Array<{ id: string; payment_id: string; amount: number }>;
+  const close = db.prepare("UPDATE settlement_allocations SET status = 'reversed' WHERE id = ? AND business_id = ?");
+  const free = db.prepare(
+    `UPDATE settlement_payments SET allocated_amount_rial = allocated_amount_rial - ?,
+       unallocated_amount_rial = unallocated_amount_rial + ?, updated_at_iso = ? WHERE id = ? AND business_id = ?`
+  );
+  for (const a of active) {
+    close.run(a.id, businessId);
+    free.run(a.amount, a.amount, nowIso, a.payment_id, businessId);
+  }
+  return active.reduce((s, a) => s + a.amount, 0);
 }
 
 export function reverseConfirmedInvoiceTx(
@@ -1672,7 +1887,11 @@ export function reverseConfirmedInvoiceTx(
       );
     }
 
+    if (inv.type === 'sale' && hasConfirmedReturns(db, actor.businessId, inv.id)) {
+      throw new HttpServiceError(409, 'برای این فروش برگشت ثبت شده است؛ ابتدا فاکتور برگشت آن را برگردانید.');
+    }
     assertPeriodNotLocked(inv.issueDateIso, biz.settings.lockedUntilIso);
+    assertPeriodNotLocked(todayIsoDate(), biz.settings.lockedUntilIso);
     const origRow = db
       .prepare('SELECT * FROM journal_entries WHERE reference_id = ? AND business_id = ? AND is_reversal = 0 LIMIT 1')
       .get(inv.id, actor.businessId) as
@@ -1690,6 +1909,7 @@ export function reverseConfirmedInvoiceTx(
       | undefined;
 
     const nowIso = new Date().toISOString();
+    cancelLinkedChequesTx(db, actor, { invoiceId: inv.id }, todayIsoDate());
     let reversalId: string | undefined;
     if (origRow) {
       const rev = createReversalJournal(
@@ -1716,14 +1936,14 @@ export function reverseConfirmedInvoiceTx(
     const defaultWh = getDefaultWarehouseId(db, actor.businessId);
     const targetWhId = inv.warehouseId ?? defaultWh;
 
-    // Restore FEFO batch quantities
-    if (Array.isArray(inv.batchAllocations)) {
-      for (const alloc of inv.batchAllocations) {
-        db.prepare('UPDATE product_batches SET qty_on_hand = qty_on_hand + ? WHERE id = ? AND business_id = ?').run(
-          alloc.qty,
-          alloc.batchId,
-          actor.businessId
-        );
+    // Undo the batch quantities: goods that went out come back, goods that came in leave again.
+    const batchSign = inv.type === 'purchase' || inv.type === 'sale_return' ? -1 : 1;
+    for (const alloc of inv.batchAllocations ?? []) {
+      const changed = db
+        .prepare('UPDATE product_batches SET qty_on_hand = qty_on_hand + ? WHERE id = ? AND business_id = ? AND qty_on_hand + ? >= 0')
+        .run(batchSign * alloc.qty, alloc.batchId, actor.businessId, batchSign * alloc.qty);
+      if (batchSign < 0 && Number(changed.changes) !== 1) {
+        throw new HttpServiceError(409, `بخشی از لات ${alloc.lotNumber} این سند قبلاً از انبار خارج شده است؛ برگردان آن ممکن نیست.`);
       }
     }
 
@@ -1875,14 +2095,19 @@ export function reverseConfirmedInvoiceTx(
       // those goods are still fully on hand; otherwise stock, layers and ledger would diverge.
       const createdLayers = db
         .prepare(
-          'SELECT id, product_id, initial_qty, remaining_qty FROM stock_valuation_layers WHERE business_id = ? AND source_id = ? AND source_type = ?'
+          'SELECT id, product_id, initial_qty, remaining_qty, unit_cost_rial FROM stock_valuation_layers WHERE business_id = ? AND source_id = ? AND source_type = ?'
         )
-        .all(actor.businessId, inv.id, inv.type) as Array<{ id: string; product_id: string; initial_qty: number; remaining_qty: number }>;
+        .all(actor.businessId, inv.id, inv.type) as Array<{ id: string; product_id: string; initial_qty: number; remaining_qty: number; unit_cost_rial: number }>;
       const consumedError =
         inv.type === 'purchase'
           ? 'بخشی از کالاهای این فاکتور خرید قبلاً فروخته، مرجوع یا مصرف شده است؛ برگردان آن ممکن نیست. ابتدا اسناد خروج بعدی را برگردانید یا برگشت از خرید ثبت کنید.'
           : 'بخشی از کالاهای این برگشت از فروش دوباره فروخته یا مصرف شده است؛ برگردان آن ممکن نیست. ابتدا اسناد خروج بعدی را برگردانید.';
-      if (createdLayers.some((cl) => cl.remaining_qty < cl.initial_qty)) {
+      // Weighted average merges layers at every sale, so there the goods are looked for in the pool of
+      // their warehouse. FIFO keeps layers apart and needs these very ones untouched.
+      const pooledProducts = new Set(
+        createdLayers.filter((cl) => cl.remaining_qty < cl.initial_qty).map((cl) => cl.product_id)
+      );
+      if (pooledProducts.size > 0 && (biz.settings.inventoryValuationMethod ?? 'weighted_avg') !== 'weighted_avg') {
         throw new HttpServiceError(409, consumedError);
       }
       const qtyByProduct = new Map<string, number>();
@@ -1895,7 +2120,42 @@ export function reverseConfirmedInvoiceTx(
       }
 
       const zeroLayerStmt = db.prepare('UPDATE stock_valuation_layers SET remaining_qty = 0 WHERE id = ? AND business_id = ?');
+      for (const productId of pooledProducts) {
+        const own = createdLayers.filter((cl) => cl.product_id === productId);
+        const qty = own.reduce((s, cl) => s + cl.initial_qty, 0);
+        const valueRial = own.reduce((s, cl) => s + cl.initial_qty * cl.unit_cost_rial, 0);
+        const pool = selectEngineValuationPool(layers, productId, targetWhId, defaultWh);
+        const totals = getProductLayerTotals(pool, productId);
+        const leftQty = totals.totalQty - qty;
+        const leftRial = totals.totalValueRial - valueRial;
+        if (leftQty < 0) throw new HttpServiceError(409, consumedError);
+        if (leftRial < 0 || (leftQty === 0 && leftRial !== 0)) {
+          throw new HttpServiceError(
+            409,
+            'بهای میانگین کالا پس از این سند تغییر کرده و ارزش باقی‌مانده انبار با بهای آن نمی‌خواند؛ به‌جای برگردان، برگشت کالا ثبت کنید.'
+          );
+        }
+        for (const l of pool) {
+          zeroLayerStmt.run(l.id, actor.businessId);
+          l.remainingQty = 0;
+        }
+        if (leftQty > 0) {
+          insertExactIntegerLayers(db, layers, {
+            idPrefix: `svl_wavg_rev_${inv.id}_${Math.random().toString(36).slice(2, 7)}`,
+            businessId: actor.businessId,
+            productId,
+            warehouseId: targetWhId,
+            sourceType: 'adjustment',
+            sourceId: inv.id,
+            qty: leftQty,
+            totalValueRial: leftRial,
+            acquiredDateIso: inv.issueDateIso,
+            nowIso,
+          });
+        }
+      }
       for (const cl of createdLayers) {
+        if (pooledProducts.has(cl.product_id)) continue;
         zeroLayerStmt.run(cl.id, actor.businessId);
         const mem = layers.find((l) => l.id === cl.id);
         if (mem) mem.remainingQty = 0;
@@ -1939,15 +2199,33 @@ export function reverseConfirmedInvoiceTx(
       );
       for (const c of inv.costAllocations ?? []) {
         if (c.layerId && c.qty > 0) restoreLayerStmt.run(c.qty, c.layerId, actor.businessId);
+        else if (c.qty > 0) {
+          insertExactIntegerLayers(db, layers, {
+            idPrefix: `svl_rev_${inv.id}_${c.lineIndex}_${Math.random().toString(36).slice(2, 7)}`,
+            businessId: actor.businessId,
+            productId: c.productId,
+            warehouseId: targetWhId,
+            sourceType: 'adjustment',
+            sourceId: inv.id,
+            qty: c.qty,
+            totalValueRial: c.totalCostRial,
+            acquiredDateIso: inv.issueDateIso,
+            nowIso,
+          });
+        }
       }
+      const restoredLayers = loadValuationLayers(db, actor.businessId, productScope);
       for (const line of inv.lines) {
         if (!line.productId) continue;
         const prod = productsMap.get(line.productId);
         if (!prod) continue;
         const nextStock = prod.stock_qty + line.qty;
         prod.stock_qty = nextStock;
-        db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
+        const totalsAfter = getProductLayerTotals(restoredLayers, prod.id);
+        if (totalsAfter.totalQty > 0) prod.cost_price_rial = totalsAfter.avgUnitCostRial;
+        db.prepare('UPDATE products SET stock_qty = ?, cost_price_rial = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
           nextStock,
+          prod.cost_price_rial,
           nowIso,
           prod.id,
           actor.businessId
@@ -1968,6 +2246,8 @@ export function reverseConfirmedInvoiceTx(
         );
       }
     }
+
+    const freedRial = releaseInvoiceAllocationsTx(db, actor.businessId, inv.id, nowIso);
 
     const beforeSnap = { id: inv.id, number: inv.number, status: inv.status, version: row.version ?? inv.version ?? 1 };
     const nextVersion = (row.version ?? inv.version ?? 1) + 1;
@@ -1993,7 +2273,7 @@ export function reverseConfirmedInvoiceTx(
       action: 'برگردان سند فاکتور',
       targetType: 'invoice',
       targetId: inv.id,
-      summary: `برگردان ${inv.number} با ثبت سند معکوس در دفتر روزنامه`,
+      summary: `برگردان ${inv.number}${reversalId ? ' با ثبت سند معکوس در دفتر روزنامه' : ' (سند حسابداری نداشت)'}${freedRial > 0 ? `؛ ${formatToman(freedRial)} تسویه به اعتبار آزاد طرف‌حساب برگشت` : ''}`,
       beforeJson: JSON.stringify(beforeSnap),
       afterJson: JSON.stringify({
         id: reversedInv.id,
@@ -2193,8 +2473,7 @@ export function resolveReviewItemTx(
 
     if (!isOcrPurchaseDraft) {
       inv = applyConfirmedInventoryEffects(db, actor, biz, inv, nowIso);
-      const journal = generateJournalForInvoice(inv, nowIso, { trackInventoryInLedger: true });
-      insertJournalEntryRow(db, journal);
+      postInvoiceJournalTx(db, inv, nowIso);
     }
 
     db.prepare(
@@ -2234,7 +2513,7 @@ export function resolveReviewItemTx(
       targetId: inv.id,
       summary: isOcrPurchaseDraft
         ? `پیش‌نویس خرید ${inv.number} برای «${party.name}» ایجاد شد؛ موجودی تغییر نکرد.`
-        : `تأیید «${item.title}» و صدور سند ${inv.number} به مبلغ ${formatToman(inv.grandTotalRial)}`,
+        : `تأیید «${item.title}» و صدور سند ${inv.number} به مبلغ ${formatToman(inv.grandTotalRial)}${noEntryNote(inv)}`,
       beforeJson: JSON.stringify({ reviewId: item.id, status: row.status }),
       afterJson: JSON.stringify({ invoiceId: inv.id, number: inv.number, cogsTotalRial: inv.cogsTotalRial ?? 0, ...sodAudit(sodException) }),
     });

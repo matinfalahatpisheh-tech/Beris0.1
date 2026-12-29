@@ -1,6 +1,8 @@
 import {
   buildLedgerAggregate,
   computeLiquiditySummary,
+  invoiceOpenBalanceRial,
+  monthlyNetSalesRial,
   computePartyBalances,
   getCheckReminderStage,
   performThreeWayMatch,
@@ -415,13 +417,13 @@ export function buildHomeDataBundle(
     : [];
 
   const openOrders = scopedInvoices.filter(
-    (i) => i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma'
+    (i) => i.status !== 'converted' && (i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma')
   );
   const unpaidSales = scopedInvoices.filter(
-    (i) => i.type === 'sale' && i.status === 'confirmed' && i.remainingCreditRial > 0
+    (i) => i.type === 'sale' && i.status === 'confirmed' && invoiceOpenBalanceRial(i) > 0
   );
   const openPurchases = scopedInvoices.filter(
-    (i) => i.type === 'purchase' && (i.status === 'draft' || i.docKind === 'order')
+    (i) => i.type === 'purchase' && i.status !== 'converted' && (i.status === 'draft' || i.docKind === 'order')
   );
   const openHandoffs = (workspace.workPods ?? []).flatMap((pod) =>
     pod.items
@@ -632,14 +634,14 @@ export function buildHomeDataBundle(
         id: i.id,
         title: `${i.number} · ${i.partyName}`,
         meta: `سررسید: ${jalaliDateLabel(i.dueDateIso)}`,
-        amountRial: i.remainingCreditRial,
+        amountRial: invoiceOpenBalanceRial(i),
       })),
       fullPageTarget: { pillar: 'finance_people', subTarget: 'receivables', labelFa: 'پیگیری مطالبات', labelEn: 'Receivables' },
       trace: {
         label: 'فاکتورهای پرداخت‌نشده',
         formula: 'تعداد فاکتورهای فروش دارای مانده تسویه‌نشده',
         documentIds: unpaidSales.slice(0, 5).map((i) => i.number),
-        details: [`جمع مانده باز: ${formatToman(unpaidSales.reduce((s, i) => s + i.remainingCreditRial, 0))}`],
+        details: [`جمع مانده باز: ${formatToman(unpaidSales.reduce((s, i) => s + invoiceOpenBalanceRial(i), 0))}`],
         timestampIso: lastUpdatedIso,
       },
     });
@@ -1931,14 +1933,12 @@ export function buildPersonalWorkspaceBundle(params: {
   }
 
   // --- Performance (strictly deterministic from real records) ---
-  const confirmedSalesRial = workspace.invoices
-    .filter((i) => i.type === 'sale' && i.status === 'confirmed')
-    .reduce((sum, i) => sum + i.grandTotalRial, 0);
+  const confirmedSalesRial = monthlyNetSalesRial(workspace.invoices, asOfIso);
   const monthlyTargetRial = policy?.monthlyTargetRial && policy.monthlyTargetRial > 0 ? policy.monthlyTargetRial : null;
-  const targetPct = monthlyTargetRial ? Math.min(100, Math.round((confirmedSalesRial / monthlyTargetRial) * 100)) : null;
+  const targetPct = monthlyTargetRial ? Math.min(100, Math.max(0, Math.round((confirmedSalesRial / monthlyTargetRial) * 100))) : null;
   const commissionRatePct = policy?.commissionRatePct ?? null;
   const estimatedCommissionRial =
-    monthlyTargetRial && commissionRatePct ? Math.round((confirmedSalesRial * commissionRatePct) / 100) : null;
+    monthlyTargetRial && commissionRatePct ? Math.max(0, Math.round((confirmedSalesRial * commissionRatePct) / 100)) : null;
 
   const completedHandoffsCount = tasks.filter((t) => t.source === 'pod_handoff' && t.isCompleted).length;
   const openAssignedCount = tasks.filter((t) => !t.isCompleted).length;

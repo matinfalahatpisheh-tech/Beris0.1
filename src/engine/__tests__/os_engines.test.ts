@@ -410,6 +410,12 @@ describe('Security guards and idempotent database migrations', () => {
       '024_enterprise_list_sort_indexes',
       '025_document_sequences_and_invoice_number_unique',
       '026_housekeeping_indexes',
+      '027_repair_shifted_converted_invoices',
+      '028_checks_settlement_link',
+      '029_unlock_sales_orders',
+      '030_register_simple_settlements',
+      '031_party_merges',
+      '032_free_settlements_of_reversed_invoices',
       '040_repair_placeholder_warehouse_policies',
       '041_user_must_change_password',
     ]);

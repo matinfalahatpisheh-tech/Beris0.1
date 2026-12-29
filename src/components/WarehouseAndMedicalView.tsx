@@ -96,6 +96,7 @@ export function WarehouseAndMedicalView({
   const [batLot, setBatLot] = useState('');
   const [batExpiry, setBatExpiry] = useState(addDaysIso(today, 180));
   const [batQty, setBatQty] = useState(20);
+  const [batExisting, setBatExisting] = useState(false);
   const [recallTrace, setRecallTrace] = useState<RecallTraceReport | null>(null);
 
   // Contract form
@@ -250,6 +251,7 @@ export function WarehouseAndMedicalView({
         mfgDateIso: today,
         expiryDateIso: batExpiry,
         qty: batQty,
+        existingStock: batExisting,
       },
       async () => {
         setBatLot('');
@@ -845,6 +847,13 @@ export function WarehouseAndMedicalView({
                 </button>
               </div>
             </div>
+            <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+              <input type="checkbox" checked={batExisting} onChange={(e) => setBatExisting(e.target.checked)} />
+              {t(
+                'این کالا از قبل در انبار است و فقط شماره لات ندارد (موجودی اضافه نمی‌شود)',
+                'These goods are already in stock and only lack a lot (stock is not increased)'
+              )}
+            </label>
           </form>
 
           {/* Recall Trace Report Banner */}

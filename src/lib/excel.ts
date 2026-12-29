@@ -1,3 +1,4 @@
+import { invoiceOpenBalanceRial } from '../engine/accounting.ts';
 import { jalaliDateLabel } from '../engine/jalali.ts';
 import { rialToToman } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
@@ -52,13 +53,13 @@ export function downloadBusinessExcelWorkbook(params: {
   const invoiceRows = params.invoices.map((inv) => [
     inv.number,
     inv.type === 'sale' ? 'فروش' : inv.type === 'purchase' ? 'خرید' : 'برگشت',
-    inv.status === 'confirmed' ? 'ثبت قطعی' : inv.status === 'draft' ? 'پیش‌نویس' : 'برگردان',
+    inv.status === 'confirmed' ? 'ثبت قطعی' : inv.status === 'draft' ? 'پیش‌نویس' : inv.status === 'converted' ? 'تبدیل‌شده' : 'برگردان',
     inv.partyName,
     jalaliDateLabel(inv.issueDateIso),
     jalaliDateLabel(inv.dueDateIso),
     rialToToman(inv.grandTotalRial),
     rialToToman(inv.paidTotalRial),
-    rialToToman(inv.remainingCreditRial),
+    rialToToman(invoiceOpenBalanceRial(inv)),
   ]);
 
   const checkStatusFa: Record<string, string> = {
@@ -67,6 +68,7 @@ export function downloadBusinessExcelWorkbook(params: {
     cleared: 'وصول شده',
     bounced: 'برگشتی',
     endorsed: 'واگذار شده',
+    cancelled: 'باطل‌شده',
   };
 
   const checkRows = params.checks.map((c) => [

@@ -97,6 +97,9 @@ describe('invoice lifecycle: weighted-average valuation is warehouse scoped', ()
     addProduct(db, 'prd_x', 50);
     addLayer(db, 'lyr_legacy', 'prd_x', null, 40, 100);
     addLayer(db, 'lyr_b', 'prd_x', 'wh_b', 2, 300);
+    // 10 of the 50 lie in warehouse B; a sale takes only what the warehouse really has.
+    db.prepare(`INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
+      VALUES ('mov_b', ?, 'prd_x', 'wh_b', 'transfer_in', 10, 100, 'transfer', 't', '', 'u', ?)`).run(actor.businessId, NOW);
     invoice(db, 'sale', 'prd_x', 5, 500, 'wh_b');
     const legacy = db.prepare('SELECT remaining_qty FROM stock_valuation_layers WHERE id = ?').get('lyr_legacy') as { remaining_qty: number };
     expect(legacy.remaining_qty).toBe(40);

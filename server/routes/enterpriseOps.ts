@@ -28,6 +28,7 @@ import {
   resolveQualityInspectionTx,
   runThreeWayMatchTx,
 } from '../services/procurementService.ts';
+import { createReceiptInvoiceDraftTx } from '../services/receiptLinkService.ts';
 import {
   createMixedSettlementTx,
   getSettlementOverview,
@@ -352,6 +353,31 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
         res.status(result.statusCode).json(result.body);
       } catch (err) {
         handleErr(res, err, 'خطا در اجرای کنترل سه‌طرفه.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/enterprise/procurement/grns/:id/invoice-draft',
+    requireAuth,
+    requirePermission('procurement.three_way_match.manage'),
+    (req: AuthenticatedRequest, res) => {
+      const s = req.session!;
+      const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
+      try {
+        const result = executeIdempotentMutation(db, {
+          businessId: s.businessId,
+          idempotencyKey: idemKey,
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 201,
+            body: createReceiptInvoiceDraftTx(db, actorFrom(req), String(req.params.id)),
+          }),
+        });
+        res.status(result.statusCode).json(result.body);
+      } catch (err) {
+        handleErr(res, err, 'خطا در ساخت پیش‌نویس فاکتور از رسید.');
       }
     }
   );

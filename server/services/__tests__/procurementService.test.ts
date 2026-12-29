@@ -62,7 +62,7 @@ function makeDatabase() {
   ]) {
     db.prepare(
       `INSERT INTO products (id, business_id, sku, name, unit, unit_price_rial, cost_price_rial, stock_qty, min_stock_threshold, track_batches)
-       VALUES (?, ?, ?, ?, 'بسته', ?, ?, 10, 2, 1)`
+       VALUES (?, ?, ?, ?, 'بسته', ?, ?, 10, 2, 0)`
     ).run(id, 'biz_test', sku, name, Number(cost) * 2, Number(cost));
   }
 

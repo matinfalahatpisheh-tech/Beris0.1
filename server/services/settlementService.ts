@@ -2,20 +2,21 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   ACCOUNT_NAMES,
   assertJournalBalanced,
-  assertPeriodNotLocked,
   createReversalJournal,
 } from '../../src/engine/accounting.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import type { AccountCode, JournalEntry, JournalLine } from '../../src/engine/types.ts';
-import { getBusinessById, insertAuditLogRow } from '../db.ts';
+import { insertAuditLogRow } from '../db.ts';
 import {
   assertActorAmountLimit,
   assertActorPermission,
   enforceSegregationOfDuties,
   sodAuditJson,
 } from './actorAuthorization.ts';
+import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import { assertPostingDateOpen } from './periodLock.ts';
 import { runInTransaction } from './transaction.ts';
 
 export type PaymentInstrumentKind = 'cash' | 'bank_transfer' | 'card_pos' | 'cheque';
@@ -25,7 +26,11 @@ export interface PaymentInstrument {
   amountRial: number;
   referenceNumber?: string;
   bankAccountLabel?: string;
+  /** The next four identify the cheque and are required for `cheque`. */
   sayadId?: string;
+  serialNumber?: string;
+  bankName?: string;
+  dueDateIso?: string;
 }
 
 export interface InvoiceAllocationInput {
@@ -255,14 +260,8 @@ export function createMixedSettlementTx(
   }
 ) {
   const auth = assertActorPermission(db, actor, 'finance.settlement.create', {}, 'مجوز ثبت دریافت یا پرداخت وجه را ندارید.');
-  const biz = getBusinessById(params.partyId ? actor.businessId : actor.businessId);
-  const dateIso = params.dateIso && /^\d{4}-\d{2}-\d{2}$/.test(params.dateIso)
-    ? params.dateIso
-    : todayIsoDate();
-
-  if (biz) {
-    assertPeriodNotLocked(dateIso, biz.settings.lockedUntilIso);
-  }
+  const dateIso = params.dateIso || todayIsoDate();
+  assertPostingDateOpen(db, actor.businessId, dateIso);
 
   if (!Array.isArray(params.instruments) || params.instruments.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک روش پرداخت (نقد، بانکی، کارتخوان یا چک) الزامی است.');
@@ -279,7 +278,7 @@ export function createMixedSettlementTx(
       amountRial,
       referenceNumber: inst.referenceNumber ? String(inst.referenceNumber).trim() : undefined,
       bankAccountLabel: inst.bankAccountLabel ? String(inst.bankAccountLabel).trim() : undefined,
-      sayadId: inst.sayadId ? String(inst.sayadId).trim() : undefined,
+      ...(inst.kind === 'cheque' ? requireChequeDetails(inst) : {}),
     };
   });
 
@@ -366,6 +365,7 @@ export function createMixedSettlementTx(
         lines.push({
           accountCode: acc,
           accountName: ACCOUNT_NAMES[acc],
+          ...(acc === '1120' ? { partyId: party.id } : {}),
           debitRial: amt,
           creditRial: 0,
         });
@@ -389,6 +389,7 @@ export function createMixedSettlementTx(
         lines.push({
           accountCode: acc,
           accountName: ACCOUNT_NAMES[acc],
+          ...(acc === '2120' ? { partyId: party.id } : {}),
           debitRial: 0,
           creditRial: amt,
         });
@@ -449,6 +450,20 @@ export function createMixedSettlementTx(
       insAlloc.run(genId('sal'), actor.businessId, paymentId, al.invoiceId, al.amountRial, nowIso);
     }
 
+    for (const inst of cleanInstruments) {
+      if (inst.kind !== 'cheque') continue;
+      insertPaymentChequeTx(db, actor, {
+        direction: params.direction === 'receive' ? 'receivable' : 'payable',
+        partyId: party.id,
+        partyName: party.name,
+        amountRial: inst.amountRial,
+        issueDateIso: dateIso,
+        cheque: inst,
+        settlementPaymentId: paymentId,
+        documentLabel: 'سند تسویه',
+      });
+    }
+
     insertAuditLogRow(db, {
       businessId: actor.businessId,
       userId: actor.userId,
@@ -472,6 +487,48 @@ export function createMixedSettlementTx(
       journalEntryId: journalId,
       allocations: cleanAllocations,
     };
+  });
+}
+
+/** The simple receipt/payment form: one amount for a party, applied to its oldest open invoices first. */
+export function recordPartySettlementTx(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  params: {
+    partyId: string;
+    direction: 'receive' | 'pay';
+    channel: 'cash' | 'bank';
+    amountRial: number;
+    dateIso?: string;
+    notes?: string;
+  }
+) {
+  return runInTransaction(db, () => {
+    const types = params.direction === 'receive' ? ['sale', 'purchase_return'] : ['purchase', 'sale_return'];
+    const invoices = db
+      .prepare(
+        `SELECT id FROM invoices
+         WHERE business_id = ? AND party_id = ? AND status = 'confirmed' AND type IN (?, ?)
+         ORDER BY due_date_iso ASC, issue_date_iso ASC, created_at ASC`
+      )
+      .all(actor.businessId, params.partyId, ...types) as Array<{ id: string }>;
+    const allocations: InvoiceAllocationInput[] = [];
+    let left = params.amountRial;
+    for (const { id } of invoices) {
+      if (left <= 0) break;
+      const amountRial = Math.min(left, computeInvoiceOutstandingRial(db, actor.businessId, id).outstandingRial);
+      if (amountRial <= 0) continue;
+      allocations.push({ invoiceId: id, amountRial });
+      left -= amountRial;
+    }
+    return createMixedSettlementTx(db, actor, {
+      direction: params.direction,
+      partyId: params.partyId,
+      dateIso: params.dateIso,
+      instruments: [{ kind: params.channel === 'cash' ? 'cash' : 'bank_transfer', amountRial: params.amountRial }],
+      allocations,
+      notes: params.notes,
+    });
   });
 }
 
@@ -520,6 +577,9 @@ export function reverseSettlementPaymentTx(
 
     const nowIso = new Date().toISOString();
     const dateIso = todayIsoDate();
+    assertPostingDateOpen(db, actor.businessId, dateIso);
+
+    cancelLinkedChequesTx(db, actor, { settlementPaymentId: pay.id }, dateIso);
 
     let reversalJournalId: string | null = null;
     if (pay.journal_entry_id) {

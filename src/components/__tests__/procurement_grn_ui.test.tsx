@@ -265,7 +265,8 @@ describe('procurement goods receipt UI', () => {
       String(url) === '/api/enterprise/procurement/grns' && init?.method === 'POST'
     )).toHaveLength(0);
     expect(await screen.findByText(/رسید کالا برای سفارش PO-1001 در صف آفلاین ذخیره شد/)).toBeTruthy();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    // The sheet leaves with an exit animation.
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     view.rerender(procurementView({
       isOffline: true,

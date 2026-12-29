@@ -220,6 +220,88 @@ describe('Check lifecycle, aging, risk score, and period lock', () => {
     ).toThrow();
   });
 
+  describe('re-presented cheques keep the ledger in step with the cheque', () => {
+    const cheque = (direction: CheckRecord['direction']): CheckRecord => ({
+      id: 'chk_rep',
+      businessId: 'b1',
+      direction,
+      partyId: 'party_1',
+      partyName: 'طرف‌حساب',
+      sayadId: '1234567890123456',
+      serialNumber: '1',
+      bankName: 'ملت',
+      amountRial: 1000,
+      issueDateIso: '2026-12-01',
+      dueDateIso: '2026-12-10',
+      status: 'in_flow',
+      notes: '',
+      createdAt: '2026-12-01',
+      updatedAt: '2026-12-01',
+    });
+    const run = (direction: CheckRecord['direction'], path: CheckRecord['status'][]) => {
+      const check = cheque(direction);
+      const entries = [generateJournalForCheckReceipt(check, 'u1', '2026-12-01')];
+      let previous: CheckRecord['status'] = 'in_flow';
+      for (const next of path) {
+        const entry = generateJournalForCheckStatusChange(check, previous, next, '2026-12-11', 'u1', '2026-12-11');
+        if (entry) entries.push(entry);
+        previous = next;
+      }
+      const balance = (code: string) =>
+        entries
+          .flatMap((e) => e.lines)
+          .filter((l) => l.accountCode === code)
+          .reduce((sum, l) => sum + l.debitRial - l.creditRial, 0);
+      return { balance, last: entries.at(-1)! };
+    };
+
+    it('receivable: bounced, re-deposited, then cleared empties 1120 and settles the customer', () => {
+      const { balance } = run('receivable', ['deposited', 'bounced', 'deposited', 'cleared']);
+      expect(balance('1120')).toBe(0);
+      expect(balance('1100')).toBe(-1000);
+      expect(balance('1020')).toBe(1000);
+    });
+
+    it('receivable: a second bounce does not double the customer debt', () => {
+      const { balance } = run('receivable', ['bounced', 'deposited', 'bounced']);
+      expect(balance('1120')).toBe(0);
+      expect(balance('1100')).toBe(0);
+    });
+
+    it('receivable: clearing straight after a bounce credits the customer', () => {
+      const { balance } = run('receivable', ['bounced', 'cleared']);
+      expect(balance('1120')).toBe(0);
+      expect(balance('1100')).toBe(-1000);
+    });
+
+    it('payable: clearing after a bounce settles the supplier, directly or after re-presentation', () => {
+      for (const path of [
+        ['bounced', 'cleared'],
+        ['bounced', 'deposited', 'cleared'],
+      ] as CheckRecord['status'][][]) {
+        const { balance } = run('payable', path);
+        expect(balance('2120')).toBe(0);
+        expect(balance('2100')).toBe(1000);
+        expect(balance('1020')).toBe(-1000);
+      }
+    });
+
+    it('only a receivable cheque can be endorsed, and only to a named party', () => {
+      const go = (direction: CheckRecord['direction'], endorsedToPartyId?: string) => () =>
+        generateJournalForCheckStatusChange(
+          { ...cheque(direction), endorsedToPartyId },
+          'in_flow',
+          'endorsed',
+          '2026-12-11',
+          'u1',
+          '2026-12-11'
+        );
+      expect(go('payable', 'party_2')).toThrow();
+      expect(go('receivable')).toThrow();
+      expect(go('receivable', 'party_2')()?.lines[0]).toMatchObject({ accountCode: '2100', partyId: 'party_2' });
+    });
+  });
+
   it('computes liquidity summary, reminder stages, period locks, Sayad & Moadian checks', () => {
     expect(getCheckReminderStage('2026-12-15', '2026-12-14')).toBe(1);
     expect(getCheckReminderStage('2026-12-17', '2026-12-14')).toBe(3);

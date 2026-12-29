@@ -108,6 +108,13 @@ export function parseIsoDateParts(isoDate: string): { year: number; month: numbe
   return { year: parts[0], month: parts[1], day: parts[2] };
 }
 
+/** True only for a real calendar date written exactly as YYYY-MM-DD. */
+export function isIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 export function toIsoDateString(date: Date): string {
   const y = date.getUTCFullYear();
   const m = String(date.getUTCMonth() + 1).padStart(2, '0');

@@ -191,7 +191,7 @@ describe('manual journal and memories are atomic', () => {
 });
 
 describe('party merge', () => {
-  it('moves journal party references and only touches matching entries', () => {
+  it('keeps posted entries as they were and records who the party is now', () => {
     const db = makeDb();
     const ins = db.prepare(
       `INSERT INTO journal_entries (id, business_id, date_iso, reference_type, reference_id, description, lines_json, created_by, created_at)
@@ -201,7 +201,8 @@ describe('party merge', () => {
     ins.run('j2', 'biz_a', 'r2', JSON.stringify([{ accountCode: '1100', accountName: 'x', partyId: 'pty_a', debitRial: 5, creditRial: 0 }]), NOW);
     mergePartiesTx(db, actor, { id: 'pty_a', name: 'مشتری الف' }, { id: 'pty_dup', name: 'مشتری تکراری' });
     const j1 = db.prepare("SELECT lines_json FROM journal_entries WHERE id='j1'").get() as { lines_json: string };
-    expect(JSON.parse(j1.lines_json)[0].partyId).toBe('pty_a');
+    expect(JSON.parse(j1.lines_json)[0].partyId).toBe('pty_dup');
+    expect(db.prepare('SELECT merged_party_id AS m, primary_party_id AS p FROM party_merges').all()).toEqual([{ m: 'pty_dup', p: 'pty_a' }]);
     expect(count(db, "SELECT COUNT(*) c FROM parties WHERE id='pty_dup'")).toBe(0);
   });
 });

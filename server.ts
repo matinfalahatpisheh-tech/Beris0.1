@@ -6,6 +6,7 @@ import compression from 'compression';
 import express from 'express';
 import {
   assertPeriodNotLocked,
+  parsePeriodLock,
   computeInvoiceTotals,
   computeLiquiditySummary,
   computePartyBalances,
@@ -13,7 +14,6 @@ import {
   generateJournalForCheckReceipt,
   generateJournalForCheckStatusChange,
   generateJournalForExpense,
-  generateJournalForSettlement,
   getCheckReminderStage,
   validateSayadId,
 } from './src/engine/accounting.ts';
@@ -100,6 +100,9 @@ import { registerExperienceOsRoutes } from './server/routes/experienceOs.ts';
 import { registerEnterpriseOpsRoutes } from './server/routes/enterpriseOps.ts';
 import { registerSearchRoutes } from './server/routes/search.ts';
 import { registerWorkbookIntelligenceRoutes } from './server/routes/workbookIntelligence.ts';
+import { recordPartySettlementTx } from './server/services/settlementService.ts';
+import { postMissingRepresentationTx } from './server/services/checkLedgerService.ts';
+import { adjustStockTx, postStockValueJournalTx } from './server/services/inventoryAdjustmentService.ts';
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
@@ -769,10 +772,14 @@ app.post(
       paidCashRial = 0,
       paidBankRial = 0,
       paidCheckRial = 0,
+      cheque,
       notes = '',
       confirmNow = false,
       docKind = 'invoice',
       warehouseId,
+      separateFromReceipts,
+      originalInvoiceId,
+      withoutOriginalInvoice,
     } = req.body ?? {};
 
 
@@ -796,10 +803,14 @@ app.post(
             paidCashRial,
             paidBankRial,
             paidCheckRial,
+            cheque,
             notes,
             confirmNow,
             docKind,
             warehouseId: warehouseId ? String(warehouseId) : undefined,
+            separateFromReceipts: separateFromReceipts === true,
+            originalInvoiceId: originalInvoiceId ? String(originalInvoiceId) : undefined,
+            withoutOriginalInvoice: withoutOriginalInvoice === true,
           }),
         }),
       });
@@ -833,6 +844,9 @@ app.post(
           body: confirmDraftInvoiceTx(db, {
             actor: { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
             invoiceId: String(req.params.id),
+            separateFromReceipts: req.body?.separateFromReceipts === true,
+            originalInvoiceId: req.body?.originalInvoiceId ? String(req.body.originalInvoiceId) : undefined,
+            withoutOriginalInvoice: req.body?.withoutOriginalInvoice === true,
           }),
         }),
       });
@@ -1086,7 +1100,8 @@ app.post(
             const ep = db
               .prepare('SELECT name FROM parties WHERE id = ? AND business_id = ?')
               .get(String(endorsedToPartyId), s.businessId) as { name: string } | undefined;
-            endorsedName = ep?.name;
+            if (!ep) throw new HttpServiceError(404, 'طرف‌حساب گیرنده چک یافت نشد.');
+            endorsedName = ep.name;
           }
 
           const check: CheckRecord = {
@@ -1111,6 +1126,7 @@ app.post(
           };
 
           const nowIso = new Date().toISOString();
+          postMissingRepresentationTx(db, check, actionDateIso, s.userId, nowIso);
           const journal = generateJournalForCheckStatusChange(
             check,
             row.status,
@@ -1362,62 +1378,25 @@ app.post(
         method: req.method,
         path: req.path,
         execute: () => {
-          const party = db
-            .prepare('SELECT id, name FROM parties WHERE id = ? AND business_id = ?')
-            .get(String(partyId), s.businessId) as { id: string; name: string } | undefined;
-          if (!party) {
-            throw new HttpServiceError(400, 'طرف‌حساب انتخاب‌شده یافت نشد.');
-          }
           assertActorAmountLimit(resolveActorAuth(db, s), amt);
-          assertPeriodNotLocked(String(dateIso), biz.settings.lockedUntilIso);
-          const nowIso = new Date().toISOString();
-          const settlementId = `stl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-          const journal = generateJournalForSettlement(
-            {
-              id: settlementId,
-              businessId: s.businessId,
-              direction: direction === 'pay' ? 'pay' : 'receive',
-              partyId: party.id,
-              partyName: party.name,
-              amountRial: amt,
-              channel: channel === 'cash' ? 'cash' : 'bank',
-              dateIso: String(dateIso),
-              notes: String(notes),
+          return {
+            statusCode: 200,
+            body: {
+              ok: true,
+              settlement: recordPartySettlementTx(
+                db,
+                { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+                {
+                  partyId: String(partyId ?? ''),
+                  direction: direction === 'pay' ? 'pay' : 'receive',
+                  channel: channel === 'cash' ? 'cash' : 'bank',
+                  amountRial: amt,
+                  dateIso: String(dateIso),
+                  notes: String(notes),
+                }
+              ),
             },
-            s.userId,
-            nowIso
-          );
-
-          db.prepare(
-            `INSERT INTO journal_entries (id, business_id, date_iso, reference_type, reference_id, description, lines_json, created_by, created_at, is_reversal, reverses_entry_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)`
-          ).run(
-            journal.id,
-            journal.businessId,
-            journal.dateIso,
-            journal.referenceType,
-            journal.referenceId,
-            journal.description,
-            JSON.stringify(journal.lines),
-            journal.createdBy,
-            journal.createdAt
-          );
-
-          insertAuditLogRow(db, {
-            businessId: s.businessId,
-            userId: s.userId,
-            userName: s.name,
-            userRole: s.role,
-            action: direction === 'pay' ? 'ثبت پرداخت وجه به تأمین‌کننده' : 'ثبت دریافت وجه از مشتری',
-            targetType: 'party',
-            targetId: party.id,
-            summary: `${direction === 'pay' ? 'پرداخت به' : 'دریافت از'} ${party.name} به مبلغ ${formatToman(amt)} (${
-              channel === 'cash' ? 'صندوق' : 'بانک'
-            })`,
-            afterJson: JSON.stringify({ settlementId, partyId: party.id, direction, amountRial: amt, channel }),
-          });
-
-          return { statusCode: 200, body: { ok: true, journal } };
+          };
         },
       });
       res.status(result.statusCode).json(result.body);
@@ -1613,6 +1592,18 @@ app.post(
             unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
           ) VALUES (?, ?, ?, NULL, NULL, 'opening', ?, ?, ?, ?, ?, ?)`
         ).run(`svl_open_${id}`, s.businessId, id, id, costPrice, qty, qty, todayIsoDate(), nowIso);
+        postStockValueJournalTx(
+          db,
+          { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+          {
+            valueDeltaRial: qty * costPrice,
+            counterAccount: '3100',
+            referenceType: 'opening',
+            referenceId: id,
+            description: `موجودی اولیه کالای «${String(name).trim()}»`,
+            dateIso: todayIsoDate(),
+          }
+        );
       }
 
       insertAuditLogRow(db, {
@@ -1664,67 +1655,21 @@ app.post(
           (mode === 'set' ? q : mode === 'out' ? Math.min(heldQty, Math.max(0, heldQty - q)) : heldQty + q) - heldQty;
         const updatedStock = product.stock_qty + delta;
         const sodException = assertAdjustmentValue(db, s, target.auth, Math.abs(delta) * product.cost_price_rial);
-        const nowIso = new Date().toISOString();
-
-        db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
-          updatedStock,
-          nowIso,
-          product.id,
-          s.businessId
-        );
-
-        if (delta > 0) {
-          db.prepare(
-            `INSERT INTO stock_valuation_layers (
-              id, business_id, product_id, warehouse_id, batch_id, source_type, source_id,
-              unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
-            ) VALUES (?, ?, ?, NULL, NULL, 'adjustment', ?, ?, ?, ?, ?, ?)`
-          ).run(
-            `svl_adj_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-            s.businessId,
-            product.id,
-            product.id,
-            Math.max(0, product.cost_price_rial),
+        // One service changes the quantity, the cost layers, the batches, the movement and the ledger together.
+        adjustStockTx(
+          db,
+          { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+          {
+            productId: product.id,
+            warehouseId: target.warehouseId,
             delta,
-            delta,
-            todayIsoDate(),
-            nowIso
-          );
-        } else if (delta < 0) {
-          let toDeduct = Math.abs(delta);
-          const layers = db
-            .prepare(
-              'SELECT id, remaining_qty FROM stock_valuation_layers WHERE business_id = ? AND product_id = ? AND remaining_qty > 0 ORDER BY acquired_date_iso ASC, created_at ASC'
-            )
-            .all(s.businessId, product.id) as Array<{ id: string; remaining_qty: number }>;
-          for (const l of layers) {
-            if (toDeduct <= 0) break;
-            const take = Math.min(toDeduct, l.remaining_qty);
-            db.prepare('UPDATE stock_valuation_layers SET remaining_qty = remaining_qty - ? WHERE id = ?').run(
-              take,
-              l.id
-            );
-            toDeduct -= take;
+            movementType: 'adjustment',
+            referenceType: 'manual_adjust',
+            referenceId: product.id,
+            notes: String(reason).trim(),
+            allowOtherWarehouses: true,
           }
-        }
-
-        if (delta !== 0) {
-          db.prepare(
-            `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
-             VALUES (?, ?, ?, ?, NULL, 'adjustment', ?, ?, 'manual_adjust', ?, ?, ?, ?)`
-          ).run(
-            `mov_adj_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-            s.businessId,
-            product.id,
-            target.warehouseId,
-            delta,
-            product.cost_price_rial,
-            product.id,
-            String(reason).trim(),
-            s.userId,
-            nowIso
-          );
-        }
+        );
 
         const modeLabel = mode === 'set' ? 'شمارش و تعدیل موجودی' : mode === 'out' ? 'خروج کالا از انبار' : 'ورود کالا به انبار';
         insertAuditLogRow(db, {
@@ -2793,6 +2738,15 @@ app.post(
       inventoryValuationMethod,
     } = req.body ?? {};
     const validModules = new Set(['medical_supplies', 'hr_payroll', 'fixed_assets']);
+    let nextLock = biz.settings.lockedUntilIso;
+    if (lockedUntilIso !== undefined) {
+      try {
+        nextLock = parsePeriodLock(lockedUntilIso);
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'تاریخ قفل دوره نامعتبر است.' });
+        return;
+      }
+    }
     const updatedSettings = {
       ...biz.settings,
       enableMoadianPrep:
@@ -2801,10 +2755,7 @@ app.post(
         typeof defaultTaxRateBps === 'number' && Number.isSafeInteger(defaultTaxRateBps)
           ? defaultTaxRateBps
           : biz.settings.defaultTaxRateBps,
-      lockedUntilIso:
-        lockedUntilIso === null || typeof lockedUntilIso === 'string'
-          ? lockedUntilIso
-          : biz.settings.lockedUntilIso,
+      lockedUntilIso: nextLock,
       language: language === 'en' || language === 'fa' ? language : biz.settings.language ?? 'fa',
       currencyDisplay:
         currencyDisplay === 'rial' || currencyDisplay === 'toman'

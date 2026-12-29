@@ -31,7 +31,19 @@ export function roundHalfUp(numerator: number, denominator: number): number {
   }
   const sign = numerator < 0 ? -1 : 1;
   const absNum = Math.abs(numerator);
+  if (!Number.isSafeInteger(absNum * 2 + denominator)) return sign * shareOfRial(absNum, 1, denominator);
   return sign * Math.trunc((absNum * 2 + denominator) / (2 * denominator));
+}
+
+/** amount × part ÷ whole, rounded half up, exact even when the product passes the safe integer range. */
+export function shareOfRial(amount: number, part: number, whole: number): number {
+  if (![amount, part, whole].every(Number.isSafeInteger) || amount < 0 || part < 0 || whole <= 0) {
+    throw new Error('پارامترهای تقسیم مبلغ نامعتبر هستند.');
+  }
+  const divisor = BigInt(whole);
+  const result = Number((BigInt(amount) * BigInt(part) * 2n + divisor) / (2n * divisor));
+  if (!Number.isSafeInteger(result)) throw new Error('حاصل تقسیم مبلغ از محدوده مجاز بیشتر است.');
+  return result;
 }
 
 export function applyBasisPoints(amountRial: number, bps: number): number {
