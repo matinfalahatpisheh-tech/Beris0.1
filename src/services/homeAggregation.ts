@@ -415,7 +415,7 @@ export function buildHomeDataBundle(
     : [];
 
   const openOrders = scopedInvoices.filter(
-    (i) => i.status !== 'converted' && (i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma')
+    (i) => i.type === 'sale' && i.status !== 'converted' && (i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma')
   );
   const unpaidSales = scopedInvoices.filter(
     (i) => i.type === 'sale' && i.status === 'confirmed' && invoiceOpenBalanceRial(i) > 0
