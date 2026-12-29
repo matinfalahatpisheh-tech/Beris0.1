@@ -48,6 +48,7 @@ export function appSnapshot(over: { users?: unknown[]; enabledModules?: string[]
     batches: [],
     invoices: [],
     checks: [],
+    expenses: [],
     journalEntries: [],
     inventoryMovements: [],
     reviewQueue: [],

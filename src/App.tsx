@@ -859,6 +859,7 @@ export default function App() {
     return data;
   };
 
+  const draftSavingRef = useRef(false);
   const runWithFatigueGuard = async (isHighRisk: boolean, onProceed: () => Promise<void>) => {
     const check = checkApprovalFatigue({
       recentTimestampsMs: recentRiskyApprovalsRef.current,
@@ -2968,32 +2969,44 @@ export default function App() {
             onInspectTrace={(trace: SourceTrace) => setDetailItem({ kind: 'trace', trace })}
             onConfirm={async (draft, asDraftOnly) => {
               const total = draft.computed.grandTotalRial;
-              const res = await apiMutate(
-                '/api/invoices',
-                'POST',
-                {
-                  type: draft.type,
-                  partyId: draft.partyId,
-                  issueDateIso: draft.issueDateIso,
-                  dueDateIso: draft.dueDateIso,
-                  lines: draft.computed.lines.map((l) => ({
-                    productId: l.productId,
-                    description: l.description,
-                    qty: l.qty,
-                    unit: l.unit,
-                    unitPriceRial: l.unitPriceRial,
-                  })),
-                  paidCashRial: draft.paymentMode === 'cash' ? total : 0,
-                  paidBankRial: draft.paymentMode === 'bank' ? total : 0,
-                  confirmNow: !asDraftOnly,
-                },
-                'ثبت پیش‌نویس دستیار'
-              );
-              setDraftSheetOpen(false);
-              showToast(
-                asDraftOnly ? 'به‌عنوان پیش‌نویس ذخیره شد ✓' : 'فاکتور با موفقیت ثبت قطعی شد ✓',
-                !asDraftOnly ? res?.invoice?.id : undefined
-              );
+              const save = async () => {
+                if (draftSavingRef.current) return;
+                draftSavingRef.current = true;
+                try {
+                  const res = await apiMutate(
+                    '/api/invoices',
+                    'POST',
+                    {
+                      type: draft.type,
+                      partyId: draft.partyId,
+                      issueDateIso: draft.issueDateIso,
+                      dueDateIso: draft.dueDateIso,
+                      lines: draft.computed.lines.map((l) => ({
+                        productId: l.productId,
+                        description: l.description,
+                        qty: l.qty,
+                        unit: l.unit,
+                        unitPriceRial: l.unitPriceRial,
+                      })),
+                      paidCashRial: draft.paymentMode === 'cash' ? total : 0,
+                      paidBankRial: draft.paymentMode === 'bank' ? total : 0,
+                      confirmNow: !asDraftOnly,
+                    },
+                    'ثبت پیش‌نویس دستیار'
+                  );
+                  setDraftSheetOpen(false);
+                  showToast(
+                    asDraftOnly ? 'به‌عنوان پیش‌نویس ذخیره شد ✓' : 'فاکتور با موفقیت ثبت قطعی شد ✓',
+                    !asDraftOnly ? res?.invoice?.id : undefined
+                  );
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'سند ثبت نشد. دوباره تلاش کنید.');
+                } finally {
+                  draftSavingRef.current = false;
+                }
+              };
+              // Posting from here counts toward the same pause as confirming a draft from its list.
+              await runWithFatigueGuard(!asDraftOnly && total >= 10_000_000, save);
             }}
           />
 
