@@ -705,6 +705,9 @@ export function QuickActionModal({
 
   // The server decides; this only keeps people without the right from meeting a refusal at the last step.
   const { authContext } = useWorkspaceContext();
+  // Goods and services are picked from one list; with both kinds present they are grouped.
+  const serviceOptions = products.filter((p) => p.kind === 'service');
+  const goodsOptions = products.filter((p) => p.kind !== 'service');
   const canPostInvoice =
     !authContext ||
     invoiceConfirmPermissions(modalType === 'purchase' ? 'purchase' : 'sale').some((p) => authContext.permissions.includes(p));
@@ -1002,13 +1005,34 @@ export function QuickActionModal({
                             className="flex-1 px-2.5 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs"
                           >
                             <option value="" disabled>
-                              انتخاب کالا…
+                              {serviceOptions.length > 0 ? 'انتخاب کالا یا خدمت…' : 'انتخاب کالا…'}
                             </option>
-                            {products.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name}
-                              </option>
-                            ))}
+                            {serviceOptions.length === 0 ? (
+                              products.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                </option>
+                              ))
+                            ) : (
+                              <>
+                                {goodsOptions.length > 0 && (
+                                  <optgroup label="کالاها">
+                                    {goodsOptions.map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.name}
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                                <optgroup label="خدمات">
+                                  {serviceOptions.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              </>
+                            )}
                           </select>
                         )}
                         {lines.length > 1 && (
