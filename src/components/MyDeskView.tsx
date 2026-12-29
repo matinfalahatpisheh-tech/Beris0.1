@@ -99,9 +99,15 @@ export function MyDeskView({
     uiPrefs,
     setWorkspaceDensity,
     togglePersonalShortcut,
-    setUiModeOverride,
+    setUiMode,
+    uiMode: contextUiMode,
+    activeOrganization,
   } = useWorkspaceContext();
-  const effectiveUiMode = uiPrefs.uiModeOverride ?? uiModeProp ?? workspace.business.settings.uiMode ?? 'pro';
+  // One source: the workspace context. The prop and the snapshot only serve standalone embedding.
+  const effectiveUiMode =
+    uiPrefs.uiModeOverride ??
+    uiModeProp ??
+    (activeOrganization ? contextUiMode : workspace.business.settings.uiMode ?? 'pro');
   const isSimple = effectiveUiMode === 'simple';
   const isCompact = uiPrefs.workspaceDensity === 'compact';
 
@@ -189,7 +195,7 @@ export function MyDeskView({
   };
 
   const handleModeSwitch = (next: 'simple' | 'pro') => {
-    setUiModeOverride(next);
+    setUiMode(next);
     onToggleUiMode?.(next);
   };
 

@@ -59,7 +59,6 @@ import type {
   Party,
   Product,
   SourceTrace,
-  UiExperienceMode,
   UserAccount,
   UserRole,
 } from './engine/types.ts';
@@ -1499,7 +1498,6 @@ export default function App() {
 
   const effectiveRoleId: RoleId =
     activeRoleView ?? workspace.activeUserPolicy?.role ?? userRoleToRoleId(currentUser.role);
-  const uiMode: UiExperienceMode = workspace.business.settings.uiMode ?? 'pro';
   const hrOrAssetsEnabled =
     enabledModules.includes('hr_payroll') || enabledModules.includes('fixed_assets') || effectiveRoleId === 'hr';
 
@@ -2004,14 +2002,6 @@ export default function App() {
                     onOpenPersonalWorkspace={() => navigateTo('business', 'my_desk')}
                     onOpenDailyClosing={() => setDailyClosingOpen(true)}
                     authToken={token}
-                    uiMode={uiMode}
-                    onToggleUiMode={(nextMode) => {
-                      if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
-                        void apiMutate('/api/settings', 'POST', { uiMode: nextMode }, 'تغییر حالت نمایش').catch(
-                          (err) => showToast(err instanceof Error ? err.message : 'خطا در تغییر حالت نمایش')
-                        );
-                      }
-                    }}
                   />
                 )}
 
@@ -2116,14 +2106,6 @@ export default function App() {
                             navigateTo('finance', subTarget);
                           } else {
                             navigateTo(subTarget === 'policies' || subTarget === 'settings' || subTarget === 'modules' ? 'settings' : 'analytics', subTarget);
-                          }
-                        }}
-                        uiMode={uiMode}
-                        onToggleUiMode={(nextMode) => {
-                          if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
-                            void apiMutate('/api/settings', 'POST', { uiMode: nextMode }, 'تغییر حالت نمایش').catch(
-                              (err) => showToast(err instanceof Error ? err.message : 'خطا در تغییر حالت نمایش')
-                            );
                           }
                         }}
                       />
@@ -2256,9 +2238,7 @@ export default function App() {
                           { id: 'parties', label: i18n.t('طرف‌حساب‌ها', 'Parties'), icon: Briefcase, targetSection: 'business' as const },
                           { id: 'checks', label: i18n.t('چک‌ها', 'Checks'), icon: CreditCard, targetSection: 'finance' as const },
                           { id: 'receivables', label: i18n.t('دریافتنی و تسویه', 'Receivables'), icon: Users, targetSection: 'finance' as const },
-                          ...(uiMode === 'pro' || (section === 'finance' && financeSubTab === 'accountant')
-                            ? [{ id: 'accountant', label: i18n.t('دفتر کل', 'Ledger'), icon: BookOpen, targetSection: 'finance' as const }]
-                            : []),
+                          { id: 'accountant', label: i18n.t('دفتر کل', 'Ledger'), icon: BookOpen, targetSection: 'finance' as const },
                           ...(hrOrAssetsEnabled
                             ? [{ id: 'hr_assets', label: i18n.t('پرسنل و دارایی‌ها', 'HR & Assets'), icon: Building2, targetSection: 'finance' as const }]
                             : []),
@@ -2292,22 +2272,6 @@ export default function App() {
                         })}
                       </div>
 
-                      {uiMode === 'simple' && section === 'finance' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFinanceSubTab('accountant');
-                            if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
-                              void apiMutate('/api/settings', 'POST', { uiMode: 'pro' }, 'ورود به حالت حرفه‌ای').catch(
-                                (err) => showToast(err instanceof Error ? err.message : 'خطا در تغییر حالت نمایش')
-                              );
-                            }
-                          }}
-                          className="text-xs font-medium text-[var(--brand-primary)] hover:underline cursor-pointer"
-                        >
-                          {i18n.t('باز کردن دفتر روزنامه و سند دستی ←', 'Open Full Accounting →')}
-                        </button>
-                      )}
                     </div>
 
                     {section === 'business' && (workflowTab === 'sales' || workflowTab === 'purchases') && (

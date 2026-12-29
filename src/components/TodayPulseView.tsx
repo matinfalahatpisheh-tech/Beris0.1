@@ -152,9 +152,14 @@ export function TodayPulseView({
     activeOrganization,
     permissions,
     uiPrefs,
-    setUiModeOverride,
+    setUiMode,
+    uiMode: contextUiMode,
   } = useWorkspaceContext();
-  const effectiveUiMode = uiPrefs.uiModeOverride ?? uiModeProp ?? workspace.business.settings.uiMode ?? 'pro';
+  // One source: the workspace context. The prop and the snapshot only serve standalone embedding.
+  const effectiveUiMode =
+    uiPrefs.uiModeOverride ??
+    uiModeProp ??
+    (activeOrganization ? contextUiMode : workspace.business.settings.uiMode ?? 'pro');
   const isSimple = effectiveUiMode === 'simple';
 
   // Mobile always uses the field workflow, independently of the desktop preference.
@@ -343,7 +348,7 @@ export function TodayPulseView({
   };
 
   const handleModeSwitch = (next: 'simple' | 'pro') => {
-    setUiModeOverride(next);
+    setUiMode(next);
     onToggleUiMode?.(next);
   };
 

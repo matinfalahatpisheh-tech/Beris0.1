@@ -359,13 +359,13 @@ export function OsShellLayout({
   const [selectedSearchResult, setSelectedSearchResult] = useState<GlobalSearchResultItem | null>(null);
   const [localUiMode, setLocalUiMode] = useState<'simple' | 'pro'>('pro');
 
-  const activeUiMode: 'simple' | 'pro' = hasProvider
-    ? ctx.uiPrefs.uiModeOverride ?? 'pro'
-    : localUiMode;
+  // One source for the mode: the workspace context (own choice, else business default, else team shape).
+  const activeUiMode: 'simple' | 'pro' = hasProvider ? ctx.uiMode : localUiMode;
+  const teamShape = ctx.teamShape;
   const handleToggleUiMode = () => {
     const next: 'simple' | 'pro' = activeUiMode === 'simple' ? 'pro' : 'simple';
     if (hasProvider) {
-      ctx.setUiModeOverride(next);
+      ctx.setUiMode(next);
     } else {
       setLocalUiMode(next);
     }
@@ -395,6 +395,13 @@ export function OsShellLayout({
       document.documentElement.setAttribute('data-role', activeRoleId);
     }
   }, [effectiveAccent, activePillar, activeRoleId]);
+
+  // Display lenses for CSS (density, layout). They never gate a permission.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.setAttribute('data-ui-mode', activeUiMode);
+    document.documentElement.setAttribute('data-team-shape', teamShape);
+  }, [activeUiMode, teamShape]);
 
   const isEn = language === 'en' || isLtr;
   const tr = (fa: string, en: string) => (isEn ? en : fa);

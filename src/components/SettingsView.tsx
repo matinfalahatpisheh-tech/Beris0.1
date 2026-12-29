@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Building2, Cpu, FileSpreadsheet, KeyRound, Moon, Palette, Shield, Sun, Wifi, WifiOff } from 'lucide-react';
 import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
+import { UiModeSetting } from './experience/UiModeSetting.tsx';
 import { toPersianDigits } from '../engine/persian.ts';
 import type { UserPolicy } from '../engine/osContracts.ts';
 import type {
@@ -93,7 +94,6 @@ export function SettingsView({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const currentLang = workspace.business.settings.language ?? 'fa';
   const currentCurrency = workspace.business.settings.currencyDisplay ?? 'toman';
-  const currentUiMode: UiExperienceMode = workspace.business.settings.uiMode ?? 'pro';
   const currentValuationMethod: InventoryValuationMethod =
     workspace.business.settings.inventoryValuationMethod ?? 'weighted_avg';
   const enabledModules = workspace.business.settings.enabledModules ?? [];
@@ -364,37 +364,11 @@ export function SettingsView({
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]">
-            <div>
-              <div className="text-sm font-medium">{t('سطح رابط کاربری (ساده / حرفه‌ای)', 'Interface Mode (Simple / Pro)')}</div>
-              <div className="text-xs text-[var(--text-secondary)]">
-                {t(
-                  'ساده: تمرکز بر فروش، چک و دستیار؛ حرفه‌ای: دفتر روزنامه، سند دستی، مغایرت‌گیری و تحلیل ABC',
-                  'Simple: focused daily operations; Pro: full accounting journal, bank reconciliation & ABC'
-                )}
-              </div>
-            </div>
-            <div className="inline-flex rounded-full bg-[var(--bg-surface-muted)] p-1 text-xs shrink-0">
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ uiMode: 'simple' })}
-                className={`px-3 py-1 rounded-full cursor-pointer ${
-                  currentUiMode === 'simple' ? 'bg-[var(--brand-primary)] text-white font-semibold' : ''
-                }`}
-              >
-                {t('ساده', 'Simple')}
-              </button>
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ uiMode: 'pro' })}
-                className={`px-3 py-1 rounded-full cursor-pointer ${
-                  currentUiMode === 'pro' ? 'bg-[var(--brand-primary)] text-white font-semibold' : ''
-                }`}
-              >
-                {t('حرفه‌ای', 'Pro')}
-              </button>
-            </div>
-          </div>
+          <UiModeSetting
+            canSetBusinessDefault={currentRole === 'owner'}
+            businessDefault={workspace.business.settings.uiMode}
+            onSetBusinessDefault={(mode) => void onUpdateSettings({ uiMode: mode })}
+          />
 
           <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]">
             <div>
