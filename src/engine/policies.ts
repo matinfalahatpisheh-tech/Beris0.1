@@ -364,7 +364,8 @@ export function evaluateActionPolicy(params: {
   }
   // Admin and accountant work across every warehouse (same rule as the effective permission scope),
   // so a stale warehouse list in their policy never blocks them.
-  if (action === 'approve_posting' && amountRial > policy.approvalLimitRial) {
+  // The owner has no ceiling: there is nobody above them to refer the document to.
+  if (action === 'approve_posting' && policy.role !== 'admin' && amountRial > policy.approvalLimitRial) {
     return {
       allowed: false,
       requiresEscalation: true,

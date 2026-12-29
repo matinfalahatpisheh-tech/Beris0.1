@@ -27,8 +27,15 @@ import type {
   StockValuationLayer,
   UserRole,
 } from '../../src/engine/types.ts';
-import { buildOcrDocumentDraft, evaluateUserPolicyAction } from '../../src/engine/policies.ts';
+import { buildOcrDocumentDraft } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import {
+  assertActorPolicy,
+  assertCanPrepareInvoice,
+  authorizeInvoicePosting,
+  sodAudit,
+  type SodException,
+} from './actorAuthorization.ts';
 import { runInTransaction } from './transaction.ts';
 
 export interface LifecycleActor {
@@ -91,6 +98,13 @@ function getDefaultWarehouseId(db: DatabaseSync, businessId: string): string {
     .prepare('SELECT id FROM warehouses WHERE business_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1')
     .get(businessId) as { id: string } | undefined;
   return row?.id ?? 'wh_default';
+}
+
+function loadCustomerGroup(db: DatabaseSync, businessId: string, partyId: string): string | undefined {
+  const row = db
+    .prepare('SELECT customer_group FROM parties WHERE id = ? AND business_id = ?')
+    .get(partyId, businessId) as { customer_group?: string | null } | undefined;
+  return row?.customer_group || undefined;
 }
 
 /** Builds ` AND <column> IN (?, ?, ...)` for an optional product filter. */
@@ -1123,6 +1137,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
         ? params.docKind
         : 'invoice';
     const type: InvoiceType = params.type ?? 'sale';
+    const actorAuth = assertCanPrepareInvoice(db, actor, type, cleanDocKind);
     const finalConfirmNow = cleanDocKind === 'invoice' ? Boolean(params.confirmNow) : false;
     const issueDateIso = String(params.issueDateIso || todayIsoDate());
     const dueDateIso = String(params.dueDateIso || issueDateIso);
@@ -1198,22 +1213,14 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
     const defaultWh = getDefaultWarehouseId(db, actor.businessId);
     const targetWhId = params.warehouseId ? String(params.warehouseId) : defaultWh;
 
-    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-    if (actorPolicy) {
-      const policyCheck = evaluateUserPolicyAction({
-        policy: actorPolicy,
-        amountRial: finalConfirmNow ? computed.grandTotalRial : undefined,
-        warehouseId: targetWhId,
-        customerGroupId: type === 'sale' && party.customer_group ? party.customer_group : undefined,
-        action: finalConfirmNow ? 'approve_posting' : 'create_draft',
+    const customerGroupId = type === 'sale' && party.customer_group ? party.customer_group : undefined;
+    let sodException: SodException | null = null;
+    if (finalConfirmNow) {
+      sodException = authorizeInvoicePosting(db, actor, {
+        type, amountRial: computed.grandTotalRial, warehouseId: targetWhId, customerGroupId, creatorUserId: actor.userId,
       });
-      if (!policyCheck.allowed) {
-        throw new HttpServiceError(
-          403,
-          policyCheck.reasonFa || 'دسترسی شما برای این عملیات مجاز نیست.',
-          policyCheck.requiresEscalation ? { requiresEscalation: true } : undefined
-        );
-      }
+    } else {
+      assertActorPolicy(db, actor, actorAuth, { warehouseId: targetWhId, customerGroupId, action: 'create_draft' });
     }
     const prefix =
       cleanDocKind === 'quote'
@@ -1306,6 +1313,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
         status: record.status,
         grandTotalRial: record.grandTotalRial,
         cogsTotalRial: record.cogsTotalRial ?? 0,
+        ...sodAudit(sodException),
       }),
     });
 
@@ -1452,26 +1460,13 @@ export function confirmDraftInvoiceTx(
     assertPeriodNotLocked(inv.issueDateIso, biz.settings.lockedUntilIso);
     if (inv.salesOrderId) loadSalesOrderInvoiceSource(db, actor.businessId, inv.salesOrderId);
 
-    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-    if (actorPolicy) {
-      const partyRow = db
-        .prepare('SELECT customer_group FROM parties WHERE id = ? AND business_id = ?')
-        .get(inv.partyId, actor.businessId) as { customer_group?: string | null } | undefined;
-      const policyCheck = evaluateUserPolicyAction({
-        policy: actorPolicy,
-        amountRial: inv.grandTotalRial,
-        warehouseId: inv.warehouseId,
-        customerGroupId: inv.type === 'sale' && partyRow?.customer_group ? partyRow.customer_group : undefined,
-        action: 'approve_posting',
-      });
-      if (!policyCheck.allowed) {
-        throw new HttpServiceError(
-          403,
-          policyCheck.reasonFa || 'تأیید این سند طبق سیاست دسترسی مجاز نیست.',
-          policyCheck.requiresEscalation ? { requiresEscalation: true } : undefined
-        );
-      }
-    }
+    const sodException = authorizeInvoicePosting(db, actor, {
+      type: inv.type,
+      amountRial: inv.grandTotalRial,
+      warehouseId: inv.warehouseId,
+      customerGroupId: loadCustomerGroup(db, actor.businessId, inv.partyId),
+      creatorUserId: inv.createdBy,
+    });
 
     const nowIso = new Date().toISOString();
     // A draft gets a fresh number from the confirmed-document sequence: reusing the draft's numeric
@@ -1523,6 +1518,7 @@ export function confirmDraftInvoiceTx(
         status: updated.status,
         cogsTotalRial: updated.cogsTotalRial ?? 0,
         version: nextVersion,
+        ...sodAudit(sodException),
       }),
     });
 
@@ -1545,6 +1541,13 @@ export function convertDocumentToInvoiceTx(
     }
 
     const sourceDoc = JSON.parse(row.data_json) as InvoiceRecord;
+    const sodException = authorizeInvoicePosting(db, actor, {
+      type: sourceDoc.type,
+      amountRial: sourceDoc.grandTotalRial,
+      warehouseId: sourceDoc.warehouseId ?? getDefaultWarehouseId(db, actor.businessId),
+      customerGroupId: loadCustomerGroup(db, actor.businessId, sourceDoc.partyId),
+      creatorUserId: sourceDoc.createdBy,
+    });
     const nowIso = new Date().toISOString();
     const today = todayIsoDate();
     assertPeriodNotLocked(today, biz.settings.lockedUntilIso);
@@ -1628,7 +1631,7 @@ export function convertDocumentToInvoiceTx(
       targetId: newInv.id,
       summary: `تبدیل ${sourceDoc.number} به فاکتور ${newInv.number} (${formatToman(newInv.grandTotalRial)})`,
       beforeJson: JSON.stringify({ sourceId: sourceDoc.id, sourceNumber: sourceDoc.number }),
-      afterJson: JSON.stringify({ id: newInv.id, number: newInv.number, cogsTotalRial: newInv.cogsTotalRial ?? 0 }),
+      afterJson: JSON.stringify({ id: newInv.id, number: newInv.number, cogsTotalRial: newInv.cogsTotalRial ?? 0, ...sodAudit(sodException) }),
     });
 
     return { invoice: newInv, moduleEnabled: biz.settings.enabledModules ?? [] };

@@ -1,5 +1,5 @@
 import type { RoleId, UserPolicy } from './osContracts.ts';
-import type { EnabledModule, UserRole } from './types.ts';
+import type { EnabledModule, InvoiceType, UserRole } from './types.ts';
 
 /**
  * Granular Resource + Action permission codes (canonical V2.0 authorization model).
@@ -505,6 +505,16 @@ export function evaluateGranularPermission(
   }
 
   return { allowed: true };
+}
+
+/**
+ * Permissions that allow posting an invoice of this type. Posting to the ledger is the accountant's own
+ * permission, so it also covers confirming a document somebody else prepared.
+ */
+export function invoiceConfirmPermissions(type: InvoiceType): GranularPermission[] {
+  return type === 'purchase' || type === 'purchase_return'
+    ? ['procurement.purchase_order.approve', 'finance.journal.post']
+    : ['sales.invoice.confirm', 'finance.journal.post'];
 }
 
 /**

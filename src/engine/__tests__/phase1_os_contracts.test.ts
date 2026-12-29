@@ -159,10 +159,11 @@ describe('Phase 1 OS Contracts: Policies, ShiftWindow, OCR Lock, WorkPods & Payr
   it('enforces UserPolicy limits in createInvoiceTx when confirming invoices', () => {
     const db = setupSeededTestDb();
     const ownerActor = { userId: 'usr_owner', businessId: 'biz_test', name: 'مدیر تست', role: 'owner' as const };
-    const salesActor = { userId: 'usr_sales', businessId: 'biz_test', name: 'فروشنده تست', role: 'salesperson' as const };
+    // Only finance (or the owner) may post an invoice, so the ceiling is exercised with an accountant.
+    const accountantActor = { userId: 'usr_sales', businessId: 'biz_test', name: 'حسابدار تست', role: 'accountant' as const };
 
     upsertUserPolicyTx(db, ownerActor, 'usr_sales', {
-      role: 'sales',
+      role: 'accountant',
       active: true,
       canOverrideAfterHours: true,
       approvalLimitRial: 1_500_000,
@@ -173,7 +174,7 @@ describe('Phase 1 OS Contracts: Policies, ShiftWindow, OCR Lock, WorkPods & Payr
     // Attempting to confirm 2,000,000 Rial invoice exceeds 1,500,000 Rial limit -> throws 403
     expect(() =>
       createInvoiceTx(db, {
-        actor: salesActor,
+        actor: accountantActor,
         type: 'sale',
         partyId: 'pty_hosp',
         warehouseId: 'wh_main',
@@ -185,7 +186,7 @@ describe('Phase 1 OS Contracts: Policies, ShiftWindow, OCR Lock, WorkPods & Payr
     // Raising limit allows confirmation cleanly
     upsertUserPolicyTx(db, ownerActor, 'usr_sales', { approvalLimitRial: 5_000_000 });
     const created = createInvoiceTx(db, {
-      actor: salesActor,
+      actor: accountantActor,
       type: 'sale',
       partyId: 'pty_hosp',
       warehouseId: 'wh_main',

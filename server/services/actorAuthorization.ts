@@ -1,12 +1,15 @@
 import type { DatabaseSync } from 'node:sqlite';
 import {
   evaluateGranularPermission,
+  invoiceConfirmPermissions,
   type EffectivePermissionContext,
   type GranularPermission,
   type ScopeCheckTarget,
 } from '../../src/engine/authorization.ts';
-import type { UserRole } from '../../src/engine/types.ts';
-import { prepareCached } from '../db.ts';
+import { evaluateUserPolicyAction } from '../../src/engine/policies.ts';
+import { evaluateSegregationOfDuties, type SoDActionKind } from '../../src/engine/segregationOfDuties.ts';
+import type { DocKind, InvoiceType, UserRole } from '../../src/engine/types.ts';
+import { loadUserPolicyRow, prepareCached } from '../db.ts';
 import { resolveEffectiveAuthContext } from './authorizationService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 
@@ -66,4 +69,156 @@ export function assertActorAmountLimit(
       requiresEscalation: true,
     });
   }
+}
+
+export interface SodException {
+  action: SoDActionKind;
+  usedException: true;
+  reasonFa: string;
+}
+
+const SOLO_BUSINESS_REASON_FA = 'کسب‌وکار یک‌نفره؛ نفر دومی برای تأیید وجود ندارد.';
+
+function isOnlyActiveUser(db: DatabaseSync, businessId: string): boolean {
+  const row = prepareCached(
+    db,
+    `SELECT COUNT(*) AS c FROM users u
+     LEFT JOIN user_policies p ON p.user_id = u.id AND p.business_id = u.business_id
+     WHERE u.business_id = ? AND COALESCE(p.active, 1) = 1`
+  ).get(businessId) as { c: number };
+  return row.c <= 1;
+}
+
+/**
+ * Maker-checker for every sensitive step. Refuses self-approval, except for the owner; then it returns
+ * the exception, which the caller must store in its audit entry (spread `sodAudit(...)` into afterJson).
+ */
+export function enforceSegregationOfDuties(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  ctx: EffectivePermissionContext,
+  params: { action: SoDActionKind; creatorUserId?: string | null; amountRial?: number; justification?: string | null }
+): SodException | null {
+  const result = evaluateSegregationOfDuties({
+    action: params.action,
+    creatorUserId: params.creatorUserId,
+    actorUserId: actor.userId,
+    actorRole: actor.role,
+    isOwner: ctx.isOwnerOrAdmin,
+    amountRial: params.amountRial,
+    exceptionJustification: params.justification,
+    authContext: ctx,
+  });
+  if (!result.allowed) {
+    throw new HttpServiceError(403, result.reasonFa ?? 'تفکیک وظایف: تأیید کار خود مجاز نیست.');
+  }
+  if (!result.usedException) return null;
+  return {
+    action: params.action,
+    usedException: true,
+    reasonFa:
+      !params.justification?.trim() && isOnlyActiveUser(db, actor.businessId)
+        ? SOLO_BUSINESS_REASON_FA
+        : result.reasonFa ?? 'استثنای مالک کسب‌وکار',
+  };
+}
+
+/** Audit fields for an exception; empty when none was used. */
+export function sodAudit(exception: SodException | null): { segregationOfDuties?: SodException } {
+  return exception ? { segregationOfDuties: exception } : {};
+}
+
+
+/** Permission to prepare a document of this kind (draft, quote, proforma, order). */
+export function assertCanPrepareInvoice(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  type: InvoiceType,
+  docKind: DocKind = 'invoice'
+): EffectivePermissionContext {
+  const own: GranularPermission =
+    type === 'purchase' || type === 'purchase_return'
+      ? 'procurement.purchase_order.create'
+      : type === 'sale_return'
+        ? 'sales.return.create'
+        : docKind === 'quote'
+          ? 'sales.quote.create'
+          : 'sales.invoice.create';
+  return assertActorPermission(
+    db,
+    actor,
+    [own, 'finance.journal.create'],
+    {},
+    type === 'purchase' || type === 'purchase_return'
+      ? 'نقش شما مجوز ثبت اسناد خرید را ندارد.'
+      : 'نقش شما مجوز ثبت اسناد فروش را ندارد.'
+  );
+}
+
+export interface InvoiceAuthorizationInput {
+  type: InvoiceType;
+  amountRial: number;
+  warehouseId?: string;
+  customerGroupId?: string;
+}
+
+/** Shift, warehouse, customer group and ceiling from the user's policy, widened by active delegations. */
+export function assertActorPolicy(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  ctx: EffectivePermissionContext,
+  input: { amountRial?: number; warehouseId?: string; customerGroupId?: string; action: 'create_draft' | 'approve_posting' }
+): { requiresSecondApprover: boolean } {
+  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+  if (!policy) return { requiresSecondApprover: false };
+  const result = evaluateUserPolicyAction({
+    policy: {
+      ...policy,
+      role: ctx.isOwnerOrAdmin ? 'admin' : ctx.activeRoles.includes('accountant') ? 'accountant' : policy.role,
+      approvalLimitRial: ctx.limits.approvalLimitRial,
+    },
+    ...input,
+  });
+  if (!result.allowed) {
+    throw new HttpServiceError(
+      403,
+      result.reasonFa || 'دسترسی شما برای این عملیات مجاز نیست.',
+      result.requiresEscalation ? { requiresEscalation: true } : undefined
+    );
+  }
+  return { requiresSecondApprover: result.requiresSecondApprover };
+}
+
+/**
+ * Everything that must hold before an invoice is posted, whichever door it comes through: permission for
+ * the document type, the user's policy, and maker-checker against the person who prepared it.
+ */
+export function authorizeInvoicePosting(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  input: InvoiceAuthorizationInput & { creatorUserId: string }
+): SodException | null {
+  const ctx = assertActorPermission(
+    db,
+    actor,
+    invoiceConfirmPermissions(input.type),
+    {},
+    'نقش شما مجوز ثبت قطعی این سند را ندارد؛ آن را به‌صورت پیش‌نویس ثبت کنید تا مالک یا حسابدار تأیید کند.'
+  );
+  const { requiresSecondApprover } = assertActorPolicy(db, actor, ctx, {
+    amountRial: input.amountRial,
+    warehouseId: input.warehouseId,
+    customerGroupId: input.type === 'sale' ? input.customerGroupId : undefined,
+    action: 'approve_posting',
+  });
+  if (requiresSecondApprover && !ctx.isOwnerOrAdmin && input.creatorUserId === actor.userId) {
+    throw new HttpServiceError(403, 'این مبلغ طبق سیاست دسترسی شما به تأیید نفر دوم نیاز دارد.', {
+      requiresEscalation: true,
+    });
+  }
+  return enforceSegregationOfDuties(db, actor, ctx, {
+    action: 'sales.invoice.confirm',
+    creatorUserId: input.creatorUserId,
+    amountRial: input.amountRial,
+  });
 }
