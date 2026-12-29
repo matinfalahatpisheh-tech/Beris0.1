@@ -526,9 +526,17 @@ export function generateJournalForCheckStatusChange(
 ): JournalEntry | null {
   assertValidCheckTransition(previousStatus, nextStatus);
 
-  if (nextStatus === 'deposited') {
+  if (nextStatus === 'deposited' && previousStatus !== 'bounced') {
     // Memo transition: check is placed at bank for collection, not yet cleared
     return null;
+  }
+  if (nextStatus === 'endorsed') {
+    if (check.direction !== 'receivable') {
+      throw new Error('فقط چک دریافتی قابل واگذاری (ظهرنویسی) است.');
+    }
+    if (!check.endorsedToPartyId) {
+      throw new Error('برای واگذاری چک، طرف‌حساب گیرنده را انتخاب کنید.');
+    }
   }
 
   let lines: JournalLine[] = [];
@@ -546,6 +554,24 @@ export function generateJournalForCheckStatusChange(
         {
           accountCode: creditAccount,
           accountName: ACCOUNT_NAMES[creditAccount],
+          partyId: check.partyId,
+          debitRial: 0,
+          creditRial: check.amountRial,
+        },
+      ];
+    } else if (nextStatus === 'deposited') {
+      // Re-presented after a bounce: the bounce moved the amount back to 1100, so undo that.
+      lines = [
+        {
+          accountCode: '1120',
+          accountName: ACCOUNT_NAMES['1120'],
+          partyId: check.partyId,
+          debitRial: check.amountRial,
+          creditRial: 0,
+        },
+        {
+          accountCode: '1100',
+          accountName: ACCOUNT_NAMES['1100'],
           partyId: check.partyId,
           debitRial: 0,
           creditRial: check.amountRial,
@@ -589,10 +615,11 @@ export function generateJournalForCheckStatusChange(
   } else {
     // payable check
     if (nextStatus === 'cleared') {
+      const debitAccount: AccountCode = previousStatus === 'bounced' ? '2100' : '2120';
       lines = [
         {
-          accountCode: '2120',
-          accountName: ACCOUNT_NAMES['2120'],
+          accountCode: debitAccount,
+          accountName: ACCOUNT_NAMES[debitAccount],
           partyId: check.partyId,
           debitRial: check.amountRial,
           creditRial: 0,
@@ -600,6 +627,23 @@ export function generateJournalForCheckStatusChange(
         {
           accountCode: '1020',
           accountName: ACCOUNT_NAMES['1020'],
+          debitRial: 0,
+          creditRial: check.amountRial,
+        },
+      ];
+    } else if (nextStatus === 'deposited') {
+      lines = [
+        {
+          accountCode: '2100',
+          accountName: ACCOUNT_NAMES['2100'],
+          partyId: check.partyId,
+          debitRial: check.amountRial,
+          creditRial: 0,
+        },
+        {
+          accountCode: '2120',
+          accountName: ACCOUNT_NAMES['2120'],
+          partyId: check.partyId,
           debitRial: 0,
           creditRial: check.amountRial,
         },

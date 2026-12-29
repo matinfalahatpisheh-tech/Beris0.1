@@ -90,6 +90,7 @@ import { registerExperienceOsRoutes } from './server/routes/experienceOs.ts';
 import { registerEnterpriseOpsRoutes } from './server/routes/enterpriseOps.ts';
 import { registerSearchRoutes } from './server/routes/search.ts';
 import { registerWorkbookIntelligenceRoutes } from './server/routes/workbookIntelligence.ts';
+import { postMissingRepresentationTx } from './server/services/checkLedgerService.ts';
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
@@ -1058,7 +1059,8 @@ app.post(
             const ep = db
               .prepare('SELECT name FROM parties WHERE id = ? AND business_id = ?')
               .get(String(endorsedToPartyId), s.businessId) as { name: string } | undefined;
-            endorsedName = ep?.name;
+            if (!ep) throw new HttpServiceError(404, 'طرف‌حساب گیرنده چک یافت نشد.');
+            endorsedName = ep.name;
           }
 
           const check: CheckRecord = {
@@ -1083,6 +1085,7 @@ app.post(
           };
 
           const nowIso = new Date().toISOString();
+          postMissingRepresentationTx(db, check, actionDateIso, s.userId, nowIso);
           const journal = generateJournalForCheckStatusChange(
             check,
             row.status,
