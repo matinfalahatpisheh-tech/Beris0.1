@@ -67,6 +67,8 @@ import {
   insertAuditLogRow,
   listAllBusinesses,
 } from './server/db.ts';
+import { assertActorAmountLimit, resolveActorAuth } from './server/services/actorAuthorization.ts';
+import { requirePermission } from './server/services/authorizationService.ts';
 import { getUserScopedWorkspaceSnapshot } from './server/services/workspaceScopeService.ts';
 import {
   dispatchBusinessMessage,
@@ -880,7 +882,7 @@ app.delete(
 app.post(
   '/api/checks',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requirePermission('finance.check.manage'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const biz = getBusinessById(s.businessId)!;
@@ -922,6 +924,7 @@ app.post(
           if (!party) {
             throw new HttpServiceError(400, 'طرف‌حساب چک یافت نشد.');
           }
+          assertActorAmountLimit(resolveActorAuth(db, s), amt);
           assertPeriodNotLocked(String(issueDateIso), biz.settings.lockedUntilIso);
           const nowIso = new Date().toISOString();
           const check: CheckRecord = {
@@ -1009,7 +1012,7 @@ app.post(
 app.post(
   '/api/checks/:id/status',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requirePermission('finance.check.manage'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const biz = getBusinessById(s.businessId)!;
@@ -1049,6 +1052,7 @@ app.post(
           if (!row) {
             throw new HttpServiceError(404, 'چک یافت نشد.');
           }
+          assertActorAmountLimit(resolveActorAuth(db, s), Number(row.amount_rial), { alone: false });
 
           const actionDateIso = todayIsoDate();
           assertExpectedVersion(expectedVersion, row.version ?? 1, row);
@@ -1160,7 +1164,7 @@ app.post(
 app.post(
   '/api/expenses',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requirePermission('finance.expense.manage'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const biz = getBusinessById(s.businessId)!;
@@ -1179,6 +1183,7 @@ app.post(
         method: req.method,
         path: req.path,
         execute: () => {
+          assertActorAmountLimit(resolveActorAuth(db, s), amt);
           assertPeriodNotLocked(String(dateIso), biz.settings.lockedUntilIso);
           const nowIso = new Date().toISOString();
           const expense: ExpenseRecord = {
@@ -1240,6 +1245,10 @@ app.post(
       });
       res.status(result.statusCode).json(result.body);
     } catch (err) {
+      if (err instanceof HttpServiceError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
       res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در ثبت هزینه.' });
     }
   }
@@ -1303,7 +1312,7 @@ app.post(
 app.post(
   '/api/settlements',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requirePermission('finance.settlement.create'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const biz = getBusinessById(s.businessId);
@@ -1335,6 +1344,7 @@ app.post(
           if (!party) {
             throw new HttpServiceError(400, 'طرف‌حساب انتخاب‌شده یافت نشد.');
           }
+          assertActorAmountLimit(resolveActorAuth(db, s), amt);
           assertPeriodNotLocked(String(dateIso), biz.settings.lockedUntilIso);
           const nowIso = new Date().toISOString();
           const settlementId = `stl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;

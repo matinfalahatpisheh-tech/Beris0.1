@@ -7,9 +7,9 @@ import {
 } from '../../src/engine/accounting.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
-import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import type { AccountCode, JournalEntry, JournalLine } from '../../src/engine/types.ts';
-import { getBusinessById, insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { getBusinessById, insertAuditLogRow } from '../db.ts';
+import { assertActorAmountLimit, assertActorPermission } from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -32,24 +32,6 @@ function genId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function assertFinanceRole(db: DatabaseSync, actor: LifecycleActor): void {
-  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  if (policy && !policy.active) {
-    throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
-  }
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'accountant' && roleId !== 'sales') {
-    throw new HttpServiceError(403, 'مجوز ثبت یا مشاهده تسویه مالی را ندارید.');
-  }
-}
-
-function assertCanReverseSettlement(db: DatabaseSync, actor: LifecycleActor): void {
-  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'accountant') {
-    throw new HttpServiceError(403, 'فقط مالک، مدیر سیستم یا حسابدار مجاز به برگردان سند تسویه است.');
-  }
-}
 
 /**
  * Computes authoritative outstanding balance of an invoice from:
@@ -120,10 +102,8 @@ export function computeInvoiceOutstandingRial(
 }
 
 export function getSettlementOverview(db: DatabaseSync, actor: LifecycleActor) {
-  assertFinanceRole(db, actor);
-  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
-  const canReverse = actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant';
+  const auth = assertActorPermission(db, actor, 'finance.settlement.read', {}, 'مجوز مشاهده تسویه مالی را ندارید.');
+  const canReverse = auth.permissions.includes('finance.settlement.reverse');
 
   const payments = db
     .prepare('SELECT * FROM settlement_payments WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
@@ -269,7 +249,7 @@ export function createMixedSettlementTx(
     notes?: string;
   }
 ) {
-  assertFinanceRole(db, actor);
+  const auth = assertActorPermission(db, actor, 'finance.settlement.create', {}, 'مجوز ثبت دریافت یا پرداخت وجه را ندارید.');
   const biz = getBusinessById(params.partyId ? actor.businessId : actor.businessId);
   const dateIso = params.dateIso && /^\d{4}-\d{2}-\d{2}$/.test(params.dateIso)
     ? params.dateIso
@@ -299,6 +279,7 @@ export function createMixedSettlementTx(
   });
 
   const totalAmountRial = cleanInstruments.reduce((s, i) => s + i.amountRial, 0);
+  assertActorAmountLimit(auth, totalAmountRial);
   const method =
     new Set(cleanInstruments.map((i) => i.kind)).size > 1 ? 'mixed' : cleanInstruments[0].kind;
 
@@ -500,7 +481,9 @@ export function reverseSettlementPaymentTx(
   actor: LifecycleActor,
   params: { paymentId: string; reason: string }
 ) {
-  assertCanReverseSettlement(db, actor);
+  assertActorPermission(
+    db, actor, 'finance.settlement.reverse', {}, 'فقط مالک، مدیر سیستم یا حسابدار مجاز به برگردان سند تسویه است.'
+  );
   const reason = String(params.reason ?? '').trim();
   if (reason.length < 3) {
     throw new HttpServiceError(400, 'ثبت دلیل برگردان سند تسویه الزامی است.');

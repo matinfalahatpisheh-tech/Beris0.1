@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { RoleId } from '../../../src/engine/osContracts.ts';
 import { roleIdToUserRole } from '../../../src/engine/policies.ts';
 import type { UserRole } from '../../../src/engine/types.ts';
+import { hashPassword } from '../../auth.ts';
 import { runMigrations } from '../../migrations.ts';
 
 export const BIZ = 'biz_team';
@@ -28,13 +29,14 @@ export interface MemberOptions {
   customerGroups?: string[];
   payroll?: boolean;
   active?: boolean;
+  password?: string;
 }
 
 export function addMember(db: DatabaseSync, o: MemberOptions): TeamActor {
   const role = roleIdToUserRole(o.role);
   db.prepare(
-    `INSERT INTO users (id, business_id, name, phone_or_email, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'h', ?, ?)`
-  ).run(o.id, BIZ, `کاربر ${o.id}`, `${o.id}@t`, role, NOW);
+    `INSERT INTO users (id, business_id, name, phone_or_email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(o.id, BIZ, `کاربر ${o.id}`, `${o.id}@t`, o.password ? hashPassword(o.password) : 'h', role, NOW);
   db.prepare(
     `INSERT INTO user_policies (user_id, business_id, full_name, role, active, shift_json, approval_limit_rial,
       allowed_warehouse_ids_json, allowed_customer_group_ids_json, can_override_after_hours,

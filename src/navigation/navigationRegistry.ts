@@ -23,9 +23,10 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import type { EffectivePermissionContext } from '../engine/authorization.ts';
+import { buildEffectivePermissionContext, type EffectivePermissionContext } from '../engine/authorization.ts';
 import type { TeamShape } from '../engine/experience.ts';
 import type { RoleId } from '../engine/osContracts.ts';
+import { roleIdToUserRole } from '../engine/policies.ts';
 import type { EnabledModule } from '../engine/types.ts';
 import type { NavSection } from '../types/workspace.ts';
 
@@ -602,103 +603,19 @@ export const QUICK_CREATE_ACTIONS: readonly QuickCreateActionDef[] = [
   },
 ] as const;
 
+/**
+ * What a role sees before the server context has arrived. Derived from the same role template and the
+ * same mapping as the server context, so the two can never offer different buttons.
+ */
 export function getPermissionsForRole(role: RoleId): Set<PermissionKey> {
-  const base: PermissionKey[] = [
-    'view_home',
-    'view_work_center',
-    'view_ai_workforce',
-  ];
-
-  switch (role) {
-    case 'admin':
-      return new Set<PermissionKey>([
-        ...base,
-        'view_settings',
-        'view_sales',
-        'view_purchases',
-        'view_inventory',
-        'view_parties',
-        'view_finance',
-        'view_accounting',
-        'view_hr_assets',
-        'view_intelligence',
-        'view_policies',
-        'create_sale',
-        'create_purchase',
-        'create_check',
-        'create_settlement',
-        'create_expense',
-        'create_party',
-        'create_product',
-      ]);
-    case 'accountant':
-      // Focused Finance Desk: NO user admin, NO policies, NO HR/payroll by default,
-      // NO unrestricted sales/purchase/warehouse creation!
-      return new Set<PermissionKey>([
-        ...base,
-        'view_sales',
-        'view_purchases',
-        'view_inventory',
-        'view_parties',
-        'view_finance',
-        'view_accounting',
-        'view_intelligence',
-        'create_check',
-        'create_settlement',
-        'create_expense',
-      ]);
-    case 'sales':
-      return new Set<PermissionKey>([
-        ...base,
-        'view_sales',
-        'view_parties',
-        'view_finance',
-        'view_intelligence',
-        'create_sale',
-        'create_party',
-        'create_check',
-        'create_settlement',
-      ]);
-    case 'buyer':
-      return new Set<PermissionKey>([
-        ...base,
-        'view_purchases',
-        'view_inventory',
-        'view_parties',
-        'view_intelligence',
-        'create_purchase',
-        'create_party',
-        'create_product',
-        'create_expense',
-      ]);
-    case 'warehouse':
-      return new Set<PermissionKey>([
-        ...base,
-        'view_purchases',
-        'view_inventory',
-        'view_parties',
-        'create_product',
-      ]);
-    case 'hr':
-      // HR focuses on employees & payroll prep — NEVER owner/admin policies!
-      return new Set<PermissionKey>([
-        ...base,
-        'view_hr_assets',
-        'create_expense',
-      ]);
-    case 'medical_plugin':
-      // Module entitlement ONLY — NEVER admin/owner permissions!
-      return new Set<PermissionKey>([
-        ...base,
-        'view_sales',
-        'view_inventory',
-        'view_parties',
-      ]);
-    case 'restricted':
-    default:
-      // Fail closed for unknown/unassigned roles
-      return new Set<PermissionKey>(['view_home', 'view_work_center']);
-  }
+  return mapEffectiveAuthToNavPermissions(
+    buildEffectivePermissionContext({
+      userId: '',
+      businessId: '',
+      baseUserRole: roleIdToUserRole(role),
+      effectiveRoleId: role,
+    })
+  );
 }
 
 /**
@@ -737,9 +654,7 @@ export function mapEffectiveAuthToNavPermissions(
   if (has('system.settings.manage') || authContext.isOwnerOrAdmin) perms.add('view_settings');
 
   if (has('sales.invoice.create')) perms.add('create_sale');
-  if (has('procurement.purchase_order.create') || has('procurement.request.create')) {
-    perms.add('create_purchase');
-  }
+  if (has('procurement.purchase_order.create')) perms.add('create_purchase');
   if (has('finance.check.manage')) perms.add('create_check');
   if (has('finance.settlement.create')) perms.add('create_settlement');
   if (has('finance.expense.manage')) perms.add('create_expense');
