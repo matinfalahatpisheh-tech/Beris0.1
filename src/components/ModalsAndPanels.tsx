@@ -735,7 +735,7 @@ export function QuickActionModal({
   const goodsOptions = products.filter((p) => p.kind !== 'service');
   const canPostInvoice =
     !authContext ||
-    invoiceConfirmPermissions(modalType === 'purchase' ? 'purchase' : 'sale').some((p) => authContext.permissions.includes(p));
+    invoiceConfirmPermissions(isInvoiceModal ? modalType : 'sale').some((p) => authContext.permissions.includes(p));
 
   const { invPreview, impactSim } = useMemo(() => {
     let preview: ComputedInvoice | null = null;
