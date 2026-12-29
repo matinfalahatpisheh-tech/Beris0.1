@@ -1,0 +1,75 @@
+{
+  "comment": "Which model suits which computer. Best first in each list. Read by the app (server/ai/modelAdvice.ts), by setup-beris-ai.ps1 and by beris_speech_server.py. None of these was run on real hardware by us; see docs/ai-providers.md.",
+  "checkedOn": "2026-12-29",
+  "contextTokens": 32768,
+  "diskReserveGb": 10,
+  "chat": [
+    {
+      "id": "qwen3.8:27b",
+      "sizeGb": 17.8,
+      "gpu": { "minVramGb": 22, "minRamGb": 24 },
+      "cpu": null,
+      "noteFa": "قوی‌ترین گزینه؛ گفت‌وگو، ابزار و خواندن عکس",
+      "noteEn": "the strongest choice: chat, tools and photos"
+    },
+    {
+      "id": "qwen3.5:9b",
+      "sizeGb": 6.6,
+      "gpu": { "minVramGb": 10, "minRamGb": 14 },
+      "cpu": { "minRamGb": 30, "minCores": 8 },
+      "noteFa": "متعادل؛ گفت‌وگو، ابزار و خواندن عکس",
+      "noteEn": "balanced: chat, tools and photos"
+    },
+    {
+      "id": "qwen3.5:4b",
+      "sizeGb": 3.4,
+      "gpu": { "minVramGb": 5.5, "minRamGb": 11 },
+      "cpu": { "minRamGb": 15, "minCores": 4 },
+      "noteFa": "سبک؛ برای کارهای ساده، با اشتباه بیشتر",
+      "noteEn": "light: simple work, more mistakes"
+    }
+  ],
+  "hear": [
+    {
+      "id": "beris-hear-fa",
+      "sizeGb": 0.82,
+      "gpu": null,
+      "cpu": { "minRamGb": 11, "minCores": 4 },
+      "noteFa": "تبدیل گفتار فارسی به متن",
+      "noteEn": "Persian speech to text",
+      "engine": "faster-whisper",
+      "repo": "MohammadBeigi/faster-whisper-large-v3-turbo-persian-int8",
+      "revision": "a965a9c36c1d65eedc5d51e14dac7bc14042e02e",
+      "license": "CC-BY-4.0",
+      "files": [
+        { "path": "config.json", "size": 2263 },
+        { "path": "preprocessor_config.json", "size": 340 },
+        { "path": "tokenizer.json", "size": 3931381 },
+        { "path": "vocabulary.json", "size": 1068114 },
+        { "path": "model.bin", "size": 814054531, "sha256": "25747b0e013cf40937937461ff6ac3f876ee39b29c33ecb4930976bf039d995c" }
+      ]
+    }
+  ],
+  "speak": [
+    {
+      "id": "beris-speak-fa",
+      "sizeGb": 0.07,
+      "gpu": null,
+      "cpu": { "minRamGb": 4, "minCores": 2 },
+      "noteFa": "خواندن متن فارسی با صدا",
+      "noteEn": "reads Persian text aloud",
+      "engine": "piper",
+      "repo": "rhasspy/piper-voices",
+      "revision": "b35e8d70c72a6e090b48d2886a80bce91d8a9593",
+      "license": "CC0",
+      "files": [
+        { "path": "fa/fa_IR/amir/medium/fa_IR-amir-medium.onnx.json", "size": 6067 },
+        {
+          "path": "fa/fa_IR/amir/medium/fa_IR-amir-medium.onnx",
+          "size": 63221984,
+          "sha256": "e8c2f4c8381bec787bec81cedf6d0b32ddeb5eaeb136cc1c554014614eefe443"
+        }
+      ]
+    }
+  ]
+}
