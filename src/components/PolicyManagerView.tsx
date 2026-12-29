@@ -4,12 +4,16 @@ import { formatToman } from '../engine/money.ts';
 import type { UserPolicy } from '../engine/osContracts.ts';
 import { parseNaturalPolicyCommand } from '../engine/policies.ts';
 import { GlassCard } from './os/GlassPrimitives.tsx';
+import type { NewUserInput } from './UserAccountForms.tsx';
 import { UserPoliciesPanel } from './UserPoliciesPanel.tsx';
 
 interface PolicyManagerViewProps {
   policies: UserPolicy[];
   warehouses?: Array<{ id: string; name: string }>;
   onSavePolicy: (userId: string, patch: Partial<UserPolicy>) => Promise<void>;
+  onCreateUser?: (input: NewUserInput) => Promise<void>;
+  onResetPassword?: (userId: string, password: string) => Promise<void>;
+  signInUrl?: string;
   initialPrompt?: string;
   onClearInitialPrompt?: () => void;
 }
@@ -24,6 +28,9 @@ export function PolicyManagerView({
   policies,
   warehouses = NO_WAREHOUSES,
   onSavePolicy,
+  onCreateUser,
+  onResetPassword,
+  signInUrl,
   initialPrompt,
   onClearInitialPrompt,
 }: PolicyManagerViewProps) {
@@ -197,7 +204,14 @@ export function PolicyManagerView({
       </GlassCard>
 
       {policies.length > 0 && (
-        <UserPoliciesPanel policies={policies} warehouses={warehouses} onSavePolicy={onSavePolicy} />
+        <UserPoliciesPanel
+          policies={policies}
+          warehouses={warehouses}
+          onSavePolicy={onSavePolicy}
+          onCreateUser={onCreateUser}
+          onResetPassword={onResetPassword}
+          signInUrl={signInUrl}
+        />
       )}
     </div>
   );

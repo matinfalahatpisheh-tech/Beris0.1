@@ -69,6 +69,7 @@ import {
 import { assertActorAmountLimit, resolveActorAuth } from './server/services/actorAuthorization.ts';
 import { requirePermission, requireRole } from './server/services/authorizationService.ts';
 import { sodAudit } from './server/services/actorAuthorization.ts';
+import { completeFirstSignInTx, normalizeLoginName } from './server/services/userManagementService.ts';
 import { assertCanEditParty, canSetPartyTerms } from './server/services/partyAccess.ts';
 import { getUserScopedWorkspaceSnapshot } from './server/services/workspaceScopeService.ts';
 import {
@@ -259,7 +260,7 @@ app.post('/api/auth/demo-enter', authLimiter, (req, res) => {
 
 // Real password sign-in
 app.post('/api/auth/login', authLimiter, (req, res) => {
-  const { businessId, phoneOrEmail, password } = req.body ?? {};
+  const { businessId, phoneOrEmail, password, newPassword } = req.body ?? {};
   if (!businessId || !phoneOrEmail || !password) {
     res.status(400).json({ error: 'شماره تماس/ایمیل و رمز عبور الزامی است.' });
     return;
@@ -267,12 +268,19 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
   const user = db
     .prepare(
       `SELECT u.id, u.business_id, u.name, u.phone_or_email, u.password_hash, u.role,
-              b.demo_unlocked
+              u.must_change_password, COALESCE(p.active, 1) AS active, b.demo_unlocked
        FROM users AS u
        INNER JOIN businesses AS b ON b.id = u.business_id
-       WHERE u.business_id = ? AND u.phone_or_email = ?`
+       LEFT JOIN user_policies AS p ON p.user_id = u.id AND p.business_id = u.business_id
+       WHERE u.business_id = ? AND u.phone_or_email IN (?, ?)
+       ORDER BY u.phone_or_email = ? DESC`
     )
-    .get(String(businessId), String(phoneOrEmail).trim()) as
+    .get(
+      String(businessId),
+      String(phoneOrEmail).trim(),
+      normalizeLoginName(phoneOrEmail),
+      String(phoneOrEmail).trim()
+    ) as
     | {
         id: string;
         business_id: string;
@@ -280,6 +288,8 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
         phone_or_email: string;
         password_hash: string;
         role: UserRole;
+        must_change_password: number;
+        active: number;
         demo_unlocked: number;
       }
     | undefined;
@@ -294,6 +304,19 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
   ) {
     res.status(401).json({ error: 'نام کاربری یا رمز عبور اشتباه است.' });
     return;
+  }
+  if (user.active === 0) {
+    res.status(403).json({ error: 'حساب کاربری شما غیرفعال شده است.' });
+    return;
+  }
+  if (user.must_change_password === 1) {
+    try {
+      completeFirstSignInTx(db, user, newPassword);
+    } catch (err) {
+      if (!(err instanceof HttpServiceError)) throw err;
+      res.status(err.statusCode).json({ error: err.message, ...(err.details ?? {}) });
+      return;
+    }
   }
 
   const ctx = getRequestContext();
@@ -461,7 +484,7 @@ app.post('/api/auth/set-owner-password', requireAuth, requireRole(['owner']), (r
     return;
   }
   const s = req.session!;
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ? AND business_id = ?').run(
+  db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ? AND business_id = ?').run(
     hashPassword(String(newPassword)),
     s.userId,
     s.businessId

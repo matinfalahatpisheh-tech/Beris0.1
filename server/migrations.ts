@@ -1587,6 +1587,13 @@ const MIGRATIONS: Migration[] = [
       repairPlaceholderWarehousePolicies(db);
     },
   },
+  {
+    id: 41,
+    name: '041_user_must_change_password',
+    run: (db) => {
+      db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {

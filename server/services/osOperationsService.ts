@@ -39,7 +39,7 @@ import { assertActorPermission, enforceSegregationOfDuties, sodAudit } from './a
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
-const VALID_ROLES = new Set<RoleId>([
+export const ASSIGNABLE_ROLES: ReadonlySet<RoleId> = new Set<RoleId>([
   'admin',
   'accountant',
   'buyer',
@@ -116,7 +116,7 @@ export function upsertUserPolicyTx(
 
     const existing = loadUserPolicyRow(db, actor.businessId, targetUserId) ?? createDefaultUserPolicy(userRow, whIds);
 
-    const nextRole: RoleId = patch.role && VALID_ROLES.has(patch.role) ? patch.role : existing.role;
+    const nextRole: RoleId = patch.role && ASSIGNABLE_ROLES.has(patch.role) ? patch.role : existing.role;
     const nextShift = patch.shift
       ? {
           daysOfWeek: Array.isArray(patch.shift.daysOfWeek)

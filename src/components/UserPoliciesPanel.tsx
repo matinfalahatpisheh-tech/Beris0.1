@@ -3,11 +3,16 @@ import { Clock, ShieldCheck } from 'lucide-react';
 import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
 import type { RoleId, UserPolicy } from '../engine/osContracts.ts';
+import { AddUserForm, type NewUserInput, ResetPasswordForm } from './UserAccountForms.tsx';
 
 interface UserPoliciesPanelProps {
   policies: UserPolicy[];
   warehouses?: Array<{ id: string; name: string }>;
   onSavePolicy: (userId: string, patch: Partial<UserPolicy>) => Promise<void>;
+  onCreateUser?: (input: NewUserInput) => Promise<void>;
+  onResetPassword?: (userId: string, password: string) => Promise<void>;
+  /** Where a colleague opens this business's login form. */
+  signInUrl?: string;
 }
 
 const CUSTOMER_GROUP_OPTIONS: Array<{ id: string; label: string }> = [
@@ -34,7 +39,14 @@ const WEEKDAYS_FA = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
 
 const NO_WAREHOUSES: Array<{ id: string; name: string }> = [];
 
-export function UserPoliciesPanel({ policies, warehouses = NO_WAREHOUSES, onSavePolicy }: UserPoliciesPanelProps) {
+export function UserPoliciesPanel({
+  policies,
+  warehouses = NO_WAREHOUSES,
+  onSavePolicy,
+  onCreateUser,
+  onResetPassword,
+  signInUrl,
+}: UserPoliciesPanelProps) {
   const [selectedUserId, setSelectedUserId] = useState<string>(policies[0]?.userId ?? '');
   const activePolicy = policies.find((p) => p.userId === selectedUserId) ?? policies[0];
 
@@ -361,6 +373,17 @@ export function UserPoliciesPanel({ policies, warehouses = NO_WAREHOUSES, onSave
           </button>
         </div>
       </form>
+
+      {onResetPassword && activePolicy.role !== 'admin' && (
+        <ResetPasswordForm
+          key={activePolicy.userId}
+          name={activePolicy.fullName}
+          onReset={(password) => onResetPassword(activePolicy.userId, password)}
+        />
+      )}
+      {onCreateUser && (
+        <AddUserForm roles={ROLE_OPTIONS} warehouses={warehouses} signInUrl={signInUrl} onCreateUser={onCreateUser} />
+      )}
     </section>
   );
 }
