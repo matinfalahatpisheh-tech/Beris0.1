@@ -1,7 +1,16 @@
 import type { PurchaseProductMatchCandidate } from './purchaseMatching.ts';
 export type UserRole = 'owner' | 'accountant' | 'warehouse' | 'salesperson' | 'buyer' | 'hr' | 'restricted';
 export type AppLanguage = 'fa' | 'en';
-export type EnabledModule = 'medical_supplies' | 'hr_payroll' | 'fixed_assets';
+export type EnabledModule =
+  | 'medical_supplies'
+  | 'hr_payroll'
+  | 'fixed_assets'
+  | 'services'
+  | 'production'
+  | 'projects'
+  | 'serials';
+/** What the menus are filtered by: the enabled modules, plus a mark for a business that keeps no goods. */
+export type ShellFeature = EnabledModule | 'without_goods';
 export type UiExperienceMode = 'simple' | 'pro';
 
 export interface UserAccount {
@@ -22,6 +31,8 @@ export interface BusinessSettings {
   currencyDisplay: 'toman' | 'rial';
   language?: AppLanguage;
   enabledModules?: EnabledModule[];
+  /** The trade the owner chose. Goods are on unless it says otherwise, as before trades existed. */
+  trade?: { id: string; withoutGoods: boolean };
   uiMode?: UiExperienceMode;
   inventoryValuationMethod?: InventoryValuationMethod;
 }

@@ -3,6 +3,7 @@ import { Building2, FileSpreadsheet, KeyRound, Moon, Palette, Shield, Sun, Wifi,
 import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
 import { AiAccountSetting } from './settings/AiAccountSetting.tsx';
 import { UiModeSetting } from './experience/UiModeSetting.tsx';
+import { TradeProfileSetting } from './trade/TradeProfileSetting.tsx';
 import { toPersianDigits } from '../engine/persian.ts';
 import type { UserPolicy } from '../engine/osContracts.ts';
 import type {
@@ -35,6 +36,7 @@ interface SettingsViewProps {
     language?: AppLanguage;
     currencyDisplay?: 'toman' | 'rial';
     enabledModules?: EnabledModule[];
+    trade?: { id: string; withoutGoods: boolean };
     uiMode?: UiExperienceMode;
     inventoryValuationMethod?: InventoryValuationMethod;
   }) => Promise<void>;
@@ -100,27 +102,6 @@ export function SettingsView({
   const currentCurrency = workspace.business.settings.currencyDisplay ?? 'toman';
   const currentValuationMethod: InventoryValuationMethod =
     workspace.business.settings.inventoryValuationMethod ?? 'weighted_avg';
-  const enabledModules = workspace.business.settings.enabledModules ?? [];
-  const medicalEnabled = enabledModules.includes('medical_supplies');
-  const hrEnabled = enabledModules.includes('hr_payroll');
-  const assetsEnabled = enabledModules.includes('fixed_assets');
-  const allAdvancedEnabled = medicalEnabled && hrEnabled && assetsEnabled;
-  const anyAdvancedEnabled = medicalEnabled || hrEnabled || assetsEnabled;
-
-  const toggleModule = (mod: EnabledModule) => {
-    const next = enabledModules.includes(mod)
-      ? enabledModules.filter((m) => m !== mod)
-      : [...enabledModules, mod];
-    onUpdateSettings({ enabledModules: next });
-  };
-
-  const toggleAllAdvancedModules = () => {
-    const next: EnabledModule[] = allAdvancedEnabled
-      ? []
-      : ['medical_supplies', 'hr_payroll', 'fixed_assets'];
-    onUpdateSettings({ enabledModules: next });
-  };
-
   const handleImport = async () => {
     const lines = csvText
       .split(/\r?\n/)
@@ -273,9 +254,17 @@ export function SettingsView({
           />
         </section>
 
+        <section className="soft-card p-5">
+          <TradeProfileSetting
+            settings={workspace.business.settings}
+            canEdit={currentRole === 'owner' || currentRole === 'accountant'}
+            onSave={onUpdateSettings}
+          />
+        </section>
+
         {/* Swappable AI & Moadian Prep */}
         <section className="soft-card p-5 space-y-4">
-          <h2 className="text-base font-semibold">هوش مصنوعی و ماژول‌های اختیاری</h2>
+          <h2 className="text-base font-semibold">هوش مصنوعی، زبان و حسابداری</h2>
 
           <AiAccountSetting authToken={authToken} providerMode={aiProviderMode} onChangeProviderMode={onChangeAiProvider} />
 
@@ -381,123 +370,6 @@ export function SettingsView({
             </div>
           </div>
 
-          {onOpenExtensions ? (
-            <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-sm font-semibold">
-                  {t('پروفایل افزونه‌ها (پزشکی، پرسنل، دارایی‌ها)', 'Extension Profiles (Medical, HR & Assets)')}
-                </div>
-                <div className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
-                  {enabledModules.length > 0
-                    ? `${enabledModules.length} افزونه فعال — مدیریت یکپارچه در بخش افزونه‌ها`
-                    : 'هسته عمومی خالص — بدون افزونه اضافی فعال'}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onOpenExtensions}
-                className="min-h-[38px] px-4 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {t('مدیریت افزونه‌ها ←', 'Manage Extensions →')}
-              </button>
-            </div>
-          ) : (
-            <div className="pt-3 border-t border-[var(--border-hairline)] space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-semibold">
-                    {t('ماژول‌های پیشرفته (تجهیزات پزشکی، پرسنل و دارایی‌ها)', 'Advanced Modules (Medical, HR & Assets)')}
-                  </div>
-                  <div className="text-xs text-[var(--text-secondary)]">
-                    {t(
-                      'برای اصناف تخصصی مثل لوازم و تجهیزات مصرفی پزشکی؛ کسب‌وکارهای عمومی می‌توانند خاموش نگه دارند',
-                      'Enable specialized lot/FEFO, HR payroll, and fixed assets when needed'
-                    )}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={toggleAllAdvancedModules}
-                  className={`min-h-[38px] px-4 rounded-full text-xs font-medium shrink-0 cursor-pointer ${
-                    allAdvancedEnabled
-                      ? 'bg-[var(--brand-primary)] text-white'
-                      : anyAdvancedEnabled
-                        ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
-                        : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  {allAdvancedEnabled
-                    ? t('همه فعال ✓', 'All Enabled ✓')
-                    : anyAdvancedEnabled
-                      ? t('فعال‌سازی همه', 'Enable All')
-                      : t('خاموش (ساده)', 'Off (Clean)')}
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2 p-3 rounded-2xl bg-[var(--bg-canvas)]/80 border border-[var(--border-hairline)]">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-medium">{t('تجهیزات پزشکی، بچ/لات و انقضا (FEFO)', 'Medical Supplies, Batches & FEFO')}</div>
-                    <div className="text-[11px] text-[var(--text-secondary)]">
-                      {t('ردیابی تاریخ انقضا، فراخوان و قراردادهای بیمارستانی', 'Lot expiry, recall traceability & hospital contracts')}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleModule('medical_supplies')}
-                    className={`min-h-[32px] px-3 rounded-full text-[11px] font-medium shrink-0 cursor-pointer ${
-                      medicalEnabled
-                        ? 'bg-[var(--brand-primary)] text-white'
-                        : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {medicalEnabled ? t('فعال ✓', 'Enabled ✓') : t('غیرفعال', 'Disabled')}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)]">
-                  <div>
-                    <div className="text-xs font-medium">{t('پرسنل و فیش حقوقی (HR)', 'HR & Payroll')}</div>
-                    <div className="text-[11px] text-[var(--text-secondary)]">
-                      {t('پرونده همکاران، مساعده و پیش‌نویس حقوق', 'Employees, advances & payroll drafts')}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleModule('hr_payroll')}
-                    className={`min-h-[32px] px-3 rounded-full text-[11px] font-medium shrink-0 cursor-pointer ${
-                      hrEnabled
-                        ? 'bg-[var(--brand-primary)] text-white'
-                        : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {hrEnabled ? t('فعال ✓', 'Enabled ✓') : t('غیرفعال', 'Disabled')}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)]">
-                  <div>
-                    <div className="text-xs font-medium">{t('دارایی‌های ثابت و اقساط تسهیلات', 'Fixed Assets & Loans')}</div>
-                    <div className="text-[11px] text-[var(--text-secondary)]">
-                      {t('استهلاک تجهیزات و یادآوری سررسید اقساط', 'Asset depreciation & loan schedules')}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleModule('fixed_assets')}
-                    className={`min-h-[32px] px-3 rounded-full text-[11px] font-medium shrink-0 cursor-pointer ${
-                      assetsEnabled
-                        ? 'bg-[var(--brand-primary)] text-white'
-                        : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {assetsEnabled ? t('فعال ✓', 'Enabled ✓') : t('غیرفعال', 'Disabled')}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
           <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]">
             <div>
               <div className="text-sm font-medium">آماده‌سازی سامانه مودیان (فقط اعتبارسنجی)</div>
@@ -559,6 +431,7 @@ export function SettingsView({
                   <div className="flex items-center gap-2">
                     <input
                       type="password"
+                      autoComplete="new-password"
                       value={ownerPass}
                       onChange={(e) => setOwnerPass(e.target.value)}
                       placeholder="رمز حداقل ۶ کاراکتر"
@@ -678,6 +551,7 @@ export function SettingsView({
               />
               <input
                 type="password"
+                autoComplete="new-password"
                 value={newOwnerPass}
                 onChange={(e) => setNewOwnerPass(e.target.value)}
                 placeholder="رمز عبور (حداقل ۶ کاراکتر)"

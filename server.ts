@@ -21,6 +21,7 @@ import { todayIsoDate } from './src/engine/jalali.ts';
 import { formatToman } from './src/engine/money.ts';
 import { persianMatch, normalizePersianTight } from './src/engine/persian.ts';
 import { suggestPurchaseProductMatches } from './src/engine/purchaseMatching.ts';
+import { normalizeTradeSettings } from './src/engine/trades.ts';
 import type {
   CheckRecord,
   CheckStatus,
@@ -2736,8 +2737,9 @@ app.post(
       enabledModules,
       uiMode,
       inventoryValuationMethod,
+      trade,
     } = req.body ?? {};
-    const validModules = new Set(['medical_supplies', 'hr_payroll', 'fixed_assets']);
+    const tradeSettings = normalizeTradeSettings({ trade, enabledModules }, biz.settings);
     let nextLock = biz.settings.lockedUntilIso;
     if (lockedUntilIso !== undefined) {
       try {
@@ -2761,9 +2763,8 @@ app.post(
         currencyDisplay === 'rial' || currencyDisplay === 'toman'
           ? currencyDisplay
           : biz.settings.currencyDisplay ?? 'toman',
-      enabledModules: Array.isArray(enabledModules)
-        ? enabledModules.filter((m) => validModules.has(String(m)))
-        : biz.settings.enabledModules ?? [],
+      enabledModules: tradeSettings.enabledModules,
+      ...(tradeSettings.trade ? { trade: tradeSettings.trade } : {}),
       uiMode: uiMode === 'simple' || uiMode === 'pro' ? uiMode : biz.settings.uiMode ?? 'pro',
       inventoryValuationMethod:
         inventoryValuationMethod === 'fifo' || inventoryValuationMethod === 'weighted_avg'

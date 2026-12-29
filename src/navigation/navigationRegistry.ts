@@ -27,7 +27,7 @@ import { buildEffectivePermissionContext, type EffectivePermissionContext } from
 import type { TeamShape } from '../engine/experience.ts';
 import type { RoleId } from '../engine/osContracts.ts';
 import { roleIdToUserRole } from '../engine/policies.ts';
-import type { EnabledModule } from '../engine/types.ts';
+import type { EnabledModule, ShellFeature } from '../engine/types.ts';
 import type { NavSection } from '../types/workspace.ts';
 
 export type ShellPillarId =
@@ -76,6 +76,8 @@ export interface NavigationItem {
   group: NavGroupId;
   requiredPermission?: PermissionKey;
   requiredFeature?: EnabledModule | 'hr_or_assets';
+  /** Left out of the menus of a business that keeps no goods. */
+  needsGoods?: boolean;
   hiddenForRoles?: RoleId[];
   visibility: 'visible' | 'hidden';
   mobileVisibility: 'drawer' | 'bottom' | 'hidden';
@@ -269,6 +271,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     subTarget: 'inventory',
     group: 'business_space',
     requiredPermission: 'view_inventory',
+    needsGoods: true,
     hiddenForRoles: ['sales'],
     visibility: 'visible',
     mobileVisibility: 'drawer',
@@ -669,9 +672,10 @@ export function canAccessNavItem(
   item: NavigationItem,
   role: RoleId,
   permissions: Set<PermissionKey>,
-  enabledModules: EnabledModule[] = []
+  enabledModules: readonly ShellFeature[] = []
 ): boolean {
   if (item.visibility !== 'visible') return false;
+  if (item.needsGoods && enabledModules.includes('without_goods')) return false;
   if (item.hiddenForRoles?.includes(role)) return false;
   if (item.requiredPermission && !permissions.has(item.requiredPermission)) return false;
   if (item.requiredFeature) {
@@ -692,7 +696,7 @@ export function canAccessNavItem(
 
 export function getVisibleNavigationItems(
   role: RoleId,
-  enabledModules: EnabledModule[] = []
+  enabledModules: readonly ShellFeature[] = []
 ): NavigationItem[] {
   const permissions = getPermissionsForRole(role);
   return NAVIGATION_REGISTRY.filter((item) =>
@@ -702,7 +706,7 @@ export function getVisibleNavigationItems(
 
 export function getVisibleNavigationGroups(
   role: RoleId,
-  enabledModules: EnabledModule[] = []
+  enabledModules: readonly ShellFeature[] = []
 ): NavigationGroup[] {
   const items = getVisibleNavigationItems(role, enabledModules);
   return NAVIGATION_GROUP_META.map((meta) => ({
@@ -720,7 +724,7 @@ export function getVisibleNavigationGroups(
 export function getVisibleNavigationGroupsForContext(
   role: RoleId,
   permissions: Set<PermissionKey>,
-  enabledModules: EnabledModule[] = [],
+  enabledModules: readonly ShellFeature[] = [],
   allowedPillars?: readonly ShellPillarId[]
 ): NavigationGroup[] {
   const pillarAllowSet =

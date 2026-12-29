@@ -2,7 +2,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useM
 import type { EffectivePermissionContext } from '../engine/authorization.ts';
 import type { RoleId } from '../engine/osContracts.ts';
 import { resolveTeamShape, resolveUiMode, type TeamShape } from '../engine/experience.ts';
-import type { EnabledModule, UiExperienceMode, UserAccount, Warehouse } from '../engine/types.ts';
+import type { ShellFeature, UiExperienceMode, UserAccount, Warehouse } from '../engine/types.ts';
 import {
   pickDefaultWorkspaceId,
   resolveAuthorizedWorkspaces,
@@ -174,7 +174,7 @@ export interface WorkspaceContextValue {
   warehouses: Warehouse[];
   activeWarehouseId: string; // 'all' or specific warehouse id
   setActiveWarehouseId: (warehouseId: string) => void;
-  enabledModules: EnabledModule[];
+  enabledModules: ShellFeature[];
   permissions: Set<PermissionKey>;
   authContext?: EffectivePermissionContext | null;
   authorizedWorkspaces: WorkspaceDefinition[];
@@ -248,7 +248,7 @@ interface WorkspaceProviderProps {
     demoUnlocked?: boolean;
   };
   warehouses: Warehouse[];
-  enabledModules: EnabledModule[];
+  enabledModules: ShellFeature[];
   authContext?: EffectivePermissionContext | null;
   /** Number of user accounts in the business. Omitted (older callers, tests) means a team. */
   userCount?: number;

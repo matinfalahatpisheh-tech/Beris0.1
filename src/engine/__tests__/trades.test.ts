@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CAPABILITIES,
   CORE_CAPABILITIES,
+  capabilitiesForTrade,
+  normalizeTradeSettings,
   TRADE_GROUPS,
   TRADES,
   resolveCapabilities,
@@ -122,5 +124,65 @@ describe('searchTrades', () => {
   it('returns everything for an empty search and nothing for nonsense', () => {
     expect(searchTrades('  ')).toHaveLength(TRADES.length);
     expect(searchTrades('qqqzzz')).toEqual([]);
+  });
+});
+
+describe('capabilitiesForTrade', () => {
+  it('takes the trade preset and keeps payroll and assets the business already uses', () => {
+    expect(capabilitiesForTrade(['goods', 'hr_payroll', 'serials'], 'consulting')).toEqual(['services', 'hr_payroll']);
+    expect(capabilitiesForTrade(['goods'], 'restaurant')).toEqual(['goods', 'production']);
+  });
+
+  it('leaves things as they are for a trade it does not know', () => {
+    expect(capabilitiesForTrade(['goods', 'services'], 'nope')).toEqual(['goods', 'services']);
+  });
+});
+
+describe('normalizeTradeSettings', () => {
+  const before = { enabledModules: ['hr_payroll'] };
+
+  it('leaves the stored values alone when the request says nothing about them', () => {
+    expect(normalizeTradeSettings({}, before)).toEqual({ trade: undefined, enabledModules: ['hr_payroll'] });
+    expect(normalizeTradeSettings({}, { trade: { id: 'cafe', withoutGoods: false }, enabledModules: ['production'] })).toEqual({
+      trade: { id: 'cafe', withoutGoods: false },
+      enabledModules: ['production'],
+    });
+  });
+
+  it('stores a known trade and its modules in a fixed order', () => {
+    expect(
+      normalizeTradeSettings({ trade: { id: 'consulting', withoutGoods: true }, enabledModules: ['hr_payroll', 'services'] }, before)
+    ).toEqual({ trade: { id: 'consulting', withoutGoods: true }, enabledModules: ['services', 'hr_payroll'] });
+  });
+
+  it('drops modules it does not know and a trade it does not know', () => {
+    expect(normalizeTradeSettings({ trade: { id: '<script>' }, enabledModules: ['services', 'mystery', 'goods', 7] }, before)).toEqual({
+      trade: undefined,
+      enabledModules: ['services'],
+    });
+    expect(normalizeTradeSettings({ trade: { id: 'custom' }, enabledModules: [] }, before).trade).toEqual({
+      id: 'custom',
+      withoutGoods: false,
+    });
+  });
+
+  it('keeps goods when something that needs goods is on', () => {
+    expect(
+      normalizeTradeSettings({ trade: { id: 'workshop', withoutGoods: true }, enabledModules: ['production'] }, before)
+    ).toEqual({ trade: { id: 'workshop', withoutGoods: false }, enabledModules: ['production'] });
+  });
+
+  it('keeps goods when nothing else would be left to sell', () => {
+    expect(normalizeTradeSettings({ trade: { id: 'custom', withoutGoods: true }, enabledModules: ['hr_payroll'] }, before)).toEqual({
+      trade: { id: 'custom', withoutGoods: false },
+      enabledModules: ['hr_payroll'],
+    });
+  });
+
+  it('still accepts the older module switches on their own', () => {
+    expect(normalizeTradeSettings({ enabledModules: ['medical_supplies', 'fixed_assets'] }, before)).toEqual({
+      trade: undefined,
+      enabledModules: ['medical_supplies', 'fixed_assets'],
+    });
   });
 });

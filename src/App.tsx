@@ -63,6 +63,7 @@ import type {
   UserAccount,
   UserRole,
 } from './engine/types.ts';
+import { shellFeaturesFor } from './engine/trades.ts';
 import type { WorkNotification } from './types/workCenter.ts';
 import { buildI18nValue, I18nContext } from './i18n/index.tsx';
 import {
@@ -1379,6 +1380,12 @@ export default function App() {
     [orgId, orgName, orgTradeSegment, orgDemoUnlocked]
   );
   const enabledModules = workspace?.business.settings.enabledModules ?? EMPTY_ENABLED_MODULES;
+  const tradeWithoutGoods = workspace?.business.settings.trade?.withoutGoods === true;
+  // What the menus are filtered by: the modules, plus a mark when the business keeps no goods.
+  const shellFeatures = useMemo(
+    () => shellFeaturesFor({ enabledModules, trade: tradeWithoutGoods ? { id: '', withoutGoods: true } : undefined }),
+    [enabledModules, tradeWithoutGoods]
+  );
   const grantedPermissionList = workspace?.authContext?.permissions ?? EMPTY_PERMISSIONS;
   const grantedPermissions = useMemo(() => new Set<string>(grantedPermissionList), [grantedPermissionList]);
 
@@ -1792,7 +1799,7 @@ export default function App() {
           canSwitchDemoRole={Boolean(workspace.business.demoUnlocked)}
           activeOrganization={activeOrganizationValue!}
           warehouses={workspace.warehouses}
-          enabledModules={enabledModules}
+          enabledModules={shellFeatures}
           authContext={workspace.authContext}
           userCount={workspace.users.length}
           businessUiMode={workspace.business.settings.uiMode}

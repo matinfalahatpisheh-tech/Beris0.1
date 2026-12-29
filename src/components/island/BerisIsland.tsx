@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import { toPersianDigits, createPersianMatcher } from '../../engine/persian.ts';
 import type { RoleId } from '../../engine/osContracts.ts';
-import type { EnabledModule } from '../../engine/types.ts';
+import type { ShellFeature } from '../../engine/types.ts';
 import { motionFor, reducedFade, spring } from '../../lib/motion.ts';
 import {
   getAuthorizedQuickCreateActions,
@@ -74,7 +74,7 @@ export interface BerisIslandProps {
   /** Role and server-derived navigation permissions (same inputs the sidebar uses). */
   roleId: RoleId;
   navPermissions: Set<PermissionKey>;
-  enabledModules?: EnabledModule[];
+  enabledModules?: readonly ShellFeature[];
   activePillar?: string;
   activeSubTarget?: string;
 

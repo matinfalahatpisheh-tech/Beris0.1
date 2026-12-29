@@ -9,6 +9,8 @@
  * never touches a figure.
  */
 
+import type { EnabledModule, ShellFeature } from './types.ts';
+
 export type Capability =
   | 'goods'
   | 'services'
@@ -220,12 +222,60 @@ export function resolveCapabilities(settings: TradeSettingsSlice): Capability[] 
 export function settingsPatchFor(
   tradeId: string,
   capabilities: readonly Capability[]
-): { trade: { id: string; withoutGoods: boolean }; enabledModules: Capability[] } {
+): { trade: { id: string; withoutGoods: boolean }; enabledModules: EnabledModule[] } {
   const ordered = inOrder(capabilities);
   return {
     trade: { id: tradeId, withoutGoods: !ordered.includes('goods') },
-    enabledModules: ordered.filter((id) => id !== 'goods'),
+    enabledModules: ordered.filter((id): id is EnabledModule => id !== 'goods'),
   };
+}
+
+/** What the menus are filtered by: the stored modules, plus a mark when the business keeps no goods. */
+export function shellFeaturesFor(settings: TradeSettingsSlice): ShellFeature[] {
+  const modules = (settings.enabledModules ?? []).filter(
+    (id): id is EnabledModule => KNOWN.has(id) && id !== 'goods'
+  );
+  return settings.trade?.withoutGoods ? [...modules, 'without_goods'] : modules;
+}
+
+/** The id stored when the owner arranged capabilities by hand without naming a trade. */
+export const OWN_ARRANGEMENT_ID = 'custom';
+
+/**
+ * What the server stores from a settings request. Unknown modules and unknown trades are dropped, a
+ * request that says nothing keeps what is stored, and goods stay on whenever something that is on
+ * needs them or nothing else would be left to sell.
+ */
+export function normalizeTradeSettings(
+  input: { trade?: unknown; enabledModules?: unknown },
+  stored: TradeSettingsSlice
+): { trade: { id: string; withoutGoods: boolean } | undefined; enabledModules: EnabledModule[] } {
+  const asked = Array.isArray(input.enabledModules) ? input.enabledModules : (stored.enabledModules ?? []);
+  const enabledModules = inOrder(
+    asked.filter((id): id is Capability => typeof id === 'string' && KNOWN.has(id))
+  ).filter((id): id is EnabledModule => id !== 'goods');
+  const sent = input.trade && typeof input.trade === 'object' ? (input.trade as { id?: unknown; withoutGoods?: unknown }) : null;
+  const known = typeof sent?.id === 'string' && (sent.id === OWN_ARRANGEMENT_ID || tradeById(sent.id) !== null);
+  const chosen = known
+    ? { id: sent!.id as string, withoutGoods: sent!.withoutGoods === true }
+    : stored.trade
+      ? { id: stored.trade.id, withoutGoods: stored.trade.withoutGoods === true }
+      : undefined;
+  if (!chosen) return { trade: undefined, enabledModules };
+  const needsGoods =
+    enabledModules.some((id) => CAPABILITIES.find((def) => def.id === id)?.requires?.includes('goods')) ||
+    !enabledModules.some((id) => CORE_CAPABILITIES.includes(id));
+  return { trade: { id: chosen.id, withoutGoods: chosen.withoutGoods && !needsGoods }, enabledModules };
+}
+
+/** Payroll and assets are about the business itself, not its trade, so a change of trade keeps them. */
+const KEPT_ACROSS_TRADES: readonly Capability[] = ['hr_payroll', 'fixed_assets'];
+
+/** What a business has switched on after choosing a trade: the preset, plus what it keeps. */
+export function capabilitiesForTrade(current: readonly Capability[], tradeId: string): Capability[] {
+  const trade = tradeById(tradeId);
+  if (!trade) return inOrder(current);
+  return inOrder([...trade.capabilities, ...current.filter((id) => KEPT_ACROSS_TRADES.includes(id))]);
 }
 
 export interface CapabilityChange {
