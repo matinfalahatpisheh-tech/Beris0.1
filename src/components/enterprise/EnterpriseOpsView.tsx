@@ -26,6 +26,7 @@ import { SalesLogisticsTab, type SalesLogisticsOverview } from './SalesLogistics
 import { SupportReturnsTab, type SupportOverview } from './SupportReturnsTab.tsx';
 import { TreasuryReconcileTab, type TreasuryOverview } from './TreasuryReconcileTab.tsx';
 import { useAsyncAction } from './useAsyncAction.ts';
+import { ConfirmAction } from '../os/ConfirmAction.tsx';
 
 type EnterpriseTab =
   | 'sales'
@@ -1195,10 +1196,14 @@ export function EnterpriseOpsView({
                       <div className="text-[11px] text-[var(--text-secondary)]">{p.status} · {p.dateIso}</div>
                     </div>
                     {settlements.canReverse && p.status === 'posted' && (
-                      <button
-                        type="button"
+                      <ConfirmAction
                         disabled={isBusy(`settlement:reverse:${p.id}`)}
-                        onClick={async () => {
+                        question={t(
+                          `سند ${formatToman(p.totalAmountRial)} با «${p.partyName}» با یک سند معکوس خنثی می‌شود. برگردان شود؟`,
+                          `This ${formatToman(p.totalAmountRial)} settlement with ${p.partyName} will be offset by a reversing entry. Reverse it?`
+                        )}
+                        confirmLabel={t('بله، برگردان شود', 'Yes, reverse it')}
+                        onConfirm={async () => {
                           try {
                             await runAction(`settlement:reverse:${p.id}`, async (idempotencyKey) => {
                               await mutateApiJson({
@@ -1218,7 +1223,7 @@ export function EnterpriseOpsView({
                       >
                         <RotateCcw className="w-3 h-3" />
                         <span>{t('برگردان', 'Reverse')}</span>
-                      </button>
+                      </ConfirmAction>
                     )}
                   </div>
                 ))}

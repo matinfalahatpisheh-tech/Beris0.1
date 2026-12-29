@@ -8,6 +8,7 @@ import type { AccountCode } from '../engine/types.ts';
 import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { LedgerGapNotice } from './LedgerGapNotice.tsx';
+import { ConfirmAction } from './os/ConfirmAction.tsx';
 
 interface AccountantViewProps {
   workspace: WorkspaceSnapshot;
@@ -277,13 +278,15 @@ export function AccountantView({
               <span className="text-xs font-medium">
                 دوره تا {jalaliDateLabel(workspace.business.settings.lockedUntilIso)} قفل است
               </span>
-              <button
-                type="button"
-                onClick={() => onUpdatePeriodLock(null)}
+              <ConfirmAction
+                key="unlock"
+                question="سندهای این دوره دوباره قابل تغییر می‌شوند. قفل باز شود؟"
+                confirmLabel="بله، باز شود"
+                onConfirm={() => onUpdatePeriodLock(null)}
                 className="text-xs text-[var(--brand-primary)] hover:underline me-2 cursor-pointer"
               >
                 باز کردن قفل
-              </button>
+              </ConfirmAction>
             </>
           ) : (
             <>
@@ -294,13 +297,15 @@ export function AccountantView({
                 onChange={(e) => setLockInput(e.target.value)}
                 className="text-xs bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded-lg px-2 py-1"
               />
-              <button
-                type="button"
-                onClick={() => onUpdatePeriodLock(lockInput)}
+              <ConfirmAction
+                key="lock"
+                question={`تا ${lockInput ? jalaliDateLabel(lockInput) : 'این تاریخ'} دیگر سندی ثبت یا برگردان نمی‌شود. قفل شود؟`}
+                confirmLabel="بله، قفل شود"
+                onConfirm={() => onUpdatePeriodLock(lockInput)}
                 className="px-3 py-1 rounded-lg bg-[var(--brand-primary)] text-white text-xs font-medium cursor-pointer"
               >
                 قفل دوره تا این تاریخ
-              </button>
+              </ConfirmAction>
             </>
           )}
         </div>

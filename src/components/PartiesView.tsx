@@ -35,6 +35,7 @@ import type {
   SourceTrace,
 } from '../engine/types.ts';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
+import { ConfirmAction } from './os/ConfirmAction.tsx';
 
 interface PartiesViewProps {
   parties: Party[];
@@ -267,10 +268,11 @@ export function PartiesView({
                   <strong>{d.primaryPartyName}</strong> و <strong>{d.duplicatePartyName}</strong> ({d.reason})
                 </span>
                 {onMergeDuplicate && (
-                  <button
-                    type="button"
+                  <ConfirmAction
                     disabled={mergeBusy}
-                    onClick={async () => {
+                    question={`پروندهٔ «${d.duplicatePartyName}» در «${d.primaryPartyName}» ادغام و حذف می‌شود و برگشت ندارد. ادغام شود؟`}
+                    confirmLabel="بله، ادغام شود"
+                    onConfirm={async () => {
                       setMergeBusy(true);
                       try {
                         await onMergeDuplicate(d.primaryPartyId, d.duplicatePartyId);
@@ -281,7 +283,7 @@ export function PartiesView({
                     className="px-3 py-1 rounded-full bg-[var(--brand-primary)] text-white font-medium cursor-pointer"
                   >
                     ادغام در یک پرونده
-                  </button>
+                  </ConfirmAction>
                 )}
               </div>
             ))}

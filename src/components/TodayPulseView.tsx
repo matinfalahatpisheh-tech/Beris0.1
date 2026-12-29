@@ -45,6 +45,7 @@ import {
   getQuickActionsForRole,
 } from '../services/homeAggregation.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
+import { useAsyncAction } from './enterprise/useAsyncAction.ts';
 import { AiBriefingCard } from './home/AiBriefingCard.tsx';
 import { type HomeInspectorPayload, KpiDetailPanel } from './home/KpiDetailPanel.tsx';
 import {
@@ -76,7 +77,7 @@ interface TodayPulseViewProps {
   onOpenNewSale: () => void;
   onOpenAdvisor: () => void;
   onConfirmDraft: (invoiceId: string) => void;
-  onDiscardDraft: (invoiceId: string) => void;
+  onDiscardDraft: (invoiceId: string) => void | Promise<void>;
   onReverseInvoice: (invoiceId: string) => void;
   onInspectTrace: (trace: SourceTrace) => void;
   onSelectInvoice: (invoice: InvoiceRecord) => void;
@@ -198,6 +199,7 @@ export function TodayPulseView({
   const [taskTitle, setTaskTitle] = useState('');
   const [taskAssigneeId, setTaskAssigneeId] = useState(workspace.users[0]?.id ?? '');
   const [taskBusy, setTaskBusy] = useState(false);
+  const { run, isBusy } = useAsyncAction();
 
   const isNewBusiness =
     workspace.invoices.length === 0 &&
@@ -1372,8 +1374,9 @@ export function TodayPulseView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onDiscardDraft(inv.id)}
-                    className="min-h-[38px] px-3 rounded-full bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] text-xs font-medium cursor-pointer"
+                    disabled={isBusy(`discard:${inv.id}`)}
+                    onClick={() => void run(`discard:${inv.id}`, async () => onDiscardDraft(inv.id))}
+                    className="disabled:opacity-50 min-h-[38px] px-3 rounded-full bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] text-xs font-medium cursor-pointer"
                   >
                     لغو
                   </button>

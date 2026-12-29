@@ -24,6 +24,7 @@ import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
 import { createPersianMatcher, toPersianDigits } from '../engine/persian.ts';
 import type { Product } from '../engine/types.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
+import { useAsyncAction } from './enterprise/useAsyncAction.ts';
 
 const CATALOG_PAGE_SIZE = 60;
 
@@ -75,6 +76,25 @@ export function ProductCatalogView({
   const [linkTermsDays, setLinkTermsDays] = useState('30');
   const [linkIsPrimary, setLinkIsPrimary] = useState(false);
   const [linkBusy, setLinkBusy] = useState(false);
+
+  // One click, one change: more clicks are ignored while a save is running, and a refusal is shown.
+  const { run, isBusy } = useAsyncAction();
+  const [actionError, setActionError] = useState<string | null>(null);
+  const runShown = async (id: string, task: () => Promise<void>, failMessage: string) => {
+    setActionError(null);
+    try {
+      await run(id, task);
+    } catch (err) {
+      setActionError(err instanceof Error && err.message ? err.message : failMessage);
+    }
+  };
+  const adjustOnce = (productId: string, mode: 'in' | 'out', reason: string) =>
+    runShown(`stock:${productId}`, () => onAdjustStock(productId, mode, 1, reason), 'تغییر موجودی انجام نشد.');
+  const actionErrorNote = actionError ? (
+    <p role="alert" className="text-xs text-[var(--status-danger)]">
+      {actionError}
+    </p>
+  ) : null;
 
   useEffect(() => {
     if (initialSelectedProductId) {
@@ -230,16 +250,17 @@ export function ProductCatalogView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => onAdjustStock(selectedProduct.id, 'in', 1, 'ورود دستی ۱ واحد از صفحه کالا')}
-              className="inline-flex items-center gap-1 min-h-[38px] px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
+              disabled={isBusy(`stock:${selectedProduct.id}`)}
+              onClick={() => void adjustOnce(selectedProduct.id, 'in', 'ورود دستی ۱ واحد از صفحه کالا')}
+              className="inline-flex disabled:opacity-40 items-center gap-1 min-h-[38px] px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-medium cursor-pointer whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>ورود ۱ {selectedProduct.unit}</span>
             </button>
             <button
               type="button"
-              disabled={selectedProduct.stockQty <= 0}
-              onClick={() => onAdjustStock(selectedProduct.id, 'out', 1, 'خروج دستی ۱ واحد از صفحه کالا')}
+              disabled={selectedProduct.stockQty <= 0 || isBusy(`stock:${selectedProduct.id}`)}
+              onClick={() => void adjustOnce(selectedProduct.id, 'out', 'خروج دستی ۱ واحد از صفحه کالا')}
               className="inline-flex items-center gap-1 min-h-[38px] px-3.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-medium disabled:opacity-40 cursor-pointer whitespace-nowrap shrink-0"
             >
               <Minus className="w-3.5 h-3.5" />
@@ -255,6 +276,8 @@ export function ProductCatalogView({
             </button>
           </div>
         </div>
+
+        {actionErrorNote}
 
         {/* Hero Identity Card */}
         <div className="soft-card p-5 flex flex-col md:flex-row gap-5 items-start">
@@ -581,7 +604,10 @@ export function ProductCatalogView({
                       <td className="py-2.5">
                         <button
                           type="button"
-                          onClick={() => onDeleteSupplierLink(selectedProduct.id, ps.id)}
+                          disabled={isBusy(`unlink:${ps.id}`)}
+                          onClick={() =>
+                            void runShown(`unlink:${ps.id}`, () => onDeleteSupplierLink(selectedProduct.id, ps.id), 'حذف تأمین‌کننده انجام نشد.')
+                          }
                           aria-label={`حذف تأمین‌کننده ${ps.supplierName}`}
                           className="p-1 text-[var(--status-danger)] hover:bg-red-500/10 rounded cursor-pointer"
                         >
@@ -917,6 +943,8 @@ export function ProductCatalogView({
         </div>
       )}
 
+      {actionErrorNote}
+
       {/* Search + Category Filters + Grid/Table Switch */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
@@ -1059,9 +1087,10 @@ export function ProductCatalogView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onAdjustStock(pr.id, 'in', 1, 'ورود دستی ۱ واحد')}
+                    disabled={isBusy(`stock:${pr.id}`)}
+                    onClick={() => void adjustOnce(pr.id, 'in', 'ورود دستی ۱ واحد')}
                     aria-label={`افزایش موجودی ${pr.name}`}
-                    className="px-2.5 min-h-[34px] rounded-xl bg-[var(--bg-canvas)] hover:bg-[var(--brand-primary-soft)] text-xs font-medium cursor-pointer"
+                    className="disabled:opacity-40 px-2.5 min-h-[34px] rounded-xl bg-[var(--bg-canvas)] hover:bg-[var(--brand-primary-soft)] text-xs font-medium cursor-pointer"
                   >
                     +۱
                   </button>
