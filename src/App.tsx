@@ -43,6 +43,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { buildLedgerAggregate, computeLiquiditySummary, computePartyBalance } from './engine/accounting.ts';
+import { resolveTeamShape } from './engine/experience.ts';
 import { isLowStock } from './engine/inventory.ts';
 import { todayIsoDate } from './engine/jalali.ts';
 import { formatToman } from './engine/money.ts';
@@ -1559,6 +1560,8 @@ export default function App() {
 
   const effectiveRoleId: RoleId =
     activeRoleView ?? workspace.activeUserPolicy?.role ?? userRoleToRoleId(currentUser.role);
+  // Same team-shape lens as the menu: one person has nobody to hand work to. Display only.
+  const isSolo = resolveTeamShape(workspace.users.length) === 'solo';
   const hrOrAssetsEnabled =
     enabledModules.includes('hr_payroll') ||
     enabledModules.includes('fixed_assets') ||
@@ -2104,11 +2107,11 @@ export default function App() {
                   <div className="space-y-5">
                     <div className="flex sm:inline-flex items-center gap-1 p-1.5 rounded-2xl glass-pill overflow-x-auto max-w-full">
                       {[
-                        { id: 'inbox' as const, label: i18n.t('صندوق یکپارچه', 'Unified Inbox'), icon: Inbox },
+                        { id: 'inbox' as const, label: isSolo ? i18n.t('کارهای من', 'My work') : i18n.t('صندوق یکپارچه', 'Unified Inbox'), icon: Inbox },
                         { id: 'my_desk' as const, label: i18n.t('میز کار من', 'My Desk'), icon: User },
                         {
                           id: 'approvals' as const,
-                          label: `${i18n.t('صف تأییدها', 'Approvals')}${approvalBadgeCount > 0 ? ` (${i18n.formatNum(approvalBadgeCount)})` : ''}`,
+                          label: `${isSolo ? i18n.t('منتظر تأیید شما', 'Waiting for you') : i18n.t('صف تأییدها', 'Approvals')}${approvalBadgeCount > 0 ? ` (${i18n.formatNum(approvalBadgeCount)})` : ''}`,
                           icon: ShieldCheck,
                         },
                         { id: 'pods' as const, label: i18n.t('غرفه‌های همکاری', 'Work Pods'), icon: Users },
@@ -2117,7 +2120,7 @@ export default function App() {
                           label: `${i18n.t('مرکز اسناد و OCR', 'Documents & OCR')}${pendingReviewsCount > 0 ? ` (${i18n.formatNum(pendingReviewsCount)})` : ''}`,
                           icon: Camera,
                         },
-                      ].map((tab) => {
+                      ].filter((tab) => !isSolo || (tab.id !== 'my_desk' && tab.id !== 'pods')).map((tab) => {
                         const Icon = tab.icon;
                         const active = workflowTab === tab.id;
                         return (
