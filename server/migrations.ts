@@ -1626,6 +1626,17 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 28,
+    name: '028_checks_settlement_link',
+    run: (db) => {
+      db.exec(`
+        ALTER TABLE checks ADD COLUMN settlement_payment_id TEXT;
+        CREATE INDEX IF NOT EXISTS idx_checks_invoice ON checks(business_id, invoice_id);
+        CREATE INDEX IF NOT EXISTS idx_checks_settlement ON checks(business_id, settlement_payment_id);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {

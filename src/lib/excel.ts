@@ -67,6 +67,7 @@ export function downloadBusinessExcelWorkbook(params: {
     cleared: 'وصول شده',
     bounced: 'برگشتی',
     endorsed: 'واگذار شده',
+    cancelled: 'باطل‌شده',
   };
 
   const checkRows = params.checks.map((c) => [

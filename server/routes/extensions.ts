@@ -44,6 +44,7 @@ import { synthesizeBriefAudio } from '../ai/provider.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
 import { appendAuditLog, db, getBusinessById, insertAuditLogRow } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
+import { findChequePaymentsWithoutCheque, registerMissingChequeTx } from '../services/checkLedgerService.ts';
 import { convertDocumentToInvoiceTx, HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import { executeIdempotentMutation, runInTransaction } from '../services/transaction.ts';
 import { recordAutomationMissionTx } from '../services/workCenterService.ts';
@@ -1314,6 +1315,45 @@ export function registerExtensionRoutes(app: Express): void {
         res.json({ entry });
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در ثبت سند حسابداری.' });
+      }
+    }
+  );
+
+  // Cheque payments posted by older versions without a cheque record, and recording their cheque
+  app.get('/api/checks/missing', requireAuth, requireRole(['owner', 'accountant']), (req: AuthenticatedRequest, res) => {
+    res.json({ missing: findChequePaymentsWithoutCheque(db, req.session!.businessId) });
+  });
+
+  app.post(
+    '/api/checks/missing',
+    requireAuth,
+    requireRole(['owner', 'accountant']),
+    (req: AuthenticatedRequest, res) => {
+      const s = req.session!;
+      const { documentType, documentId, cheque } = req.body ?? {};
+      try {
+        const result = executeIdempotentMutation(db, {
+          businessId: s.businessId,
+          idempotencyKey: req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined),
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 201,
+            body: registerMissingChequeTx(
+              db,
+              { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+              {
+                documentType: documentType === 'settlement' ? 'settlement' : 'invoice',
+                documentId: String(documentId ?? ''),
+                cheque: cheque ?? {},
+              }
+            ),
+          }),
+        });
+        res.status(result.statusCode).json(result.body);
+      } catch (err) {
+        const status = err instanceof HttpServiceError ? err.statusCode : 400;
+        res.status(status).json({ error: err instanceof Error ? err.message : 'خطا در ثبت چک.' });
       }
     }
   );

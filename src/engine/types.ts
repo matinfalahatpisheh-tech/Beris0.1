@@ -351,6 +351,8 @@ export interface InvoiceRecord extends ComputedInvoice {
   costAllocations?: CostAllocationRecord[];
   cogsTotalRial?: number;
   valuationMethod?: InventoryValuationMethod;
+  /** Cheque given for `paidCheckRial`; becomes a cheque record when the invoice is posted. */
+  cheque?: ChequeDetails;
   /** OCR purchase bill: GRN owns stock quantity and valuation layers. */
   inventoryReceiptManaged?: boolean;
   status: InvoiceStatus;
@@ -369,7 +371,15 @@ export interface InvoiceRecord extends ComputedInvoice {
 }
 
 export type CheckDirection = 'receivable' | 'payable';
-export type CheckStatus = 'in_flow' | 'deposited' | 'cleared' | 'bounced' | 'endorsed';
+/** `cancelled`: the invoice or payment the cheque belonged to was reversed. */
+export type CheckStatus = 'in_flow' | 'deposited' | 'cleared' | 'bounced' | 'endorsed' | 'cancelled';
+
+export interface ChequeDetails {
+  sayadId: string;
+  serialNumber: string;
+  bankName: string;
+  dueDateIso: string;
+}
 
 export interface CheckRecord {
   id: string;
@@ -387,6 +397,7 @@ export interface CheckRecord {
   endorsedToPartyId?: string;
   endorsedToPartyName?: string;
   invoiceId?: string;
+  settlementPaymentId?: string;
   notes?: string;
   version?: number;
   createdAt: string;

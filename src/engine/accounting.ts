@@ -453,6 +453,7 @@ const VALID_CHECK_TRANSITIONS: Record<CheckStatus, CheckStatus[]> = {
   cleared: [],
   bounced: ['deposited', 'cleared'], // re-presented check
   endorsed: [],
+  cancelled: [],
 };
 
 export function assertValidCheckTransition(current: CheckStatus, next: CheckStatus): void {
@@ -677,6 +678,7 @@ export function generateJournalForCheckStatusChange(
     cleared: 'وصول شده',
     bounced: 'برگشتی',
     endorsed: 'واگذار شده (ظهرنویسی)',
+    cancelled: 'باطل‌شده',
   };
 
   return {

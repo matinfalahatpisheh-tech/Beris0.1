@@ -10,6 +10,7 @@ import { formatToman } from '../../src/engine/money.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import type { AccountCode, JournalEntry, JournalLine } from '../../src/engine/types.ts';
 import { getBusinessById, insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -20,7 +21,11 @@ export interface PaymentInstrument {
   amountRial: number;
   referenceNumber?: string;
   bankAccountLabel?: string;
+  /** The next four identify the cheque and are required for `cheque`. */
   sayadId?: string;
+  serialNumber?: string;
+  bankName?: string;
+  dueDateIso?: string;
 }
 
 export interface InvoiceAllocationInput {
@@ -294,7 +299,7 @@ export function createMixedSettlementTx(
       amountRial,
       referenceNumber: inst.referenceNumber ? String(inst.referenceNumber).trim() : undefined,
       bankAccountLabel: inst.bankAccountLabel ? String(inst.bankAccountLabel).trim() : undefined,
-      sayadId: inst.sayadId ? String(inst.sayadId).trim() : undefined,
+      ...(inst.kind === 'cheque' ? requireChequeDetails(inst) : {}),
     };
   });
 
@@ -380,6 +385,7 @@ export function createMixedSettlementTx(
         lines.push({
           accountCode: acc,
           accountName: ACCOUNT_NAMES[acc],
+          ...(acc === '1120' ? { partyId: party.id } : {}),
           debitRial: amt,
           creditRial: 0,
         });
@@ -403,6 +409,7 @@ export function createMixedSettlementTx(
         lines.push({
           accountCode: acc,
           accountName: ACCOUNT_NAMES[acc],
+          ...(acc === '2120' ? { partyId: party.id } : {}),
           debitRial: 0,
           creditRial: amt,
         });
@@ -463,6 +470,20 @@ export function createMixedSettlementTx(
       insAlloc.run(genId('sal'), actor.businessId, paymentId, al.invoiceId, al.amountRial, nowIso);
     }
 
+    for (const inst of cleanInstruments) {
+      if (inst.kind !== 'cheque') continue;
+      insertPaymentChequeTx(db, actor, {
+        direction: params.direction === 'receive' ? 'receivable' : 'payable',
+        partyId: party.id,
+        partyName: party.name,
+        amountRial: inst.amountRial,
+        issueDateIso: dateIso,
+        cheque: inst,
+        settlementPaymentId: paymentId,
+        documentLabel: 'سند تسویه',
+      });
+    }
+
     insertAuditLogRow(db, {
       businessId: actor.businessId,
       userId: actor.userId,
@@ -519,6 +540,8 @@ export function reverseSettlementPaymentTx(
 
     const nowIso = new Date().toISOString();
     const dateIso = todayIsoDate();
+
+    cancelLinkedChequesTx(db, actor, { settlementPaymentId: pay.id }, dateIso);
 
     let reversalJournalId: string | null = null;
     if (pay.journal_entry_id) {

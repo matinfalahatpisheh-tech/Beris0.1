@@ -1570,6 +1570,7 @@ export function getWorkspaceSnapshot(
       endorsed_to_party_id: string | null;
       endorsed_to_party_name: string | null;
       invoice_id: string | null;
+      settlement_payment_id: string | null;
       notes: string;
       version?: number;
       created_at: string;
@@ -1591,6 +1592,7 @@ export function getWorkspaceSnapshot(
     endorsedToPartyId: r.endorsed_to_party_id ?? undefined,
     endorsedToPartyName: r.endorsed_to_party_name ?? undefined,
     invoiceId: r.invoice_id ?? undefined,
+    settlementPaymentId: r.settlement_payment_id ?? undefined,
     notes: r.notes,
     version: r.version ?? 1,
     createdAt: r.created_at,

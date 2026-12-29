@@ -811,7 +811,9 @@ export function QuickActionModal({
                       className="w-full mt-1 px-3 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
                     >
                       <option value="credit">نسیه ({toPersianDigits(dueDays)} روزه)</option>
-                      <option value="check">چک صیادی ({toPersianDigits(dueDays)} روزه)</option>
+                      {(modalType === 'sale' || modalType === 'purchase') && (
+                        <option value="check">چک صیادی ({toPersianDigits(dueDays)} روزه)</option>
+                      )}
                       <option value="cash">نقدی (صندوق)</option>
                       <option value="bank">کارت‌خوان / انتقال بانکی</option>
                     </select>
@@ -842,6 +844,29 @@ export function QuickActionModal({
                     />
                   </div>
                 </div>
+
+                {paymentMode === 'check' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {(
+                      [
+                        ['شناسه صیاد (۱۶ رقم)', sayadId, setSayadId, 16],
+                        ['شماره سریال چک', serialNumber, setSerialNumber, undefined],
+                        ['نام بانک', bankName, setBankName, undefined],
+                      ] as const
+                    ).map(([label, value, setValue, maxLength]) => (
+                      <label key={label} className="block text-xs text-[var(--text-secondary)]">
+                        {label}
+                        <input
+                          type="text"
+                          maxLength={maxLength}
+                          value={value}
+                          onChange={(e) => setValue(e.target.value)}
+                          className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)] tabular-nums"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                )}
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -1001,6 +1026,11 @@ export function QuickActionModal({
                     disabled={busy || !invPreview || hasUnpickedLine}
                     onClick={async () => {
                       setError(null);
+                      const sayad = validateSayadId(sayadId);
+                      if (paymentMode === 'check' && (!sayad.valid || !serialNumber.trim() || !bankName.trim())) {
+                        setError(sayad.message ?? 'شماره سریال و نام بانک چک را وارد کنید.');
+                        return;
+                      }
                       setBusy(true);
                       try {
                         const rialLines = lines.map((l) => ({
@@ -1021,6 +1051,16 @@ export function QuickActionModal({
                           paidCashRial: paymentMode === 'cash' ? totalRial : 0,
                           paidBankRial: paymentMode === 'bank' ? totalRial : 0,
                           paidCheckRial: paymentMode === 'check' ? totalRial : 0,
+                          ...(paymentMode === 'check'
+                            ? {
+                                cheque: {
+                                  sayadId: sayad.normalized,
+                                  serialNumber: serialNumber.trim(),
+                                  bankName: bankName.trim(),
+                                  dueDateIso: addDaysIso(today, dueDays),
+                                },
+                              }
+                            : {}),
                           confirmNow: true,
                         });
                         onClose();

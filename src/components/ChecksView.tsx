@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Bell, Camera, CheckCircle2, Clock, CreditCard, Landmark, Plus, Repeat, Sparkles } from 'lucide-react';
+import { AlertTriangle, Bell, Camera, CheckCircle2, Clock, CreditCard, Landmark, Plus, Repeat, Sparkles, XCircle } from 'lucide-react';
 import { getCheckReminderStage } from '../engine/accounting.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman } from '../engine/money.ts';
@@ -48,6 +48,11 @@ const STATUS_META: Record<
     label: 'واگذار شده',
     colorClass: 'text-teal-700 dark:text-teal-300 bg-teal-500/12',
     icon: Repeat,
+  },
+  cancelled: {
+    label: 'باطل‌شده',
+    colorClass: 'text-[var(--text-secondary)] bg-black/5 dark:bg-white/10',
+    icon: XCircle,
   },
 };
 

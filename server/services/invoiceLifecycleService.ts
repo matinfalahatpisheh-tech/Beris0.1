@@ -16,6 +16,7 @@ import { formatToman, roundHalfUp } from '../../src/engine/money.ts';
 import type {
   BatchAllocationRecord,
   Business,
+  ChequeDetails,
   CostAllocationRecord,
   DocKind,
   InventoryValuationMethod,
@@ -29,6 +30,7 @@ import type {
 } from '../../src/engine/types.ts';
 import { buildOcrDocumentDraft, evaluateUserPolicyAction } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
 import { runInTransaction } from './transaction.ts';
 
 export interface LifecycleActor {
@@ -1095,6 +1097,24 @@ function insertJournalEntryRow(db: DatabaseSync, journal: ReturnType<typeof gene
   );
 }
 
+/** The cheque behind `paidCheckRial` is recorded in the same transaction that posts it to 1120/2120. */
+function recordInvoiceChequeTx(db: DatabaseSync, actor: LifecycleActor, inv: InvoiceRecord): void {
+  if (inv.paidCheckRial <= 0) return;
+  if (inv.type !== 'sale' && inv.type !== 'purchase') {
+    throw new HttpServiceError(400, 'مبلغ سند برگشت با چک تسویه نمی‌شود؛ سند را نسیه ثبت کنید و چک را جداگانه وارد کنید.');
+  }
+  insertPaymentChequeTx(db, actor, {
+    direction: inv.type === 'sale' ? 'receivable' : 'payable',
+    partyId: inv.partyId,
+    partyName: inv.partyName,
+    amountRial: inv.paidCheckRial,
+    issueDateIso: inv.issueDateIso,
+    cheque: inv.cheque,
+    invoiceId: inv.id,
+    documentLabel: `فاکتور ${inv.number}`,
+  });
+}
+
 export interface CreateInvoiceTxParams {
   actor: LifecycleActor;
   type?: InvoiceType;
@@ -1107,6 +1127,8 @@ export interface CreateInvoiceTxParams {
   paidCashRial?: number;
   paidBankRial?: number;
   paidCheckRial?: number;
+  /** Required to post an invoice with `paidCheckRial`. */
+  cheque?: Partial<ChequeDetails>;
   notes?: string;
   confirmNow?: boolean;
   docKind?: DocKind;
@@ -1252,6 +1274,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       version: 1,
       updatedAt: nowIso,
       salesOrderId: params.salesOrderId,
+      cheque: computed.paidCheckRial > 0 && params.cheque ? requireChequeDetails(params.cheque) : undefined,
       moadianStatus: biz.settings.enableMoadianPrep
         ? validateMoadianReadiness(
             { type, taxRateBps: effectiveTaxBps, grandTotalRial: computed.grandTotalRial },
@@ -1265,6 +1288,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       record = applyConfirmedInventoryEffects(db, actor, biz, record, nowIso);
       const journal = generateJournalForInvoice(record, nowIso, { trackInventoryInLedger: true });
       insertJournalEntryRow(db, journal);
+      recordInvoiceChequeTx(db, actor, record);
     }
 
     db.prepare(
@@ -1506,6 +1530,7 @@ export function confirmDraftInvoiceTx(
     }
     const journal = generateJournalForInvoice(updated, nowIso, { trackInventoryInLedger: true });
     insertJournalEntryRow(db, journal);
+    recordInvoiceChequeTx(db, actor, updated);
 
     db.prepare(
       `UPDATE invoices
@@ -1625,6 +1650,7 @@ export function convertDocumentToInvoiceTx(
       type: sourceDoc.type,
       docKind: 'invoice',
       convertedFromId: sourceDoc.id,
+      cheque: sourceDoc.cheque,
       warehouseId: targetWarehouseId,
       status: 'confirmed',
       partyId: sourceDoc.partyId,
@@ -1643,6 +1669,7 @@ export function convertDocumentToInvoiceTx(
     newInv = applyConfirmedInventoryEffects(db, actor, biz, newInv, nowIso);
     const journal = generateJournalForInvoice(newInv, nowIso, { trackInventoryInLedger: true });
     insertJournalEntryRow(db, journal);
+    recordInvoiceChequeTx(db, actor, newInv);
 
     db.prepare(
       `INSERT INTO invoices (
@@ -1744,6 +1771,7 @@ export function reverseConfirmedInvoiceTx(
       | undefined;
 
     const nowIso = new Date().toISOString();
+    cancelLinkedChequesTx(db, actor, { invoiceId: inv.id }, todayIsoDate());
     let reversalId: string | undefined;
     if (origRow) {
       const rev = createReversalJournal(
