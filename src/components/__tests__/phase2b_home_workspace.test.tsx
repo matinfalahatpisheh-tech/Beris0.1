@@ -554,3 +554,56 @@ describe('Phase 2B: Intelligent Home & Role-Aware Personal Workspace', () => {
     expect(unassignedSameRoleDesk.tasks.filter((item) => item.source === 'work_task')).toHaveLength(0);
   });
 });
+
+describe('home for a one-person business', () => {
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+  });
+
+  function renderHome(userCount: number) {
+    const ws = createFixture();
+    render(
+      <WorkspaceProvider
+        activeUser={{ id: 'u_owner', name: 'مدیر آریا', role: 'owner' }}
+        activeRoleId="admin"
+        canSwitchDemoRole={false}
+        activeOrganization={{ id: 'biz_2b', name: ws.business.name }}
+        warehouses={ws.warehouses}
+        enabledModules={['medical_supplies']}
+        userCount={userCount}
+      >
+        <TodayPulseView
+          workspace={ws}
+          userName="مدیر آریا"
+          activeRoleId="admin"
+          uiMode="pro"
+          onOpenPillar={vi.fn()}
+          onOpenQuickScan={vi.fn()}
+          onOpenNewSale={vi.fn()}
+          onOpenAdvisor={vi.fn()}
+          onConfirmDraft={vi.fn()}
+          onDiscardDraft={vi.fn()}
+          onReverseInvoice={vi.fn()}
+          onInspectTrace={vi.fn()}
+          onSelectInvoice={vi.fn()}
+          showBriefing={false}
+        />
+      </WorkspaceProvider>
+    );
+  }
+
+  it('speaks of assigned work and shifts to a team', () => {
+    renderHome(3);
+    expect(screen.getAllByText('کارهای مستقیم شما').length).toBeGreaterThan(0);
+    expect(screen.queryAllByText(/در شیفت کاری|خارج از شیفت/).length).toBeGreaterThan(0);
+  });
+
+  it('speaks of open items and drops shift and team wording when one person runs the business', () => {
+    renderHome(1);
+    expect(screen.getAllByText('کارهای باز').length).toBeGreaterThan(0);
+    expect(screen.queryAllByText('کارهای مستقیم شما').length).toBe(0);
+    expect(screen.queryAllByText(/در شیفت کاری|خارج از شیفت/).length).toBe(0);
+    expect(screen.queryAllByText('مشاهده جریان کار تیم').length).toBe(0);
+  });
+});

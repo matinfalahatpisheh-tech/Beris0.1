@@ -154,7 +154,12 @@ export function TodayPulseView({
     uiPrefs,
     setUiMode,
     uiMode: contextUiMode,
+    teamShape,
   } = useWorkspaceContext();
+  // One person: nobody assigns work or keeps shifts, so that wording is dropped.
+  const isSolo = teamShape === 'solo';
+  const myWorkTitle = isSolo ? t('کارهای باز', 'Open items') : null;
+  const myWorkEmpty = isSolo ? t('کار بازی ندارید.', 'Nothing is waiting.') : null;
   // One source: the workspace context. The prop and the snapshot only serve standalone embedding.
   const effectiveUiMode =
     uiPrefs.uiModeOverride ??
@@ -385,11 +390,15 @@ export function TodayPulseView({
                       : activeWorkspaceDef.labelFa
                     : roleTitle}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1">
-                  <Clock className="h-3.5 w-3.5" />
-                  {inShift ? t('در شیفت کاری', 'On shift') : t('خارج از شیفت', 'Off shift')}
-                </span>
+                {!isSolo && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="h-3.5 w-3.5" />
+                      {inShift ? t('در شیفت کاری', 'On shift') : t('خارج از شیفت', 'Off shift')}
+                    </span>
+                  </>
+                )}
               </div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight">
                 {isEn ? 'Welcome back' : getPersianGreeting()}، {userName}
@@ -465,14 +474,14 @@ export function TodayPulseView({
 
         <GlassCard as="section" className="space-y-2.5" aria-label={t('کارهای مستقیم شما', 'Your assigned work')}>
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold">{t('کارهای من', 'My work')}</h2>
+            <h2 className="text-sm font-bold">{myWorkTitle ?? t('کارهای من', 'My work')}</h2>
             <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
               {isEn ? personalTodayItems.length : toPersianDigits(personalTodayItems.length)}
             </span>
           </div>
           {personalTodayItems.length === 0 ? (
             <p className="py-1 text-xs text-[var(--text-secondary)]">
-              {t('فعلاً کاری مستقیماً به شما واگذار نشده است.', 'No work is assigned to you right now.')}
+              {myWorkEmpty ?? t('فعلاً کاری مستقیماً به شما واگذار نشده است.', 'No work is assigned to you right now.')}
             </p>
           ) : (
             <div className="divide-y divide-[var(--border-hairline)]">
@@ -559,11 +568,15 @@ export function TodayPulseView({
               </span>
               <span aria-hidden="true">·</span>
               <span>{isEn ? bundle.warehouseLabelEn : bundle.warehouseLabelFa}</span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1">
-                <Clock className={`w-3.5 h-3.5 ${inShift ? 'text-[var(--status-success)]' : 'text-[var(--status-warning)]'}`} />
-                <span>{inShift ? t('در شیفت کاری', 'On Shift') : t('خارج از شیفت', 'Off Shift')}</span>
-              </span>
+              {!isSolo && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className={`w-3.5 h-3.5 ${inShift ? 'text-[var(--status-success)]' : 'text-[var(--status-warning)]'}`} />
+                    <span>{inShift ? t('در شیفت کاری', 'On Shift') : t('خارج از شیفت', 'Off Shift')}</span>
+                  </span>
+                </>
+              )}
             </div>
             <h1 className="text-2xl sm:text-[30px] font-bold tracking-tight text-balance">
               {isEn ? `Welcome back, ${userName}` : `${getPersianGreeting()}، ${userName}`}
@@ -727,16 +740,16 @@ export function TodayPulseView({
       </section>
 
       {/* Tasks explicitly assigned to or created by this person. Team-wide tasks stay in Work Center. */}
-      <GlassCard as="section" className="space-y-3" aria-label={t('کارهای مستقیم شما', 'Your assigned work')}>
+      <GlassCard as="section" className="space-y-3" aria-label={myWorkTitle ?? t('کارهای مستقیم شما', 'Your assigned work')}>
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-bold">{t('کارهای مستقیم شما', 'Your work today')}</h2>
+          <h2 className="text-sm font-bold">{myWorkTitle ?? t('کارهای مستقیم شما', 'Your work today')}</h2>
           <span className="text-xs text-[var(--text-secondary)] tabular-nums">
             {toPersianDigits(personalTodayItems.length)}
           </span>
         </div>
         {personalTodayItems.length === 0 ? (
           <p className="text-xs text-[var(--text-secondary)] py-1">
-            {t('فعلاً کاری مستقیماً به شما واگذار نشده است.', 'No work is directly assigned to you right now.')}
+            {myWorkEmpty ?? t('فعلاً کاری مستقیماً به شما واگذار نشده است.', 'No work is directly assigned to you right now.')}
           </p>
         ) : (
           <div className="divide-y divide-[var(--border-hairline)]">
@@ -1073,14 +1086,16 @@ export function TodayPulseView({
                   'No major draft awaiting approval right now. New drafts or scanned invoices appear here with impact analysis.'
                 )}
               </p>
-              <button
-                type="button"
-                onClick={() => onOpenPillar('workflow', 'pods')}
-                className="min-h-[40px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-[var(--text-primary)] font-medium inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <GitBranch className="w-3.5 h-3.5" />
-                <span>{t('مشاهده جریان کار تیم', 'View Team Flow')}</span>
-              </button>
+              {!isSolo && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPillar('workflow', 'pods')}
+                  className="min-h-[40px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-[var(--text-primary)] font-medium inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <GitBranch className="w-3.5 h-3.5" />
+                  <span>{t('مشاهده جریان کار تیم', 'View Team Flow')}</span>
+                </button>
+              )}
             </div>
           )}
         </GlassCard>

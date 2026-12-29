@@ -42,6 +42,7 @@ import {
   getAuthorizedQuickCreateActions,
   getPermissionsForRole,
   getPillarMeta,
+  applyTeamShapeToNavGroups,
   getVisibleNavigationGroupsForContext,
   resolveActiveNavItem,
   type ShellPillarId,
@@ -346,7 +347,8 @@ export function OsShellLayout({
   };
 
   // Security rule: never allow client-side role switching to escalate real non-demo accounts
-  const canSwitchRole = allowRoleSwitch ?? (hasProvider ? ctx.canSwitchDemoRole : true);
+  const isSolo = ctx.teamShape === 'solo';
+  const canSwitchRole = !isSolo && (allowRoleSwitch ?? (hasProvider ? ctx.canSwitchDemoRole : true));
 
   const [bizMenuOpen, setBizMenuOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -417,11 +419,14 @@ export function OsShellLayout({
   // active Workspace scope, enabled modules, and user personalization
   const navGroups = useMemo(() => {
     const allowedPillars = hasProvider ? ctx.activeWorkspaceDef?.allowedPillars : undefined;
-    const permitted = getVisibleNavigationGroupsForContext(
-      activeRoleId,
-      hasProvider ? ctx.permissions : getPermissionsForRole(activeRoleId),
-      ctx.enabledModules,
-      allowedPillars
+    const permitted = applyTeamShapeToNavGroups(
+      getVisibleNavigationGroupsForContext(
+        activeRoleId,
+        hasProvider ? ctx.permissions : getPermissionsForRole(activeRoleId),
+        ctx.enabledModules,
+        allowedPillars
+      ),
+      ctx.teamShape
     );
     if (!hasProvider) return permitted;
     const hidden = new Set(
@@ -452,6 +457,7 @@ export function OsShellLayout({
     activeUiMode,
     ctx.enabledModules,
     ctx.permissions,
+    ctx.teamShape,
     ctx.activeWorkspaceDef?.allowedPillars,
     ctx.activeWorkspaceDef?.defaultPillar,
     hasProvider,
@@ -625,7 +631,7 @@ export function OsShellLayout({
             </div>
 
             {/* BERIS 3.0 Authorized Responsibility Workspace Switcher */}
-            {hasProvider && (
+            {hasProvider && !isSolo && (
               <WorkspaceSwitcher
                 collapsed={railCollapsed}
                 darkMode={darkMode}
@@ -899,15 +905,17 @@ export function OsShellLayout({
               {/* CENTER: search, live status and the assistant moved to the bottom island; only the shift chip stays here. */}
               <div className="flex-1 min-w-0 flex justify-center">
                 <div
-                  title={`${shiftLabelFa} · ${isOffline ? tr('آفلاین', 'Offline') : tr('متصل و آنلاین', 'Connected online')}`}
+                  title={`${isSolo ? '' : `${shiftLabelFa} · `}${isOffline ? tr('آفلاین', 'Offline') : tr('متصل و آنلاین', 'Connected online')}`}
                   className="hidden md:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[10.5px] font-medium whitespace-nowrap shrink-0 tabular-nums bg-[var(--bg-surface-muted)]/85 text-[var(--text-secondary)]"
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      isInShift ? 'bg-[var(--status-success)]' : 'bg-[var(--status-warning)]'
+                      (isSolo ? !isOffline : isInShift) ? 'bg-[var(--status-success)]' : 'bg-[var(--status-warning)]'
                     }`}
                   />
-                  <span className="hidden xl:inline">{shiftLabelFa}</span>
+                  <span className="hidden xl:inline">
+                    {isSolo ? (isOffline ? tr('آفلاین', 'Offline') : tr('آنلاین', 'Online')) : shiftLabelFa}
+                  </span>
                   <Wifi className="w-3 h-3 text-[var(--text-secondary)]/80 shrink-0 xl:hidden" />
                 </div>
               </div>
@@ -1175,7 +1183,7 @@ export function OsShellLayout({
       <GlassSheet
         open={mobileProfileOpen}
         title={userName}
-        subtitle={`${businessName} · ${shiftLabelFa}`}
+        subtitle={isSolo ? businessName : `${businessName} · ${shiftLabelFa}`}
         onClose={() => setMobileProfileOpen(false)}
         maxWidthClass="max-w-[420px]"
       >

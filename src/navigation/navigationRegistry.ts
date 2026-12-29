@@ -24,6 +24,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import type { EffectivePermissionContext } from '../engine/authorization.ts';
+import type { TeamShape } from '../engine/experience.ts';
 import type { RoleId } from '../engine/osContracts.ts';
 import type { EnabledModule } from '../engine/types.ts';
 import type { NavSection } from '../types/workspace.ts';
@@ -823,6 +824,48 @@ export function getVisibleNavigationGroupsForContext(
   }))
     .filter((group) => group.items.length > 0)
     .sort((a, b) => a.order - b.order);
+}
+
+/** Destinations that only exist to pass work between people. */
+const SOLO_HIDDEN_NAV_ITEM_IDS: ReadonlySet<string> = new Set(['wc_pods', 'wc_my_desk']);
+
+/** What stays is renamed so it reads as the person's own work, not a team inbox. */
+const SOLO_NAV_RELABELS: Readonly<
+  Record<string, Pick<NavigationItem, 'labelFa' | 'labelEn' | 'descriptionFa' | 'descriptionEn'>>
+> = {
+  wc_unified: {
+    labelFa: 'کارهای من',
+    labelEn: 'My work',
+    descriptionFa: 'کارها، یادآورها و اعلان‌های شما در یک فهرست',
+    descriptionEn: 'Your tasks, reminders and notifications in one list',
+  },
+  wc_approvals: {
+    labelFa: 'منتظر تأیید شما',
+    labelEn: 'Waiting for you',
+    descriptionFa: 'پیش‌نویس‌ها و اسنادی که با «تأیید و ثبت» شما قطعی می‌شوند',
+    descriptionEn: 'Drafts and documents that become final when you confirm them',
+  },
+};
+
+/**
+ * Team-shape lens over already-permitted navigation. A one-person business has nobody to hand
+ * work to, so the collaboration destinations are left out and the rest is renamed. This only
+ * changes what is listed: the hidden views stay reachable from in-app links, and no permission
+ * is added or removed. Registry objects are never mutated.
+ */
+export function applyTeamShapeToNavGroups(
+  groups: NavigationGroup[],
+  teamShape: TeamShape
+): NavigationGroup[] {
+  if (teamShape === 'team') return groups;
+  return groups
+    .map((group) => ({
+      ...group,
+      items: group.items
+        .filter((item) => !SOLO_HIDDEN_NAV_ITEM_IDS.has(item.id))
+        .map((item) => (SOLO_NAV_RELABELS[item.id] ? { ...item, ...SOLO_NAV_RELABELS[item.id] } : item)),
+    }))
+    .filter((group) => group.items.length > 0);
 }
 
 export function getAuthorizedQuickCreateActions(

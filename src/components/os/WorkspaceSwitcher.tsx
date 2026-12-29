@@ -212,7 +212,7 @@ export function WorkspaceSwitcher({
 
   if (collapsed) {
     return (
-      <div ref={containerRef} className="relative flex justify-center">
+      <div ref={containerRef} data-testid="workspace-switcher" className="relative flex justify-center">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
@@ -239,7 +239,7 @@ export function WorkspaceSwitcher({
   }
 
   return (
-    <div ref={containerRef} className="relative shrink-0">
+    <div ref={containerRef} data-testid="workspace-switcher" className="relative shrink-0">
       <button
         type="button"
         onClick={() => authorized.length > 1 && setOpen((v) => !v)}
