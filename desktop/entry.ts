@@ -49,7 +49,7 @@ async function firstFreePort(from: number): Promise<number> {
   throw new Error(`No free port between ${from} and ${from + PORTS_TO_TRY - 1}.`);
 }
 
-/** Writes the client files carried inside the exe to `dist/`, once per build. */
+/** Writes the files carried inside the exe (the client to `dist/`, the AI setup to `beris-ai/`), once per build. */
 async function unpackClient(homeDir: string): Promise<void> {
   const sea = await import('node:sea');
   if (!sea.isSea()) return;
