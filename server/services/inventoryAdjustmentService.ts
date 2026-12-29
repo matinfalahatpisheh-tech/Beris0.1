@@ -21,6 +21,7 @@ import {
   type LifecycleActor,
 } from './invoiceLifecycleService.ts';
 import { loadUninvoicedReceipts } from './receiptLinkService.ts';
+import { resolveActionDateIso } from './periodLock.ts';
 import { runInTransaction } from './transaction.ts';
 
 /** 3100: opening balance or capital. 5300: stock shortage or surplus. */
@@ -232,12 +233,14 @@ export function adjustStockTx(
     referenceId: string;
     notes: string;
     allowOtherWarehouses?: boolean;
+    /** The day it was counted, when history is entered later; today otherwise. */
+    dateIso?: string;
   }
 ): { valueDeltaRial: number } {
   if (!Number.isSafeInteger(p.delta)) throw new HttpServiceError(400, 'تعداد باید عدد صحیح باشد.');
   if (p.delta === 0) return { valueDeltaRial: 0 };
   return runInTransaction(db, () => {
-    const dateIso = todayIsoDate();
+    const dateIso = resolveActionDateIso(p.dateIso);
     assertPeriodNotLocked(dateIso, getBusinessRecord(db, actor.businessId).settings.lockedUntilIso);
     const product = loadProductsMap(db, actor.businessId, [p.productId]).get(p.productId);
     if (!product) throw new HttpServiceError(404, 'کالای انتخاب‌شده یافت نشد.');
