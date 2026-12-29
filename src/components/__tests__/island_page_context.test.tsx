@@ -86,6 +86,20 @@ describe('island page strip', () => {
     expect(hinted.querySelector('kbd')?.textContent).toBe('Alt N');
   });
 
+  it('reserves room for its layout height, not the height a press or spring is showing', () => {
+    const layout = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(120);
+    const painted = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ height: 116.4, width: 300, top: 0, left: 0, right: 300, bottom: 116.4, x: 0, y: 0, toJSON: () => ({}) });
+    try {
+      renderIsland({ pageContext: SALES });
+      expect(document.documentElement.style.getPropertyValue('--island-clearance')).toContain('120px');
+    } finally {
+      layout.mockRestore();
+      painted.mockRestore();
+    }
+  });
+
   it('keeps persistent tabs in the surface at desktop width and marks the anchor rail-less', () => {
     renderIsland({ mobileTabs: <nav aria-label="بخش‌های اصلی" />, tabsPersistent: true, noRail: true });
     const anchor = screen.getByTestId('beris-island-anchor');

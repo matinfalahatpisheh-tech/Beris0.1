@@ -430,7 +430,8 @@ export function BerisIsland(props: BerisIslandProps) {
     if (!root || !el || isOpen || minimized) return;
     const gap = isMobile ? 10 + 12 : 16 + 16;
     const apply = () => {
-      const height = el.getBoundingClientRect().height;
+      // Layout height: a press scale or a spring in flight must not change how much room the page keeps.
+      const height = el.offsetHeight;
       if (height > 0) root.style.setProperty('--island-clearance', `calc(${Math.ceil(height)}px + ${gap}px + env(safe-area-inset-bottom))`);
     };
     apply();

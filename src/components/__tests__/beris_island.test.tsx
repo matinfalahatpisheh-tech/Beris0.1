@@ -247,14 +247,16 @@ describe('Beris island — one bottom surface', () => {
   });
 
   it('exposes its resting height as --island-clearance on the document root', async () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-      x: 0, y: 0, top: 0, left: 0, right: 380, bottom: 52, width: 380, height: 52, toJSON: () => ({}),
-    } as DOMRect);
-    renderIsland();
-    await act(async () => {});
-    expect(document.documentElement.style.getPropertyValue('--island-clearance')).toContain('52px');
-    cleanup();
-    expect(document.documentElement.style.getPropertyValue('--island-clearance')).toBe('');
+    const layout = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(52);
+    try {
+      renderIsland();
+      await act(async () => {});
+      expect(document.documentElement.style.getPropertyValue('--island-clearance')).toContain('52px');
+      cleanup();
+      expect(document.documentElement.style.getPropertyValue('--island-clearance')).toBe('');
+    } finally {
+      layout.mockRestore();
+    }
   });
 });
 
