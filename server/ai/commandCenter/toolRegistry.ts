@@ -5,6 +5,7 @@ import {
   computePartyBalances,
   computeProfitAndLoss,
 } from '../../../src/engine/accounting.ts';
+import { isLowStock, isService } from '../../../src/engine/inventory.ts';
 import { addDaysIso, jalaliDateLabel, todayIsoDate } from '../../../src/engine/jalali.ts';
 import { formatToman } from '../../../src/engine/money.ts';
 import { createPersianMatcher, normalizePersianText, persianMatch, sanitizeUntrustedDocumentText, toPersianDigits } from '../../../src/engine/persian.ts';
@@ -227,7 +228,7 @@ function buildTools(database: DatabaseSync): ToolSpec[] {
           warehouseId: { type: 'string', maxLength: 60 },
         },
       },
-      outputSchemaSummary: '{ count, items: [{ id, sku, name, stockQty, reorderPoint, unit, unitPriceFormatted }] }',
+      outputSchemaSummary: '{ count, items: [{ id, sku, name, kind, stockQty, reorderPoint, unit, unitPriceFormatted }] }',
       scopeResolver: canReadInventory,
       validate: (input) => ({
         ok: true,
@@ -247,8 +248,9 @@ function buildTools(database: DatabaseSync): ToolSpec[] {
             id: p.id,
             sku: p.sku,
             name: p.name,
-            stockQty: p.stockQty,
-            reorderPoint: p.reorderPoint ?? p.minStockThreshold,
+            kind: p.kind ?? 'goods',
+            stockQty: isService(p) ? null : p.stockQty,
+            reorderPoint: isService(p) ? null : (p.reorderPoint ?? p.minStockThreshold),
             unit: p.unit,
             unitPriceRial: p.unitPriceRial,
             unitPriceFormatted: formatToman(p.unitPriceRial),
@@ -289,7 +291,7 @@ function buildTools(database: DatabaseSync): ToolSpec[] {
       execute: (_ctx, actor) => {
         const snapshot = getUserScopedWorkspaceSnapshot(database, actor);
         const low = snapshot.products
-          .filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold))
+          .filter(isLowStock)
           .slice(0, 20)
           .map((p) => {
             const rp = p.reorderPoint ?? p.minStockThreshold;
@@ -309,7 +311,7 @@ function buildTools(database: DatabaseSync): ToolSpec[] {
               : 'موجودی تمام کالاهای مجاز بالای نقطه سفارش است.',
           output: {
             lowStockCount: low.length,
-            totalProducts: snapshot.products.length,
+            totalProducts: snapshot.products.filter((p) => !isService(p)).length,
             items: low,
           },
         };
@@ -571,7 +573,7 @@ function buildTools(database: DatabaseSync): ToolSpec[] {
         );
         const pnl = computeProfitAndLoss(snapshot.journalEntries, ledger);
         const lowStockCount = snapshot.products.filter(
-          (p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)
+          isLowStock
         ).length;
         return {
           summaryFa: `نقد و بانک: ${formatToman(liq.totalLiquidRial)} · سود عملیاتی: ${formatToman(pnl.operatingProfitRial)} · دریافتنی ۷ روز آینده: ${formatToman(liq.receivablesDue7DaysRial)} · پرداختنی ۷ روز آینده: ${formatToman(liq.payablesDue7DaysRial)}.`,
@@ -1148,7 +1150,7 @@ export function buildLowStockPurchaseDraftLines(
     .map((s) => ({ id: s.id, name: s.name }));
 
   const low = snapshot.products
-    .filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold))
+    .filter(isLowStock)
     .slice(0, 5);
 
   const lines = low.map((p) => {
@@ -1164,8 +1166,9 @@ export function buildLowStockPurchaseDraftLines(
   });
 
   // Fallback to first product only as editable starter hint if nothing is low
-  if (lines.length === 0 && snapshot.products.length > 0) {
-    const p = snapshot.products[0];
+  const sample = snapshot.products.find((p) => !isService(p));
+  if (lines.length === 0 && sample) {
+    const p = sample;
     lines.push({
       productId: p.id,
       description: p.name,

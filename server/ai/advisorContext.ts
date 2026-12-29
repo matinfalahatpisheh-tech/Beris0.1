@@ -4,6 +4,7 @@ import {
   computeProfitAndLoss,
   getCheckReminderStage,
 } from '../../src/engine/accounting.ts';
+import { isService } from '../../src/engine/inventory.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import type { WorkspaceSnapshot } from '../../src/types/workspace.ts';
@@ -69,7 +70,7 @@ export function buildBusinessAdvisorContext(
     bouncedChecksCount: snapshot.checks.filter((check) => check.status === 'bounced').length,
     dueSoonChecksCount,
     lowStockNames: snapshot.products
-      .filter((product) => product.stockQty <= product.minStockThreshold)
+      .filter((product) => !isService(product) && product.stockQty <= product.minStockThreshold)
       .map((product) => product.name),
     overdueCustomers,
     pendingReviewsCount: snapshot.reviewQueue.filter((review) => review.status === 'pending').length,

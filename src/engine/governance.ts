@@ -253,7 +253,7 @@ export function computeTimeMachineSnapshots(
       for (const line of entry.lines) {
         if (line.accountCode === '1010' || line.accountCode === '1020') {
           cumulativeLiquidRial += line.debitRial - line.creditRial;
-        } else if (line.accountCode === '4100') {
+        } else if (line.accountCode === '4100' || line.accountCode === '4200') {
           cumulativeNetSalesRial += line.creditRial - line.debitRial;
         } else if (line.accountCode === '4110') {
           cumulativeNetSalesRial -= line.debitRial - line.creditRial;

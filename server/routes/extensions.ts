@@ -11,6 +11,7 @@ import {
 } from '../../src/engine/accounting.ts';
 import {
   findExpiringBatches,
+  isLowStock,
   traceBatchRecallImpact,
 } from '../../src/engine/inventory.ts';
 import { addDaysIso, todayIsoDate } from '../../src/engine/jalali.ts';
@@ -968,7 +969,7 @@ export function registerExtensionRoutes(app: Express): void {
           ? 'هیچ بچی در ۶۰ روز آینده منقضی نمی‌شود.'
           : `${expiring.length} بچ نیازمند توجه (اولویت اول: ${expiring[0].productName} - ${expiring[0].batch.lotNumber}).`;
     } else if (row.trigger_type === 'low_stock') {
-      const low = snapshot.products.filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold));
+      const low = snapshot.products.filter(isLowStock);
       resultSummary =
         low.length === 0 ? 'موجودی تمام کالاها کافی است.' : `${low.length} قلم زیر نقطه سفارش: ${low.map((p) => p.name).slice(0, 3).join('، ')}.`;
     } else {

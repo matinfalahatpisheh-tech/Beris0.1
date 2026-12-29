@@ -17,6 +17,7 @@ import {
   getCheckReminderStage,
   validateSayadId,
 } from './src/engine/accounting.ts';
+import { isService } from './src/engine/inventory.ts';
 import { todayIsoDate } from './src/engine/jalali.ts';
 import { formatToman } from './src/engine/money.ts';
 import { persianMatch, normalizePersianTight } from './src/engine/persian.ts';
@@ -1765,7 +1766,7 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
       name: p.name,
       unit: p.unit,
       unitPriceRial: p.unitPriceRial,
-      stockQty: p.stockQty,
+      stockQty: isService(p) ? undefined : p.stockQty,
     }));
 
     const today = todayIsoDate();
@@ -1799,7 +1800,7 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
           getCheckReminderStage(c.dueDateIso, today) !== null
       ).length,
       lowStockNames: snapshot.products
-        .filter((p) => p.stockQty <= p.minStockThreshold)
+        .filter((p) => !isService(p) && p.stockQty <= p.minStockThreshold)
         .slice(0, 8)
         .map((p) => p.name),
       overdueCustomers: partyBalances
