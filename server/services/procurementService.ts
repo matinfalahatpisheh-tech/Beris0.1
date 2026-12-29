@@ -1162,7 +1162,11 @@ export function runThreeWayMatchTx(
     }>(inv.data_json, {});
     const poLines = safeParse<ProcurementLineItem[]>(po.lines_json, []);
     const grnLines = safeParse<GrnLineItem[]>(grn.lines_json, []);
-    const invLines = Array.isArray(invData.lines) ? invData.lines : [];
+    // Services on the bill are an expense: they have no order or receipt to be matched with.
+    const services = new Set(
+      (db.prepare("SELECT id FROM products WHERE business_id = ? AND kind = 'service'").all(actor.businessId) as Array<{ id: string }>).map((p) => p.id)
+    );
+    const invLines = (Array.isArray(invData.lines) ? invData.lines : []).filter((l) => !l.productId || !services.has(l.productId));
     if (poLines.length === 0 || grnLines.length === 0 || invLines.length === 0) {
       throw new HttpServiceError(409, 'برای تطبیق، هر سه سند باید حداقل یک ردیف معتبر داشته باشند.');
     }
