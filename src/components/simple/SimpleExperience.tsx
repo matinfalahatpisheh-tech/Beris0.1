@@ -33,11 +33,32 @@ export function SimpleExperience({ tab, hubOpen, onRun, children }: SimpleExperi
   }, [isSimple, hubOpen, tab]);
 
   // Direction of travel between sections, for the one directional transition.
-  const lastIndex = useRef<number | null>(null);
   const index = SIMPLE_TAB_IDS.indexOf(tab);
-  const direction = lastIndex.current === null ? 0 : Math.sign(index - lastIndex.current);
-  if (showHub) lastIndex.current = index;
+  const lastIndex = useRef(index);
+  const direction = Math.sign(index - lastIndex.current);
+  useEffect(() => {
+    lastIndex.current = index;
+  }, [index]);
+
+  // Moving between a section and a full view replaces the pressed control; put focus on what replaced it.
+  // The first screen after load is left alone.
+  const fullRef = useRef<HTMLDivElement>(null);
+  const settled = useRef(false);
+  useEffect(() => {
+    if (!isSimple) return;
+    if (!settled.current) {
+      settled.current = true;
+      return;
+    }
+    const target = showHub ? document.querySelector<HTMLElement>('[data-simple-title]') : fullRef.current;
+    target?.focus({ preventScroll: true });
+  }, [isSimple, showHub, tab]);
 
   if (model) return <SimpleHubScreen key={model.id} model={model} direction={direction} onRun={onRun} />;
-  return <>{children}</>;
+  if (!isSimple) return <>{children}</>;
+  return (
+    <div ref={fullRef} tabIndex={-1} className="outline-none">
+      {children}
+    </div>
+  );
 }

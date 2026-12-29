@@ -130,7 +130,9 @@ export function SimpleHubScreen({ model, direction, onRun }: SimpleHubScreenProp
       transition={motionFor(reduced, 'default')}
     >
       <header className="simple-header">
-        <h1 className="screen-title">{model.title}</h1>
+        <h1 className="screen-title outline-none" tabIndex={-1} data-simple-title>
+          {model.title}
+        </h1>
         <p className="simple-lead">{model.lead}</p>
       </header>
 

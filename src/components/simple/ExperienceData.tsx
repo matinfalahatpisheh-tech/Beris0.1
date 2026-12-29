@@ -9,7 +9,7 @@ import { composeExperienceKpis } from './experienceKpis.ts';
 
 /**
  * The figures the Simple screens and the island's page strip show. They are the same deterministic
- * KPI items the home dashboard uses, gathered across areas and limited to what this person may see,
+ * KPI items the home dashboard uses (for an owner or accountant in Simple mode, across areas), limited to what this person may see,
  * computed once per workspace change; nothing here invents a number.
  */
 export interface ExperienceData {
@@ -31,16 +31,19 @@ export function ExperienceDataProvider({
   roleId: RoleId;
   children: ReactNode;
 }) {
-  const { activeWarehouseId, permissions } = useWorkspaceContext();
+  const { activeWarehouseId, permissions, uiMode } = useWorkspaceContext();
+  // The other areas' figures are only shown by the Simple screens; Pro pays for one pass.
+  const includeOtherAreas = uiMode === 'simple';
   const value = useMemo<ExperienceData>(() => {
     const todayIso = todayIsoDate();
     const kpis = composeExperienceKpis(
       (lens) => buildHomeDataBundle(workspace, lens, activeWarehouseId, todayIso).kpis,
       roleId,
-      permissions
+      permissions,
+      includeOtherAreas
     );
     return { kpis, checks: workspace.checks, todayIso };
-  }, [workspace, roleId, activeWarehouseId, permissions]);
+  }, [workspace, roleId, activeWarehouseId, permissions, includeOtherAreas]);
   return <ExperienceDataContext.Provider value={value}>{children}</ExperienceDataContext.Provider>;
 }
 

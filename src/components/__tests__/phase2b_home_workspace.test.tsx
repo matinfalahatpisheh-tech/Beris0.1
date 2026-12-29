@@ -561,7 +561,7 @@ describe('home for a one-person business', () => {
     window.localStorage.clear();
   });
 
-  function renderHome(userCount: number) {
+  function renderHome(userCount: number, extra: { fullView?: boolean } = {}) {
     const ws = createFixture();
     render(
       <WorkspaceProvider
@@ -578,6 +578,7 @@ describe('home for a one-person business', () => {
           userName="مدیر آریا"
           activeRoleId="admin"
           uiMode="pro"
+          fullView={extra.fullView}
           onOpenPillar={vi.fn()}
           onOpenQuickScan={vi.fn()}
           onOpenNewSale={vi.fn()}
@@ -592,6 +593,15 @@ describe('home for a one-person business', () => {
       </WorkspaceProvider>
     );
   }
+
+  it('shows the whole dashboard when it is opened as the full view from Simple mode', () => {
+    window.localStorage.setItem('beris.shell.prefs.biz_2b.u_owner.admin', JSON.stringify({ uiModeOverride: 'simple' }));
+    renderHome(3);
+    expect(document.querySelector('[data-experience-mode]')).not.toBeNull();
+    cleanup();
+    renderHome(3, { fullView: true });
+    expect(document.querySelector('[data-experience-mode]')).toBeNull();
+  });
 
   it('speaks of assigned work and shifts to a team', () => {
     renderHome(3);

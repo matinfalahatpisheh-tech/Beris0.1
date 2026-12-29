@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useSimpleSection } from './components/simple/useSimpleSection.ts';
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
@@ -77,7 +78,7 @@ import type { AgentDraftPreview } from './components/AssistantWorkspaceView.tsx'
 import { OsShellLayout, type OsPillarId } from './components/OsShellLayout.tsx';
 import { ExperienceDataProvider } from './components/simple/ExperienceData.tsx';
 import { SimpleExperience } from './components/simple/SimpleExperience.tsx';
-import { SIMPLE_TAB_META, type SimpleRun, type SimpleTabId } from './components/simple/simpleHubModel.ts';
+import type { SimpleRun, SimpleTabId } from './components/simple/simpleHubModel.ts';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
 import type { CapsuleEvent } from './components/os/capsuleTypes.ts';
 import { WorkspaceProvider } from './contexts/WorkspaceContext.tsx';
@@ -284,12 +285,18 @@ export default function App() {
   const [businessSubTab, setBusinessSubTab] = useState<BusinessSubTab>('sales');
   const [workflowTab, setWorkflowTab] = useState<'inbox' | 'my_desk' | 'approvals' | 'pods' | 'ocr' | 'sales' | 'purchases' | 'inventory' | 'parties' | 'assistant'>('approvals');
   const [commandTab, setCommandTab] = useState<'analytics' | 'policies' | 'enterprise' | 'modules' | 'settings'>('settings');
-  // Simple mode: the section the person is in, and whether its own screen (not a full view) is showing.
-  const [simpleTab, setSimpleTab] = useState<SimpleTabId>('today');
-  const [simpleHubOpen, setSimpleHubOpen] = useState(true);
+
   const [pendingPolicyPrompt, setPendingPolicyPrompt] = useState<string>('');
   const [financeSubTab, setFinanceSubTab] = useState<FinanceSubTab>('checks');
   const [analyticsSubTab, setAnalyticsSubTab] = useState<AnalyticsSubTab>('overview');
+  // Simple mode: the section the person is in, and whether its own screen (not a full view) is showing.
+  // The screen is tied to the place it was opened at, so any navigation shows what is underneath.
+  const {
+    tab: simpleTab,
+    hubOpen: simpleHubOpen,
+    openTab: openSimpleTab,
+    closeHub: closeSimpleHub,
+  } = useSimpleSection([section, workflowTab, businessSubTab, financeSubTab, analyticsSubTab, commandTab].join('|'));
   const [navHistory, setNavHistory] = useState<
     Array<{
       section: NavSection;
@@ -1548,7 +1555,7 @@ export default function App() {
 
   const handleSelectPillar = (pillar: OsPillarId, subTarget?: string) => {
     // Going somewhere by name opens that screen itself, also in Simple mode.
-    setSimpleHubOpen(false);
+    closeSimpleHub();
     if (pillar === 'home') {
       navigateTo('home');
     } else if (pillar === 'work_center') {
@@ -1605,11 +1612,9 @@ export default function App() {
     }
   };
 
-  const handleSelectSimpleTab = (tab: SimpleTabId) => {
-    const place = SIMPLE_TAB_META[tab];
+  const handleSelectSimpleTab = (tab: SimpleTabId, place: { pillar: OsPillarId; subTarget?: string }) => {
     handleSelectPillar(place.pillar, place.subTarget);
-    setSimpleTab(tab);
-    setSimpleHubOpen(true);
+    openSimpleTab(tab);
   };
 
   const handleSimpleRun = (run: SimpleRun) => {
@@ -1984,6 +1989,7 @@ export default function App() {
                 {/* 1. HUB: HOME (Today Pulse) */}
                 {activePillar === 'home' && (
                   <TodayPulseView
+                    fullView
                     workspace={workspace}
                     currentUserId={currentUser.id}
                     userName={currentUser.name}

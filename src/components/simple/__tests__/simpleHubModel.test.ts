@@ -8,7 +8,7 @@ import {
   type NavigationItem,
 } from '../../../navigation/navigationRegistry.ts';
 import type { HomeKpiItem } from '../../../services/homeAggregation.ts';
-import { buildSimpleHub, SIMPLE_TAB_IDS, simpleTabForLocation, type SimpleHubInput } from '../simpleHubModel.ts';
+import { buildSimpleHub, SIMPLE_TAB_IDS, simpleTabForLocation, simpleTabPlace, type SimpleHubInput } from '../simpleHubModel.ts';
 
 function kpi(id: string, value: number | null, formattedFa: string, extra: Partial<HomeKpiItem> = {}): HomeKpiItem {
   return {
@@ -111,6 +111,16 @@ describe('simple hubs', () => {
     expect(waiting.lead).toBe('۲ کار منتظر شماست.');
     const calm = buildSimpleHub('today', input({ kpis: [kpi('kpi_pending_decisions', 0, '۰', { valueType: 'count', unitFa: 'مورد' })] }));
     expect(calm.lead).toBe('همه‌چیز مرتب است.');
+  });
+});
+
+describe('simpleTabPlace', () => {
+  it('takes a section to the first place this person may open there, never to one they may not', () => {
+    expect(simpleTabPlace('today', input())).toEqual({ pillar: 'home' });
+    expect(simpleTabPlace('money', input())).toEqual({ pillar: 'business_space', subTarget: 'checks' });
+    const noFinance = navItems('admin').filter((item) => !['biz_checks', 'biz_receivables', 'biz_accountant'].includes(item.id));
+    expect(simpleTabPlace('money', input({ navItems: noFinance }))).not.toEqual({ pillar: 'business_space', subTarget: 'checks' });
+    expect(simpleTabPlace('money', input({ navItems: [] }))).toEqual({ pillar: 'home' });
   });
 });
 

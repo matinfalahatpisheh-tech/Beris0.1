@@ -48,12 +48,14 @@
   padding-inline: var(--space-6);
   font-size: var(--fs-17);
   line-height: var(--lh-17);
-  background: var(--brand-primary);
+  /* The accent darkened a step, so a white label reads at 4.5:1 or better in every workspace colour. */
+  background: color-mix(in srgb, var(--brand-primary) 82%, #000);
   color: #fff;
 }
-.simple-primary:hover { background: var(--brand-primary-hover); }
+.simple-primary:hover { background: color-mix(in srgb, var(--brand-primary) 72%, #000); }
 /* The dark-theme accent is a light tint; white on it is unreadable, so the label turns dark. */
-.dark .simple-primary { color: #04130f; }
+.dark .simple-primary { background: var(--brand-primary); color: #04130f; }
+.dark .simple-primary:hover { background: var(--brand-primary-hover); }
 .simple-secondary {
   flex: 1 1 0;
   min-width: 148px;
@@ -61,9 +63,11 @@
   padding-inline: var(--space-4);
   font-size: var(--fs-15);
   line-height: var(--lh-15);
+  /* Label in the text colour; only the icon carries the accent (accent text on its own tint is under 4.5:1). */
   background: var(--brand-primary-soft);
-  color: var(--brand-primary);
+  color: var(--text-primary);
 }
+.simple-secondary > svg { color: var(--brand-primary); }
 .simple-secondary:hover { background: color-mix(in srgb, var(--brand-primary) 18%, transparent); }
 
 /* ---------- Grouped list ---------- */

@@ -65,7 +65,7 @@ import { buildIslandPageContext, type IslandPageContext } from './island/pageCon
 import { useExperienceData } from './simple/ExperienceData.tsx';
 import { usePrimaryActionVisible } from './simple/primaryVisibility.ts';
 import { SimpleTabBar } from './simple/SimpleTabBar.tsx';
-import { buildSimpleHub, SIMPLE_TAB_META, simpleTabForLocation, type SimpleTabId } from './simple/simpleHubModel.ts';
+import { buildSimpleHub, SIMPLE_TAB_META, simpleTabForLocation, simpleTabPlace, type SimpleTabId } from './simple/simpleHubModel.ts';
 import { useSimpleHubInput, visibleSimpleTabs } from './simple/useSimpleHubInput.ts';
 
 export type OsPillarId = ShellPillarId;
@@ -260,7 +260,8 @@ interface OsShellLayoutProps {
   /** Simple mode: the section the person is in, whether its own screen is showing, and how to change it. */
   simpleTab?: SimpleTabId;
   simpleHubOpen?: boolean;
-  onSelectSimpleTab?: (tab: SimpleTabId) => void;
+  /** `place` is the first destination this person may open in that section. */
+  onSelectSimpleTab?: (tab: SimpleTabId, place: { pillar: OsPillarId; subTarget?: string }) => void;
 }
 
 export function OsShellLayout({
@@ -382,7 +383,7 @@ export function OsShellLayout({
   const handleToggleUiMode = () => {
     const next: 'simple' | 'pro' = activeUiMode === 'simple' ? 'pro' : 'simple';
     // Entering Simple lands on the section that matches where the person already is.
-    if (next === 'simple') onSelectSimpleTab?.(simpleTabForLocation(activePillar, activeSubTarget) ?? 'today');
+    if (next === 'simple') selectSimpleTab(simpleTabForLocation(activePillar, activeSubTarget) ?? 'today');
     if (hasProvider) {
       ctx.setUiMode(next);
     } else {
@@ -500,6 +501,13 @@ export function OsShellLayout({
 
   const hubInput = useSimpleHubInput();
   const simpleTabs = useMemo(() => (isSimpleShell ? visibleSimpleTabs(hubInput) : []), [isSimpleShell, hubInput]);
+  const selectSimpleTab = (tab: SimpleTabId) => onSelectSimpleTab?.(tab, simpleTabPlace(tab, hubInput));
+  // A section that this person can no longer see (role or permission changed) falls back to Today.
+  const simpleTabGone = isSimpleShell && !simpleTabs.includes(simpleTab);
+  useEffect(() => {
+    if (simpleTabGone) onSelectSimpleTab?.('today', { pillar: 'home' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [simpleTabGone]);
   const experience = useExperienceData();
   const primaryActionVisible = usePrimaryActionVisible();
 
@@ -904,8 +912,8 @@ export function OsShellLayout({
                 {isSimpleShell && !simpleHubOpen && (
                   <button
                     type="button"
-                    onClick={() => onSelectSimpleTab?.(simpleTab)}
-                    className="h-9 ps-2 pe-3.5 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center gap-1 shrink-0 cursor-pointer text-[13px] font-semibold text-[var(--brand-primary)]"
+                    onClick={() => selectSimpleTab(simpleTab)}
+                    className="h-11 ps-2.5 pe-4 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center gap-1 shrink-0 cursor-pointer text-[13px] font-semibold text-[var(--brand-primary)]"
                   >
                     {isEn ? <ArrowLeft className="w-4 h-4" aria-hidden="true" /> : <ArrowRight className="w-4 h-4" aria-hidden="true" />}
                     <span>{isEn ? SIMPLE_TAB_META[simpleTab].label.en : SIMPLE_TAB_META[simpleTab].label.fa}</span>
@@ -1062,7 +1070,7 @@ export function OsShellLayout({
 
             {/* Quiet desktop context bar: active breadcrumb + warehouse selector + AI Authority Contract */}
             <div
-              hidden={isSimpleShell && simpleHubOpen}
+              hidden={isSimpleShell && simpleHubOpen && ctx.activeWarehouseId === 'all'}
               className="hidden md:flex items-center justify-between gap-4 px-2 text-[10.5px] text-[var(--text-secondary)]"
             >
               <div className="flex items-center gap-2 min-w-0 truncate">
@@ -1170,7 +1178,7 @@ export function OsShellLayout({
           onAttentionOpenChange={(open) => (open ? onOpenNotifications?.() : onCloseNotifications?.())}
           mobileTabs={
             isSimpleShell ? (
-              <SimpleTabBar tabs={simpleTabs} active={simpleTab} isEn={isEn} onSelect={(tab) => onSelectSimpleTab?.(tab)} />
+              <SimpleTabBar tabs={simpleTabs} active={simpleTab} isEn={isEn} onSelect={selectSimpleTab} />
             ) : (
             /* Role-adaptive mobile tab bar: part of the island surface on phones. */
             <nav
@@ -1293,6 +1301,11 @@ export function OsShellLayout({
               {tr('در موبایل، بریس روی عملیات اصلی نقش شما تمرکز می‌کند. امکانات حرفه‌ای و مدیریتی از نسخه دسکتاپ در دسترس‌اند.', 'On mobile, Beris focuses on your role’s essential actions. Full professional and management tools remain available on desktop.')}
             </p>
           </div>
+          {/* The workspace switcher lives in the sidebar, which Simple mode does not have. */}
+          {isSimpleShell && !isSolo && (
+            <WorkspaceSwitcher darkMode={darkMode} isEn={isEn} onSelectWorkspace={handleNavClick} />
+          )}
+
           {/* Connection status */}
           <div className="flex items-center justify-between text-xs p-3 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
             <span className="text-[var(--text-secondary)]">{tr('وضعیت اتصال', 'Connection')}</span>
@@ -1420,6 +1433,7 @@ export function OsShellLayout({
             <span>{tr('شخصی‌سازی رنگ محیط و بخش‌های منو', 'Personalize colors & sections')}</span>
           </button>
 
+          {navPermissions.has('view_settings') && (
           <button
             type="button"
             onClick={() => {
@@ -1431,6 +1445,7 @@ export function OsShellLayout({
             <Settings className="w-4 h-4" />
             <span>{tr('مدیریت سیستم، افزونه‌ها و تنظیمات', 'System Admin, Extensions & Settings')}</span>
           </button>
+          )}
         </div>
       </GlassSheet>
       )}

@@ -228,6 +228,18 @@ export function simpleTabForLocation(pillar: ShellPillarId, subTarget?: string):
   }
 }
 
+/**
+ * Where the app goes for a section: the first place this person may open there. A section can be
+ * visible through an action alone (say, recording an expense) without any permitted place; it then
+ * rests on home, never on a page the person may not open.
+ */
+export function simpleTabPlace(tab: SimpleTabId, input: Pick<SimpleHubInput, 'navItems'>): { pillar: ShellPillarId; subTarget?: string } {
+  if (tab === 'today') return { pillar: 'home' };
+  const first = input.navItems.find((item) => (TAB_FOR_NAV[item.id] ?? 'today') === tab);
+  if (!first) return { pillar: 'home' };
+  return first.subTarget ? { pillar: first.pillar, subTarget: first.subTarget } : { pillar: first.pillar };
+}
+
 function buildActions(tab: SimpleTabId, permissions: ReadonlySet<PermissionKey>, isEn: boolean): SimpleAction[] {
   const canCreate = (kind: CreateKind) => {
     const def = QUICK_CREATE_ACTIONS.find((action) => action.kind === kind);

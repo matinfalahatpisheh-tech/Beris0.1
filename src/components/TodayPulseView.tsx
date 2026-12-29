@@ -94,6 +94,8 @@ interface TodayPulseViewProps {
   onOpenDailyClosing?: () => void;
   authToken?: string | null;
   uiMode?: 'simple' | 'pro';
+  /** Opened as the whole dashboard (from a Simple section): show everything on desktop, whatever the mode. */
+  fullView?: boolean;
   onToggleUiMode?: (next: 'simple' | 'pro') => void;
   showBriefing?: boolean;
 }
@@ -139,6 +141,7 @@ export function TodayPulseView({
   onOpenDailyClosing,
   authToken = null,
   uiMode: uiModeProp,
+  fullView = false,
   onToggleUiMode,
   showBriefing = true,
 }: TodayPulseViewProps) {
@@ -165,7 +168,7 @@ export function TodayPulseView({
     uiPrefs.uiModeOverride ??
     uiModeProp ??
     (activeOrganization ? contextUiMode : workspace.business.settings.uiMode ?? 'pro');
-  const isSimple = effectiveUiMode === 'simple';
+  const isSimple = !fullView && effectiveUiMode === 'simple';
 
   // Mobile always uses the field workflow, independently of the desktop preference.
   const [isMobileViewport, setIsMobileViewport] = useState(
