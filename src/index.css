@@ -602,6 +602,18 @@ body {
   }
 }
 
+/* Pro mode on a desk screen keeps a tighter rhythm, like a Mac app. Every spacing utility is a
+   multiple of --spacing, so one value tightens tables, cards and toolbars together. Sizes given in
+   pixels (44px touch targets, icons) do not move, the smallest text stays 12px, and phones and
+   touch screens keep the roomy rhythm in both modes. */
+@media (min-width: 1024px) and (pointer: fine) {
+  [data-ui-mode="pro"] {
+    --spacing: 0.225rem;
+    --text-sm: 0.8125rem;
+    --text-base: 0.9375rem;
+  }
+}
+
 /* Typography: one screen title per screen. Persian script gets no negative tracking. */
 .screen-title {
   font-size: clamp(var(--fs-28), 1.2vw + 22px, var(--fs-34));
