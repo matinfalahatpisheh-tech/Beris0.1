@@ -1,3 +1,4 @@
+import { invoiceOpenBalanceRial } from '../engine/accounting.ts';
 import { jalaliDateLabel } from '../engine/jalali.ts';
 import { rialToToman } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
@@ -58,7 +59,7 @@ export function downloadBusinessExcelWorkbook(params: {
     jalaliDateLabel(inv.dueDateIso),
     rialToToman(inv.grandTotalRial),
     rialToToman(inv.paidTotalRial),
-    rialToToman(inv.remainingCreditRial),
+    rialToToman(invoiceOpenBalanceRial(inv)),
   ]);
 
   const checkStatusFa: Record<string, string> = {

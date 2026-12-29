@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { exitFast, materialise } from '../lib/motion.ts';
 import { AlertCircle, CheckCircle2, CreditCard, Info, Plus, Trash2, X } from 'lucide-react';
-import { computeInvoiceTotals, computePartyBalance, simulateInvoiceImpact, validateSayadId } from '../engine/accounting.ts';
+import { computeInvoiceTotals, computePartyBalance, invoiceOpenBalanceRial, simulateInvoiceImpact, validateSayadId } from '../engine/accounting.ts';
 import { addDaysIso, diffDaysIso, jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
@@ -292,7 +292,7 @@ export function DetailPanel({
                   </div>
                   <div className="flex justify-between text-xs">
                     <span className="text-[var(--text-secondary)]">مانده نسیه:</span>
-                    <span>{formatToman(item.invoice.remainingCreditRial)}</span>
+                    <span>{formatToman(invoiceOpenBalanceRial(item.invoice))}</span>
                   </div>
                 </div>
 

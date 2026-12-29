@@ -1,6 +1,7 @@
 import {
   buildLedgerAggregate,
   computeLiquiditySummary,
+  invoiceOpenBalanceRial,
   computePartyBalances,
   getCheckReminderStage,
   performThreeWayMatch,
@@ -418,7 +419,7 @@ export function buildHomeDataBundle(
     (i) => i.status !== 'converted' && (i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma')
   );
   const unpaidSales = scopedInvoices.filter(
-    (i) => i.type === 'sale' && i.status === 'confirmed' && i.remainingCreditRial > 0
+    (i) => i.type === 'sale' && i.status === 'confirmed' && invoiceOpenBalanceRial(i) > 0
   );
   const openPurchases = scopedInvoices.filter(
     (i) => i.type === 'purchase' && i.status !== 'converted' && (i.status === 'draft' || i.docKind === 'order')
@@ -632,14 +633,14 @@ export function buildHomeDataBundle(
         id: i.id,
         title: `${i.number} · ${i.partyName}`,
         meta: `سررسید: ${jalaliDateLabel(i.dueDateIso)}`,
-        amountRial: i.remainingCreditRial,
+        amountRial: invoiceOpenBalanceRial(i),
       })),
       fullPageTarget: { pillar: 'finance_people', subTarget: 'receivables', labelFa: 'پیگیری مطالبات', labelEn: 'Receivables' },
       trace: {
         label: 'فاکتورهای پرداخت‌نشده',
         formula: 'تعداد فاکتورهای فروش دارای مانده تسویه‌نشده',
         documentIds: unpaidSales.slice(0, 5).map((i) => i.number),
-        details: [`جمع مانده باز: ${formatToman(unpaidSales.reduce((s, i) => s + i.remainingCreditRial, 0))}`],
+        details: [`جمع مانده باز: ${formatToman(unpaidSales.reduce((s, i) => s + invoiceOpenBalanceRial(i), 0))}`],
         timestampIso: lastUpdatedIso,
       },
     });

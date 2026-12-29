@@ -891,8 +891,13 @@ function isOpenCheckStatus(status: CheckStatus): boolean {
   return status === 'in_flow' || status === 'deposited';
 }
 
+/** Unpaid part of an invoice now. `remainingCreditRial` is what was unpaid on the day it was issued. */
+export function invoiceOpenBalanceRial(inv: Pick<InvoiceRecord, 'openBalanceRial' | 'remainingCreditRial'>): number {
+  return inv.openBalanceRial ?? inv.remainingCreditRial;
+}
+
 function isAgingSaleInvoice(inv: InvoiceRecord): boolean {
-  return inv.status === 'confirmed' && inv.type === 'sale' && inv.remainingCreditRial > 0;
+  return inv.status === 'confirmed' && inv.type === 'sale' && invoiceOpenBalanceRial(inv) > 0;
 }
 
 /**
@@ -935,7 +940,7 @@ function summarizePartyBalance(
 
       for (const inv of confirmedSales) {
         if (remainingToAllocate <= 0) break;
-        const portion = Math.min(remainingToAllocate, inv.remainingCreditRial);
+        const portion = Math.min(remainingToAllocate, invoiceOpenBalanceRial(inv));
         remainingToAllocate -= portion;
         const overdue = diffDaysIso(inv.dueDateIso, asOfIso);
         if (overdue <= 0) {
@@ -1086,14 +1091,14 @@ export function computeLiquiditySummary(
   let checksDue7DaysRial = 0;
 
   for (const inv of invoices) {
-    if (inv.status !== 'confirmed' || inv.remainingCreditRial <= 0) continue;
+    if (inv.status !== 'confirmed' || invoiceOpenBalanceRial(inv) <= 0) continue;
     const daysUntilDue = diffDaysIso(asOfIso, inv.dueDateIso);
     if (daysUntilDue <= 7) {
       if (inv.type === 'sale') {
-        receivablesDue7DaysRial += inv.remainingCreditRial;
+        receivablesDue7DaysRial += invoiceOpenBalanceRial(inv);
         rec7DocIds.push(inv.id);
       } else if (inv.type === 'purchase') {
-        payablesDue7DaysRial += inv.remainingCreditRial;
+        payablesDue7DaysRial += invoiceOpenBalanceRial(inv);
         pay7DocIds.push(inv.id);
       }
     }
@@ -1376,26 +1381,26 @@ export function computeCashFlowForecast(
   }
 
   for (const inv of invoices) {
-    if (inv.status !== 'confirmed' || inv.remainingCreditRial <= 0) continue;
+    if (inv.status !== 'confirmed' || invoiceOpenBalanceRial(inv) <= 0) continue;
     const daysAhead = diffDaysIso(asOfIso, inv.dueDateIso);
 
     if (inv.type === 'sale') {
       if (daysAhead < 0) {
         if (scenario === 'collect_overdue_50') {
-          bucketInflows[0] += applyBasisPoints(inv.remainingCreditRial, 5000); // 50% integer calc
+          bucketInflows[0] += applyBasisPoints(invoiceOpenBalanceRial(inv), 5000); // 50% integer calc
           docIds.push(inv.id);
         }
         continue;
       }
       const bIdx = assignToBucket(daysAhead);
       if (bIdx !== null) {
-        bucketInflows[bIdx] += inv.remainingCreditRial;
+        bucketInflows[bIdx] += invoiceOpenBalanceRial(inv);
         docIds.push(inv.id);
       }
     } else if (inv.type === 'purchase') {
       const bIdx = assignToBucket(Math.max(0, daysAhead));
       if (bIdx !== null) {
-        bucketOutflows[bIdx] += inv.remainingCreditRial;
+        bucketOutflows[bIdx] += invoiceOpenBalanceRial(inv);
         docIds.push(inv.id);
       }
     }

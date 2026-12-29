@@ -510,6 +510,48 @@ export function createMixedSettlementTx(
   });
 }
 
+/** The simple receipt/payment form: one amount for a party, applied to its oldest open invoices first. */
+export function recordPartySettlementTx(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  params: {
+    partyId: string;
+    direction: 'receive' | 'pay';
+    channel: 'cash' | 'bank';
+    amountRial: number;
+    dateIso?: string;
+    notes?: string;
+  }
+) {
+  return runInTransaction(db, () => {
+    const types = params.direction === 'receive' ? ['sale', 'purchase_return'] : ['purchase', 'sale_return'];
+    const invoices = db
+      .prepare(
+        `SELECT id FROM invoices
+         WHERE business_id = ? AND party_id = ? AND status = 'confirmed' AND type IN (?, ?)
+         ORDER BY due_date_iso ASC, issue_date_iso ASC, created_at ASC`
+      )
+      .all(actor.businessId, params.partyId, ...types) as Array<{ id: string }>;
+    const allocations: InvoiceAllocationInput[] = [];
+    let left = params.amountRial;
+    for (const { id } of invoices) {
+      if (left <= 0) break;
+      const amountRial = Math.min(left, computeInvoiceOutstandingRial(db, actor.businessId, id).outstandingRial);
+      if (amountRial <= 0) continue;
+      allocations.push({ invoiceId: id, amountRial });
+      left -= amountRial;
+    }
+    return createMixedSettlementTx(db, actor, {
+      direction: params.direction,
+      partyId: params.partyId,
+      dateIso: params.dateIso,
+      instruments: [{ kind: params.channel === 'cash' ? 'cash' : 'bank_transfer', amountRial: params.amountRial }],
+      allocations,
+      notes: params.notes,
+    });
+  });
+}
+
 /**
  * Reverses a posted settlement payment atomically:
  * - Marks payment & all its invoice allocations as 'reversed'

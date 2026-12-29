@@ -357,6 +357,8 @@ export interface InvoiceRecord extends ComputedInvoice {
   inventoryReceiptManaged?: boolean;
   /** The goods receipt this purchase invoice was made from. */
   goodsReceiptId?: string;
+  /** What is still unpaid after settlements; the server sets it when a settlement was allocated to the invoice. */
+  openBalanceRial?: number;
   status: InvoiceStatus;
   partyId: string;
   partyName: string;

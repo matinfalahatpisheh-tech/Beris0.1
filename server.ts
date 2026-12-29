@@ -13,7 +13,6 @@ import {
   generateJournalForCheckReceipt,
   generateJournalForCheckStatusChange,
   generateJournalForExpense,
-  generateJournalForSettlement,
   getCheckReminderStage,
   validateSayadId,
 } from './src/engine/accounting.ts';
@@ -90,6 +89,7 @@ import { registerExperienceOsRoutes } from './server/routes/experienceOs.ts';
 import { registerEnterpriseOpsRoutes } from './server/routes/enterpriseOps.ts';
 import { registerSearchRoutes } from './server/routes/search.ts';
 import { registerWorkbookIntelligenceRoutes } from './server/routes/workbookIntelligence.ts';
+import { recordPartySettlementTx } from './server/services/settlementService.ts';
 import { postMissingRepresentationTx } from './server/services/checkLedgerService.ts';
 import { adjustStockTx, postStockValueJournalTx } from './server/services/inventoryAdjustmentService.ts';
 import {
@@ -1337,63 +1337,24 @@ app.post(
         idempotencyKey: idemKey,
         method: req.method,
         path: req.path,
-        execute: () => {
-          const party = db
-            .prepare('SELECT id, name FROM parties WHERE id = ? AND business_id = ?')
-            .get(String(partyId), s.businessId) as { id: string; name: string } | undefined;
-          if (!party) {
-            throw new HttpServiceError(400, 'طرف‌حساب انتخاب‌شده یافت نشد.');
-          }
-          assertPeriodNotLocked(String(dateIso), biz.settings.lockedUntilIso);
-          const nowIso = new Date().toISOString();
-          const settlementId = `stl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-          const journal = generateJournalForSettlement(
-            {
-              id: settlementId,
-              businessId: s.businessId,
-              direction: direction === 'pay' ? 'pay' : 'receive',
-              partyId: party.id,
-              partyName: party.name,
-              amountRial: amt,
-              channel: channel === 'cash' ? 'cash' : 'bank',
-              dateIso: String(dateIso),
-              notes: String(notes),
-            },
-            s.userId,
-            nowIso
-          );
-
-          db.prepare(
-            `INSERT INTO journal_entries (id, business_id, date_iso, reference_type, reference_id, description, lines_json, created_by, created_at, is_reversal, reverses_entry_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)`
-          ).run(
-            journal.id,
-            journal.businessId,
-            journal.dateIso,
-            journal.referenceType,
-            journal.referenceId,
-            journal.description,
-            JSON.stringify(journal.lines),
-            journal.createdBy,
-            journal.createdAt
-          );
-
-          insertAuditLogRow(db, {
-            businessId: s.businessId,
-            userId: s.userId,
-            userName: s.name,
-            userRole: s.role,
-            action: direction === 'pay' ? 'ثبت پرداخت وجه به تأمین‌کننده' : 'ثبت دریافت وجه از مشتری',
-            targetType: 'party',
-            targetId: party.id,
-            summary: `${direction === 'pay' ? 'پرداخت به' : 'دریافت از'} ${party.name} به مبلغ ${formatToman(amt)} (${
-              channel === 'cash' ? 'صندوق' : 'بانک'
-            })`,
-            afterJson: JSON.stringify({ settlementId, partyId: party.id, direction, amountRial: amt, channel }),
-          });
-
-          return { statusCode: 200, body: { ok: true, journal } };
-        },
+        execute: () => ({
+          statusCode: 200,
+          body: {
+            ok: true,
+            settlement: recordPartySettlementTx(
+              db,
+              { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+              {
+                partyId: String(partyId ?? ''),
+                direction: direction === 'pay' ? 'pay' : 'receive',
+                channel: channel === 'cash' ? 'cash' : 'bank',
+                amountRial: amt,
+                dateIso: String(dateIso),
+                notes: String(notes),
+              }
+            ),
+          },
+        }),
       });
       res.status(result.statusCode).json(result.body);
     } catch (err) {

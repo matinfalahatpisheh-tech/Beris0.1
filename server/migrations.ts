@@ -1677,6 +1677,85 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    // The simple receipt/payment form used to post a journal entry only. Its entries get the settlement
+    // row they lacked, applied to the oldest invoices that were open on that day. No entry is changed.
+    id: 30,
+    name: '030_register_simple_settlements',
+    run: (db) => {
+      const entries = db
+        .prepare(
+          `SELECT j.id, j.business_id, j.date_iso, j.lines_json, j.created_by, j.created_at FROM journal_entries j
+           WHERE j.id LIKE 'jrn\\_stl\\_stl\\_%' ESCAPE '\\' AND COALESCE(j.is_reversal, 0) = 0
+             AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.business_id = j.business_id AND r.reverses_entry_id = j.id)
+             AND NOT EXISTS (SELECT 1 FROM settlement_payments p WHERE p.business_id = j.business_id AND p.journal_entry_id = j.id)
+           ORDER BY j.date_iso ASC, j.created_at ASC, j.id ASC`
+        )
+        .all() as Array<{ id: string; business_id: string; date_iso: string; lines_json: string; created_by: string; created_at: string }>;
+      const openInvoices = db.prepare(
+        `SELECT i.id,
+                COALESCE(json_extract(i.data_json, '$.remainingCreditRial'), 0) - COALESCE((
+                  SELECT SUM(a.allocated_amount_rial) FROM settlement_allocations a
+                  WHERE a.business_id = i.business_id AND a.invoice_id = i.id AND a.status = 'active'), 0) AS open_rial
+         FROM invoices i
+         WHERE i.business_id = ? AND i.party_id = ? AND i.status = 'confirmed' AND i.type IN (?, ?)
+           AND i.issue_date_iso <= ? AND json_valid(i.data_json)
+         ORDER BY i.due_date_iso ASC, i.issue_date_iso ASC, i.created_at ASC`
+      );
+      const now = new Date().toISOString();
+      for (const entry of entries) {
+        let lines: Array<{ accountCode: string; partyId?: string; debitRial: number; creditRial: number }>;
+        try {
+          lines = JSON.parse(entry.lines_json);
+        } catch {
+          continue;
+        }
+        const partyLine = lines.find((l) => (l.accountCode === '1100' || l.accountCode === '2100') && l.partyId);
+        const moneyLine = lines.find((l) => l.accountCode === '1010' || l.accountCode === '1020');
+        if (!partyLine?.partyId || !moneyLine || lines.length !== 2) continue;
+        const party = db
+          .prepare('SELECT name FROM parties WHERE id = ? AND business_id = ?')
+          .get(partyLine.partyId, entry.business_id) as { name: string } | undefined;
+        if (!party) continue;
+        const receive = partyLine.accountCode === '1100';
+        const total = moneyLine.debitRial + moneyLine.creditRial;
+        const kind = moneyLine.accountCode === '1010' ? 'cash' : 'bank_transfer';
+        const paymentId = `spay_mig030_${entry.id}`;
+
+        let left = total;
+        const types = receive ? ['sale', 'purchase_return'] : ['purchase', 'sale_return'];
+        for (const inv of openInvoices.all(entry.business_id, partyLine.partyId, types[0], types[1], entry.date_iso) as Array<{
+          id: string;
+          open_rial: number;
+        }>) {
+          const amount = Math.min(left, Number(inv.open_rial));
+          if (amount <= 0) continue;
+          db.prepare(
+            `INSERT INTO settlement_allocations (id, business_id, payment_id, invoice_id, allocated_amount_rial, status, created_at_iso)
+             VALUES (?, ?, ?, ?, ?, 'active', ?)`
+          ).run(`sal_mig030_${entry.id}_${inv.id}`, entry.business_id, paymentId, inv.id, amount, now);
+          left -= amount;
+        }
+        db.prepare(
+          `INSERT INTO settlement_payments (
+             id, business_id, direction, party_id, party_name, date_iso, method, total_amount_rial, allocated_amount_rial,
+             unallocated_amount_rial, instruments_json, journal_entry_id, status, notes, created_by_user_id, created_at_iso, updated_at_iso
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'posted', ?, ?, ?, ?)`
+        ).run(
+          paymentId, entry.business_id, receive ? 'receive' : 'pay', partyLine.partyId, party.name, entry.date_iso, kind,
+          total, total - left, left, JSON.stringify([{ kind, amountRial: total }]), entry.id,
+          'ثبت‌شده از سند تسویه نسخه قبلی', entry.created_by, entry.created_at, now
+        );
+        db.prepare(
+          `INSERT INTO audit_logs (id, business_id, user_id, user_name, user_role, action, target_type, target_id, summary, timestamp_iso)
+           VALUES (?, ?, 'system', 'سیستم', 'system', 'ثبت تسویه نسخه قبلی', 'settlement_payment', ?, ?, ?)`
+        ).run(
+          `aud_mig030_${entry.id}`, entry.business_id, paymentId,
+          `سند تسویه «${party.name}» به فاکتورهای قدیمی‌تر تخصیص یافت (تخصیص ${total - left} و آزاد ${left} ریال). سند حسابداری تغییری نکرد.`, now
+        );
+      }
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {

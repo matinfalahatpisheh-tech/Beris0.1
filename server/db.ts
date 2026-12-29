@@ -1542,6 +1542,15 @@ export function getWorkspaceSnapshot(
     createdAt: r.created_at,
   }));
 
+  const settledByInvoice = new Map(
+    (
+      prepareCached(
+        db,
+        `SELECT invoice_id, SUM(allocated_amount_rial) AS total FROM settlement_allocations
+         WHERE business_id = ? AND status = 'active' GROUP BY invoice_id`
+      ).all(businessId) as Array<{ invoice_id: string; total: number }>
+    ).map((r) => [r.invoice_id, Number(r.total)])
+  );
   const invoices = (
     prepareCached(db, 'SELECT data_json, version, doc_kind FROM invoices WHERE business_id = ? ORDER BY issue_date_iso DESC, created_at DESC')
       .all(businessId) as Array<{ data_json: string; version?: number; doc_kind?: InvoiceRecord['docKind'] }>
@@ -1549,6 +1558,8 @@ export function getWorkspaceSnapshot(
     const parsed = JSON.parse(r.data_json) as InvoiceRecord;
     parsed.version = r.version ?? parsed.version ?? 1;
     parsed.docKind = parsed.docKind ?? r.doc_kind ?? 'invoice';
+    const settledRial = settledByInvoice.get(parsed.id) ?? 0;
+    if (settledRial > 0) parsed.openBalanceRial = Math.max(0, parsed.remainingCreditRial - settledRial);
     return parsed;
   });
 

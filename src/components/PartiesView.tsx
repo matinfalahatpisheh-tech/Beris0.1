@@ -16,7 +16,7 @@ import {
   Sparkles,
   User,
 } from 'lucide-react';
-import { analyzeSupplierPriceHistory, computeCustomerLtv, computePartyBalances, findDuplicateParties } from '../engine/accounting.ts';
+import { analyzeSupplierPriceHistory, computeCustomerLtv, computePartyBalances, findDuplicateParties, invoiceOpenBalanceRial } from '../engine/accounting.ts';
 import { computeCustomerDossierMetrics, computeSupplierDossierMetrics } from '../engine/catalog.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, tomanToRial } from '../engine/money.ts';
@@ -937,7 +937,7 @@ export function PartiesView({
                         <div className="text-left tabular-nums">
                           <div className="font-semibold">{formatToman(inv.grandTotalRial)}</div>
                           <div className="text-xs text-[var(--text-secondary)]">
-                            مانده: {formatToman(inv.remainingCreditRial)}
+                            مانده: {formatToman(invoiceOpenBalanceRial(inv))}
                           </div>
                         </div>
                       </div>
