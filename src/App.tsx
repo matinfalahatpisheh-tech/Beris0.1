@@ -3023,7 +3023,15 @@ export default function App() {
             }}
             onSubmitInvoice={async (payload) => {
               const res = await apiMutate('/api/invoices', 'POST', payload, 'ثبت فاکتور');
-              showToast('فاکتور ثبت قطعی شد ✓', res?.invoice?.id);
+              // Queued offline: the queue has already said so. Otherwise say what really happened.
+              if (!res) return;
+              const saved = res.invoice as { id?: string; status?: string } | undefined;
+              showToast(
+                saved?.status === 'draft'
+                  ? i18n.t('پیش‌نویس ذخیره شد و منتظر تأیید است ✓', 'Draft saved, waiting for approval ✓')
+                  : i18n.t('فاکتور ثبت قطعی شد ✓', 'Invoice posted ✓'),
+                saved?.id
+              );
             }}
             onSubmitCheck={async (payload) => {
               await apiMutate('/api/checks', 'POST', payload, 'ثبت چک');
