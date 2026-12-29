@@ -23,7 +23,12 @@ Written for whoever (person or assistant) picks this branch up on another machin
 | Windows test build | `npm run build:exe`, which writes `build/exe/Beris.exe` |
 
 - Node 22.5 or newer for `node:sqlite`; the exe build needs Node 25.5 or newer (`node --build-sea`). This was built with Node 26.13.
-- The database is `data/business.db`, created empty on first start: the app opens at business registration, then at sign-in. The demo businesses exist only for the automated tests, which ask for them with `BERIS_DEMO_FIXTURES=1` (set in `vite.config.ts`). `BERIS_DB_PATH` points a command-line run at another file. `data/` and `.env` are git-ignored and never leave the machine. A change on the server side needs a restart of `npm run dev`; migrations run at start-up (the last one is `042_product_kind`).
+- The database is `data/business.db`, created empty on first start: the app opens at business registration, then at sign-in. The demo businesses exist only for the automated tests, which ask for them with `BERIS_DEMO_FIXTURES=1` (set in `vite.config.ts`). `BERIS_DB_PATH` points a command-line run at another file. `data/` and `.env` are git-ignored and never leave the machine. A change on the server side needs a restart of `npm run dev`; migrations run at start-up (the last one is `043_stock_by_product_indexes`).
+- `npm run import:workbook -- "<file.xlsx>" --business ... --owner ... --phone ... --password ...` loads the distributor's
+  Excel workbook (`server/import/`) into a new business through the app's own services, all or nothing, and writes a
+  Persian page of differences beside the database. Stop the app first; try `--dry-run` first; `--help` lists the options
+  for rows that cannot be posted as they stand. Goods lent to an earlier sale (`--advance-stock`) are the stock movements
+  with `reference_type = 'workbook_advance'`.
 - Without `GEMINI_API_KEY` in `.env` the app runs with its rule-based fallback; see `docs/ai-providers.md`.
 - The working copy on the first machine is CRLF. `src/lib/__tests__/__snapshots__/fix_homeAggregation_equivalence.test.ts.snap` rewrites itself on every test run; discard it, never commit it.
 
