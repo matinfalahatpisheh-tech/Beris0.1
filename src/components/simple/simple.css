@@ -1,0 +1,221 @@
+/* Simple mode: one centred column, grouped lists, one main action per screen.
+   Tokens come from src/index.css; motion from src/lib/motion.ts. */
+
+.simple-screen {
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding-block: var(--space-4) var(--space-8);
+}
+
+.simple-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-inline: var(--space-2);
+}
+.simple-lead {
+  font-size: var(--fs-17);
+  line-height: var(--lh-17);
+  color: var(--text-secondary);
+  max-width: 60ch;
+  text-wrap: pretty;
+}
+
+/* ---------- Actions: one filled, the rest tinted ---------- */
+.simple-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.simple-primary,
+.simple-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-md);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--fade-fast, 120ms) var(--ease-out-soft, ease-out);
+}
+.simple-primary {
+  flex: 1 1 100%;
+  min-height: 56px;
+  padding-inline: var(--space-6);
+  font-size: var(--fs-17);
+  line-height: var(--lh-17);
+  background: var(--brand-primary);
+  color: #fff;
+}
+.simple-primary:hover { background: var(--brand-primary-hover); }
+/* The dark-theme accent is a light tint; white on it is unreadable, so the label turns dark. */
+.dark .simple-primary { color: #04130f; }
+.simple-secondary {
+  flex: 1 1 0;
+  min-width: 148px;
+  min-height: 48px;
+  padding-inline: var(--space-4);
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+}
+.simple-secondary:hover { background: color-mix(in srgb, var(--brand-primary) 18%, transparent); }
+
+/* ---------- Grouped list ---------- */
+.simple-section-label {
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding-inline: var(--space-4);
+  margin-bottom: var(--space-2);
+}
+.simple-group {
+  background: var(--bg-surface-solid);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-resting);
+  overflow: hidden;
+}
+.simple-group > li + li { position: relative; }
+.simple-group > li + li::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: var(--space-4) 0;
+  border-top: 1px solid var(--border-hairline);
+}
+.simple-row {
+  width: 100%;
+  min-height: 56px;
+  padding: var(--space-3) var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  text-align: start;
+}
+.simple-row.is-interactive {
+  cursor: pointer;
+  transition: background-color var(--fade-fast, 120ms) var(--ease-out-soft, ease-out);
+}
+.simple-row.is-interactive:hover { background: var(--bg-surface-muted); }
+.simple-row.is-interactive:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: -2px;
+}
+.simple-row-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.simple-row-title {
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.simple-row-detail {
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.simple-row-value {
+  flex: 0 0 auto;
+  font-size: var(--fs-17);
+  line-height: var(--lh-17);
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.simple-row-value.is-warning { color: var(--status-warning); }
+.simple-row-value.is-danger { color: var(--status-danger); }
+.simple-row-affordance {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  color: var(--text-tertiary);
+}
+.simple-icon-tile {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary);
+}
+.simple-source { overflow: hidden; }
+.simple-source-inner {
+  display: block;
+  padding: 0 var(--space-4) var(--space-3);
+  font-size: var(--fs-13);
+  line-height: var(--lh-13);
+  color: var(--text-secondary);
+}
+.simple-empty {
+  padding: var(--space-4);
+  font-size: var(--fs-15);
+  line-height: var(--lh-15);
+  color: var(--text-secondary);
+}
+
+/* On a narrow phone a long amount drops under its label instead of squeezing it. */
+@media (max-width: 419px) {
+  .simple-row { flex-wrap: wrap; row-gap: 2px; }
+  .simple-row-text { flex-basis: 60%; }
+  .simple-secondary { flex-basis: 100%; }
+}
+
+/* ---------- Tab bar inside the island (dark glass surface) ---------- */
+.simple-tabbar {
+  display: grid;
+  align-items: stretch;
+  gap: 2px;
+  height: 56px;
+}
+.simple-tab {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 20px;
+  color: var(--island-fg-muted);
+  cursor: pointer;
+  transition: color var(--fade-fast, 120ms) var(--ease-out-soft, ease-out);
+}
+.simple-tab:hover { color: var(--island-fg); }
+.simple-tab.is-active { color: var(--island-fg); }
+.simple-tab-indicator {
+  position: absolute;
+  inset: 2px;
+  border-radius: 18px;
+  background: var(--island-fill-active);
+}
+.simple-tab-icon {
+  position: relative;
+  width: 20px;
+  height: 20px;
+}
+.simple-tab-label {
+  position: relative;
+  max-width: 100%;
+  padding-inline: 4px;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

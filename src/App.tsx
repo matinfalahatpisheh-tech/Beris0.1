@@ -75,6 +75,9 @@ import {
 } from './components/ModalsAndPanels.tsx';
 import type { AgentDraftPreview } from './components/AssistantWorkspaceView.tsx';
 import { OsShellLayout, type OsPillarId } from './components/OsShellLayout.tsx';
+import { ExperienceDataProvider } from './components/simple/ExperienceData.tsx';
+import { SimpleExperience } from './components/simple/SimpleExperience.tsx';
+import { SIMPLE_TAB_META, type SimpleRun, type SimpleTabId } from './components/simple/simpleHubModel.ts';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
 import type { CapsuleEvent } from './components/os/capsuleTypes.ts';
 import { WorkspaceProvider } from './contexts/WorkspaceContext.tsx';
@@ -281,6 +284,9 @@ export default function App() {
   const [businessSubTab, setBusinessSubTab] = useState<BusinessSubTab>('sales');
   const [workflowTab, setWorkflowTab] = useState<'inbox' | 'my_desk' | 'approvals' | 'pods' | 'ocr' | 'sales' | 'purchases' | 'inventory' | 'parties' | 'assistant'>('approvals');
   const [commandTab, setCommandTab] = useState<'analytics' | 'policies' | 'enterprise' | 'modules' | 'settings'>('settings');
+  // Simple mode: the section the person is in, and whether its own screen (not a full view) is showing.
+  const [simpleTab, setSimpleTab] = useState<SimpleTabId>('today');
+  const [simpleHubOpen, setSimpleHubOpen] = useState(true);
   const [pendingPolicyPrompt, setPendingPolicyPrompt] = useState<string>('');
   const [financeSubTab, setFinanceSubTab] = useState<FinanceSubTab>('checks');
   const [analyticsSubTab, setAnalyticsSubTab] = useState<AnalyticsSubTab>('overview');
@@ -1541,6 +1547,8 @@ export default function App() {
           : undefined;
 
   const handleSelectPillar = (pillar: OsPillarId, subTarget?: string) => {
+    // Going somewhere by name opens that screen itself, also in Simple mode.
+    setSimpleHubOpen(false);
     if (pillar === 'home') {
       navigateTo('home');
     } else if (pillar === 'work_center') {
@@ -1583,6 +1591,31 @@ export default function App() {
             : 'settings';
       navigateTo('settings', target);
     }
+  };
+
+  const handleCreateAction = (kind: 'sale' | 'purchase' | 'check' | 'settlement' | 'expense' | 'party' | 'product') => {
+    if (kind === 'party') {
+      setPartyModalState({ open: true, party: null });
+    } else if (kind === 'product') {
+      setProductModalState({ open: true, product: null });
+    } else {
+      if (kind === 'check') setCheckPrefill(null);
+      if (kind === 'settlement') setInitialModalPartyId(undefined);
+      setQuickModal(kind);
+    }
+  };
+
+  const handleSelectSimpleTab = (tab: SimpleTabId) => {
+    const place = SIMPLE_TAB_META[tab];
+    handleSelectPillar(place.pillar, place.subTarget);
+    setSimpleTab(tab);
+    setSimpleHubOpen(true);
+  };
+
+  const handleSimpleRun = (run: SimpleRun) => {
+    if (run.type === 'create') handleCreateAction(run.kind);
+    else if (run.type === 'scan') fileInputRef.current?.click();
+    else handleSelectPillar(run.pillar, run.pillar === 'work_center' && run.subTarget === 'review' ? 'ocr' : run.subTarget);
   };
 
   const handleToggleEnabledModule = async (mod: EnabledModule) => {
@@ -1743,6 +1776,7 @@ export default function App() {
           userCount={workspace.users.length}
           businessUiMode={workspace.business.settings.uiMode}
         >
+        <ExperienceDataProvider workspace={workspace} roleId={effectiveRoleId}>
         <OsShellLayout
           activePillar={activePillar}
           activeSubTarget={activeSubTarget}
@@ -1836,17 +1870,10 @@ export default function App() {
               </Suspense>
             ) : null
           }
-          onCreateAction={(kind) => {
-            if (kind === 'party') {
-              setPartyModalState({ open: true, party: null });
-            } else if (kind === 'product') {
-              setProductModalState({ open: true, product: null });
-            } else {
-              if (kind === 'check') setCheckPrefill(null);
-              if (kind === 'settlement') setInitialModalPartyId(undefined);
-              setQuickModal(kind);
-            }
-          }}
+          onCreateAction={handleCreateAction}
+          simpleTab={simpleTab}
+          simpleHubOpen={simpleHubOpen}
+          onSelectSimpleTab={handleSelectSimpleTab}
           onRunQuickAiPrompt={(prompt) => void handleRunCommand(prompt)}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
@@ -1940,6 +1967,7 @@ export default function App() {
             }}
           />
 
+          <SimpleExperience tab={simpleTab} hubOpen={simpleHubOpen} onRun={handleSimpleRun}>
           <Suspense fallback={<ViewFallbackSkeleton />}>
             <AnimatePresence mode="wait">
               <motion.div
@@ -2692,7 +2720,9 @@ export default function App() {
               </motion.div>
             </AnimatePresence>
           </Suspense>
+          </SimpleExperience>
         </OsShellLayout>
+        </ExperienceDataProvider>
 
                 {/* ONE-TAP VERTICAL SOURCE-TRACE TIMELINE SHEET */}
         <SourceTraceTimelineSheet

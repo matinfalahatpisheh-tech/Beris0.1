@@ -63,6 +63,9 @@
   .island-anchor-rail-collapsed {
     inset-inline-start: 74px;
   }
+  .island-anchor-no-rail {
+    inset-inline-start: 0;
+  }
 }
 
 .island-drag-layer {
@@ -109,6 +112,8 @@
 }
 
 .island-size-idle { width: min(380px, 100%); }
+/* Room for the page strip or the Simple tab bar. */
+.island-size-idle-wide { width: min(440px, 100%); }
 .island-size-open { width: min(640px, 100%); }
 .island-size-mobile { width: 100%; }
 .island-size-mini { width: auto; }
@@ -465,6 +470,68 @@ button.island-row:hover:not(:disabled) { background: var(--island-fill); }
 /* Mobile: the 4-tab bar lives inside the island surface, under the row. */
 @media (max-width: 767px) {
   .island-tabs { border-top: 1px solid var(--island-hairline); padding: 4px 6px 6px; }
+}
+/* Simple mode keeps its tab bar at every width. */
+.island-tabs-persistent { border-top: 1px solid var(--island-hairline); padding: 4px 6px 6px; }
+
+/* ---------- Page strip: this page's figure and its main action ---------- */
+.island-context {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding-block: 6px;
+  padding-inline: 16px 6px;
+  border-bottom: 1px solid var(--island-hairline);
+}
+.island-context-fact {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.island-context-label {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--island-fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.island-context-value {
+  flex: 0 0 auto;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--island-fg);
+  white-space: nowrap;
+}
+.island-context-value.is-warning { color: var(--island-gold); }
+.island-context-value.is-danger { color: var(--island-danger); }
+.island-context-action {
+  position: relative;
+  flex: 0 0 auto;
+  height: 36px;
+  padding-inline: 10px 14px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--island-accent);
+  color: var(--island-accent-ink);
+  cursor: pointer;
+}
+/* 44px hit area around the 36px pill. */
+.island-context-action::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
 }
 
 /* ---------- Response: feedback on pointer-down, visible focus ---------- */

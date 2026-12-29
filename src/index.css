@@ -392,6 +392,13 @@ body {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--border-specular) 30%, transparent) inset;
 }
 
+/* Simple mode has no sidebar: it slides away and takes no space. */
+.sidebar-rail-away {
+  overflow: hidden;
+  border-inline-end-width: 0;
+  box-shadow: none;
+}
+
 @supports (backdrop-filter: blur(32px)) {
   .sidebar-rail {
     backdrop-filter: blur(36px) saturate(185%);

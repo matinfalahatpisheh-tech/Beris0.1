@@ -61,6 +61,12 @@ import { GlassSheet, useMountWhileOpen } from './os/GlassPrimitives.tsx';
 import { IdentityAvatar } from './os/IdentityAvatar.tsx';
 import { WorkspaceSwitcher } from './os/WorkspaceSwitcher.tsx';
 import { PersonalizeSheet } from './PersonalizeSheet.tsx';
+import { buildIslandPageContext, type IslandPageContext } from './island/pageContext.ts';
+import { useExperienceData } from './simple/ExperienceData.tsx';
+import { usePrimaryActionVisible } from './simple/primaryVisibility.ts';
+import { SimpleTabBar } from './simple/SimpleTabBar.tsx';
+import { buildSimpleHub, SIMPLE_TAB_META, simpleTabForLocation, type SimpleTabId } from './simple/simpleHubModel.ts';
+import { useSimpleHubInput, visibleSimpleTabs } from './simple/useSimpleHubInput.ts';
 
 export type OsPillarId = ShellPillarId;
 export type { CommandIntent };
@@ -251,6 +257,10 @@ interface OsShellLayoutProps {
   onDismissLiveActivity?: () => void;
   isLtr?: boolean;
   children: ReactNode;
+  /** Simple mode: the section the person is in, whether its own screen is showing, and how to change it. */
+  simpleTab?: SimpleTabId;
+  simpleHubOpen?: boolean;
+  onSelectSimpleTab?: (tab: SimpleTabId) => void;
 }
 
 export function OsShellLayout({
@@ -314,6 +324,9 @@ export function OsShellLayout({
   onDismissLiveActivity,
   isLtr = false,
   children,
+  simpleTab = 'today',
+  simpleHubOpen = false,
+  onSelectSimpleTab,
 }: OsShellLayoutProps) {
   const ctx = useWorkspaceContext();
   const hasProvider = Boolean(ctx.activeOrganization);
@@ -364,8 +377,12 @@ export function OsShellLayout({
   // One source for the mode: the workspace context (own choice, else business default, else team shape).
   const activeUiMode: 'simple' | 'pro' = hasProvider ? ctx.uiMode : localUiMode;
   const teamShape = ctx.teamShape;
+  // The Simple shell (no sidebar, sections in the island) needs the app to own the section state.
+  const isSimpleShell = hasProvider && activeUiMode === 'simple' && Boolean(onSelectSimpleTab);
   const handleToggleUiMode = () => {
     const next: 'simple' | 'pro' = activeUiMode === 'simple' ? 'pro' : 'simple';
+    // Entering Simple lands on the section that matches where the person already is.
+    if (next === 'simple') onSelectSimpleTab?.(simpleTabForLocation(activePillar, activeSubTarget) ?? 'today');
     if (hasProvider) {
       ctx.setUiMode(next);
     } else {
@@ -481,6 +498,11 @@ export function OsShellLayout({
     [mobileTabs, navGroups]
   );
 
+  const hubInput = useSimpleHubInput();
+  const simpleTabs = useMemo(() => (isSimpleShell ? visibleSimpleTabs(hubInput) : []), [isSimpleShell, hubInput]);
+  const experience = useExperienceData();
+  const primaryActionVisible = usePrimaryActionVisible();
+
   // Same permission source the sidebar uses; drives the island's pages and actions.
   const navPermissions = useMemo(
     () => (hasProvider ? ctx.permissions : getPermissionsForRole(activeRoleId)),
@@ -513,6 +535,28 @@ export function OsShellLayout({
     if (key === 'ocr') return workflowBadgeCount;
     return 0;
   };
+
+  // What the island says about this page: its figure and main action. On a Simple section screen the
+  // page already shows both, so the island only offers the action once it has scrolled out of view.
+  const pageContext = useMemo<IslandPageContext | null>(() => {
+    if (isSimpleShell && simpleHubOpen) {
+      if (primaryActionVisible) return null;
+      const hub = buildSimpleHub(simpleTab, hubInput);
+      const run = hub.primary?.run;
+      if (!hub.primary || !run || run.type === 'open') return null;
+      return { id: `simple/${simpleTab}`, title: hub.title, action: { label: hub.primary.label, run } };
+    }
+    return buildIslandPageContext({
+      pillar: activePillar,
+      subTarget: activeSubTarget,
+      kpis: experience.kpis,
+      openCheques: navPermissions.has('view_finance')
+        ? experience.checks.filter((check) => check.status === 'in_flow' || check.status === 'deposited').length
+        : null,
+      permissions: navPermissions,
+      isEn,
+    });
+  }, [isSimpleShell, simpleHubOpen, primaryActionVisible, simpleTab, hubInput, activePillar, activeSubTarget, experience, navPermissions, isEn]);
 
   const handleNavClick = (pillar: OsPillarId, subTarget?: string) => {
     // Map registry 'review' back to legacy App.tsx subTarget alias 'ocr' when in work_center
@@ -553,11 +597,15 @@ export function OsShellLayout({
       {/* Desktop Collapsible Minimal Vision Sidebar Rail */}
       <aside
         aria-label={tr('ناوبری اصلی', 'Main navigation')}
-        className={`no-print hidden md:flex flex-col justify-between shrink-0 sticky top-0 z-30 h-screen sidebar-rail transition-[width] duration-200 ${
-          railCollapsed ? 'w-[74px]' : 'w-[248px]'
+        inert={isSimpleShell}
+        className={`no-print hidden md:flex flex-col justify-between shrink-0 sticky top-0 z-30 h-screen sidebar-rail transition-[width,opacity] duration-200 ${
+          isSimpleShell ? 'w-0 opacity-0 sidebar-rail-away' : railCollapsed ? 'w-[74px]' : 'w-[248px]'
         }`}
       >
-        <div className="px-2.5 py-3.5 flex flex-col justify-between h-full gap-3 overflow-hidden">
+        <div
+          className="px-2.5 py-3.5 flex flex-col justify-between h-full gap-3 overflow-hidden"
+          style={{ minWidth: railCollapsed ? 74 : 248 }}
+        >
           {/* Top: Brand, Collapse Toggle & Business Switcher */}
           <div className="space-y-3 min-h-0 flex-1 flex flex-col">
             <div className="relative shrink-0">
@@ -847,13 +895,26 @@ export function OsShellLayout({
                   type="button"
                   onClick={() => setMobileDrawerOpen(true)}
                   aria-label={tr('باز کردن منوی ناوبری', 'Open navigation menu')}
-                  className="md:hidden w-9 h-9 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-primary)]"
+                  className={`${isSimpleShell ? 'hidden' : 'md:hidden'} w-9 h-9 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-primary)]`}
                 >
                   <Menu className="w-4 h-4" />
                 </button>
 
+                {/* Simple mode: one way back, to the section's own screen, named after it. */}
+                {isSimpleShell && !simpleHubOpen && (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSimpleTab?.(simpleTab)}
+                    className="h-9 ps-2 pe-3.5 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center gap-1 shrink-0 cursor-pointer text-[13px] font-semibold text-[var(--brand-primary)]"
+                  >
+                    {isEn ? <ArrowLeft className="w-4 h-4" aria-hidden="true" /> : <ArrowRight className="w-4 h-4" aria-hidden="true" />}
+                    <span>{isEn ? SIMPLE_TAB_META[simpleTab].label.en : SIMPLE_TAB_META[simpleTab].label.fa}</span>
+                    <span className="sr-only">{tr('برگشت به این بخش', 'Back to this section')}</span>
+                  </button>
+                )}
+
                 {/* Back Button (mobile + desktop) */}
-                {canGoBack && onGoBack && (
+                {!isSimpleShell && canGoBack && onGoBack && (
                   <button
                     type="button"
                     onClick={onGoBack}
@@ -879,7 +940,7 @@ export function OsShellLayout({
                       ? tr('حالت ساده فعال است — کلیک برای حرفه‌ای', 'Simple mode active — click for Pro')
                       : tr('حالت حرفه‌ای فعال است — کلیک برای ساده', 'Pro mode active — click for Simple')
                   }
-                  className="hidden lg:inline-flex h-9 p-1 rounded-full glass-pill items-center gap-0.5 text-[11px] font-medium shrink-0 cursor-pointer transition-colors"
+                  className="hidden md:inline-flex h-9 p-1 rounded-full glass-pill items-center gap-0.5 text-[11px] font-medium shrink-0 cursor-pointer transition-colors"
                 >
                   <span
                     className={`px-2.5 py-1 rounded-full transition-all ${
@@ -905,6 +966,7 @@ export function OsShellLayout({
               {/* CENTER: search, live status and the assistant moved to the bottom island; only the shift chip stays here. */}
               <div className="flex-1 min-w-0 flex justify-center">
                 <div
+                  hidden={isSimpleShell}
                   title={`${isSolo ? '' : `${shiftLabelFa} · `}${isOffline ? tr('آفلاین', 'Offline') : tr('متصل و آنلاین', 'Connected online')}`}
                   className="hidden md:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[10.5px] font-medium whitespace-nowrap shrink-0 tabular-nums bg-[var(--bg-surface-muted)]/85 text-[var(--text-secondary)]"
                 >
@@ -991,7 +1053,7 @@ export function OsShellLayout({
                   type="button"
                   onClick={() => setMobileProfileOpen(true)}
                   aria-label={tr('پروفایل، نقش و تنظیمات سریع', 'Profile, role & quick settings')}
-                  className="md:hidden w-10 h-10 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-primary)]"
+                  className={`${isSimpleShell ? '' : 'md:hidden'} w-10 h-10 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-primary)]`}
                 >
                   <User className="w-4 h-4" />
                 </button>
@@ -999,7 +1061,10 @@ export function OsShellLayout({
             </div>
 
             {/* Quiet desktop context bar: active breadcrumb + warehouse selector + AI Authority Contract */}
-            <div className="hidden md:flex items-center justify-between gap-4 px-2 text-[10.5px] text-[var(--text-secondary)]">
+            <div
+              hidden={isSimpleShell && simpleHubOpen}
+              className="hidden md:flex items-center justify-between gap-4 px-2 text-[10.5px] text-[var(--text-secondary)]"
+            >
               <div className="flex items-center gap-2 min-w-0 truncate">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)] truncate">
                   <span
@@ -1057,6 +1122,9 @@ export function OsShellLayout({
         <BerisIsland
           isEn={isEn}
           sidebarCollapsed={railCollapsed}
+          noRail={isSimpleShell}
+          tabsPersistent={isSimpleShell}
+          pageContext={pageContext}
           roleId={activeRoleId}
           navPermissions={navPermissions}
           enabledModules={ctx.enabledModules}
@@ -1101,6 +1169,9 @@ export function OsShellLayout({
           attentionQueues={attentionQueues}
           onAttentionOpenChange={(open) => (open ? onOpenNotifications?.() : onCloseNotifications?.())}
           mobileTabs={
+            isSimpleShell ? (
+              <SimpleTabBar tabs={simpleTabs} active={simpleTab} isEn={isEn} onSelect={(tab) => onSelectSimpleTab?.(tab)} />
+            ) : (
             /* Role-adaptive mobile tab bar: part of the island surface on phones. */
             <nav
               aria-label={tr('ناوبری پایین موبایل', 'Mobile bottom navigation')}
@@ -1134,6 +1205,7 @@ export function OsShellLayout({
                 );
               })}
             </nav>
+            )
           }
         />
       </div>
@@ -1188,7 +1260,32 @@ export function OsShellLayout({
         maxWidthClass="max-w-[420px]"
       >
         <div className="space-y-4">
-          <div className="rounded-2xl border border-[var(--brand-primary)]/20 bg-[var(--brand-primary-soft)]/55 p-3.5">
+          {/* Simple / Pro: the same switch as the header, reachable on a phone. */}
+          <div
+            role="group"
+            aria-label={tr('حالت نمایش', 'Display mode')}
+            className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]"
+          >
+            {(['simple', 'pro'] as const).map((modeOption) => (
+              <button
+                key={modeOption}
+                type="button"
+                aria-pressed={activeUiMode === modeOption}
+                onClick={() => {
+                  if (activeUiMode !== modeOption) handleToggleUiMode();
+                }}
+                className={`min-h-[44px] rounded-xl text-[13px] font-semibold cursor-pointer transition-colors ${
+                  activeUiMode === modeOption
+                    ? 'bg-[var(--bg-surface-solid)] text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                {modeOption === 'simple' ? tr('نمای ساده', 'Simple view') : tr('نمای حرفه‌ای', 'Pro view')}
+              </button>
+            ))}
+          </div>
+
+          <div className="md:hidden rounded-2xl border border-[var(--brand-primary)]/20 bg-[var(--brand-primary-soft)]/55 p-3.5">
             <div className="text-xs font-bold text-[var(--brand-primary)]">
               {tr('محیط میدانی موبایل', 'Mobile field workspace')}
             </div>

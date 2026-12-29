@@ -58,6 +58,7 @@ import {
   type IslandMode,
   type IslandOpenMode,
 } from './islandModel.ts';
+import type { IslandPageContext } from './pageContext.ts';
 import type { CommandIntent, GlobalSearchResultItem } from './searchTypes.ts';
 import { SEARCH_DEBOUNCE_MS, clearRecentSearches, loadRecentSearches, saveRecentSearch, useScopedSearch } from './useScopedSearch.ts';
 import { useSheetDrag } from './useSheetDrag.ts';
@@ -129,6 +130,12 @@ export interface BerisIslandProps {
 
   /** Mobile: the bottom tab bar rendered inside the same surface, under the island row. */
   mobileTabs?: ReactNode;
+  /** Keep the tab bar at every width (Simple mode). The island then never minimises. */
+  tabsPersistent?: boolean;
+  /** The shell has no sidebar, so the island centres on the whole window. */
+  noRail?: boolean;
+  /** The current page's figure and main action, shown as a strip above the resting row. */
+  pageContext?: IslandPageContext | null;
 }
 
 interface IslandOption {
@@ -228,6 +235,9 @@ export function BerisIsland(props: BerisIslandProps) {
     onMarkNotificationRead,
     attentionQueues = [],
     mobileTabs,
+    tabsPersistent = false,
+    noRail = false,
+    pageContext = null,
   } = props;
 
   const tr = useCallback((fa: string, en: string) => (isEn ? en : fa), [isEn]);
@@ -372,7 +382,11 @@ export function BerisIsland(props: BerisIslandProps) {
   // Minimise on scroll down (desktop), restore on scroll up / pointer approach / focus.
   // ---------------------------------------------------------------------------------------
   useEffect(() => {
-    if (isMobile || isOpen) return;
+    if (tabsPersistent) setMinimized(false);
+  }, [tabsPersistent]);
+
+  useEffect(() => {
+    if (isMobile || isOpen || tabsPersistent) return;
     let lastY = window.scrollY;
     let frame: number | null = null;
     const onScroll = () => {
@@ -396,7 +410,7 @@ export function BerisIsland(props: BerisIslandProps) {
       window.removeEventListener('pointermove', onPointerMove);
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [isMobile, isOpen]);
+  }, [isMobile, isOpen, tabsPersistent]);
 
   // Expose the resting height so the page can pad its bottom and nothing is ever covered.
   useEffect(() => {
@@ -774,7 +788,18 @@ export function BerisIsland(props: BerisIslandProps) {
   // ---------------------------------------------------------------------------------------
   const transition = motionFor(reduced, 'default');
   const fadeIn = reduced ? reducedFade : { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const };
-  const layoutKey = [mode, minimized, takeover?.kind ?? '', capsuleEvent?.id ?? '', isMobile, Boolean(mobileTabs)].join('|');
+  const tabsShown = Boolean(mobileTabs) && (isMobile || tabsPersistent);
+  const showStrip = Boolean(pageContext) && !isOpen && !minimized && !takeover && !capsuleEvent;
+  const layoutKey = [
+    mode,
+    minimized,
+    takeover?.kind ?? '',
+    capsuleEvent?.id ?? '',
+    isMobile,
+    Boolean(mobileTabs),
+    tabsPersistent,
+    showStrip ? pageContext?.id : '',
+  ].join('|');
 
   const sizeClass = minimized
     ? 'island-size-mini'
@@ -782,7 +807,9 @@ export function BerisIsland(props: BerisIslandProps) {
       ? 'island-size-open'
       : isMobile
         ? 'island-size-mobile'
-        : 'island-size-idle';
+        : showStrip || tabsShown
+          ? 'island-size-idle island-size-idle-wide'
+          : 'island-size-idle';
 
   const tabs: Array<{ mode: IslandOpenMode; label: string; count?: number }> = [
     { mode: 'open-search', label: tr('جست‌وجو', 'Search') },
@@ -983,7 +1010,9 @@ export function BerisIsland(props: BerisIslandProps) {
       ? tr('پیام به بریس…', 'Message Beris…')
       : mode === 'create'
         ? tr('جست‌وجو در کارها…', 'Filter actions…')
-        : tr('جست‌وجو یا از بریس بپرس…', 'Search or ask Beris…');
+        : mode === 'idle' && pageContext?.placeholder
+          ? pageContext.placeholder
+          : tr('جست‌وجو یا از بریس بپرس…', 'Search or ask Beris…');
 
   const liveGlyph = (kind: string) => {
     if (kind === 'recording') {
@@ -1156,7 +1185,9 @@ export function BerisIsland(props: BerisIslandProps) {
   return (
     <div
       data-testid="beris-island-anchor"
-      className={`island-anchor no-print ${sidebarCollapsed ? 'island-anchor-rail-collapsed' : 'island-anchor-rail-expanded'}`}
+      className={`island-anchor no-print ${
+        noRail ? 'island-anchor-no-rail' : sidebarCollapsed ? 'island-anchor-rail-collapsed' : 'island-anchor-rail-expanded'
+      }`}
     >
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
@@ -1176,7 +1207,7 @@ export function BerisIsland(props: BerisIslandProps) {
           data-minimized={minimized ? 'true' : 'false'}
           data-live-activity={live?.kind ?? 'none'}
           onKeyDown={onContainerKeyDown}
-          style={{ borderRadius: isOpen || (isMobile && mobileTabs) ? 28 : 26 }}
+          style={{ borderRadius: isOpen || tabsShown || showStrip ? 28 : 26 }}
           className={`island-surface ${solid ? 'island-solid' : ''} ${sizeClass}`}
         >
           {panel}
@@ -1203,9 +1234,55 @@ export function BerisIsland(props: BerisIslandProps) {
               />
             </motion.div>
           )}
+          {showStrip && pageContext && (
+            <motion.div
+              key={`ctx-${pageContext.id}`}
+              data-testid="island-page-strip"
+              className="island-context"
+              initial={{ opacity: 0, y: reduced ? 0 : 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={fadeIn}
+            >
+              {pageContext.fact ? (
+                <p className="island-context-fact">
+                  <span className="island-context-label">{pageContext.fact.label}</span>
+                  <span
+                    className={`island-context-value tabular-nums ${
+                      pageContext.fact.tone === 'danger' ? 'is-danger' : pageContext.fact.tone === 'warning' ? 'is-warning' : ''
+                    }`}
+                  >
+                    {pageContext.fact.value}
+                  </span>
+                </p>
+              ) : pageContext.title ? (
+                <p className="island-context-fact">
+                  <span className="island-context-value">{pageContext.title}</span>
+                </p>
+              ) : (
+                <span className="flex-1" />
+              )}
+              {pageContext.action && (
+                <button
+                  type="button"
+                  className="island-context-action island-press"
+                  onClick={() => {
+                    const run = pageContext.action!.run;
+                    if (run.type === 'scan') onTriggerScanCamera?.();
+                    else onCreateAction?.(run.kind);
+                  }}
+                >
+                  <Plus className="w-4 h-4" strokeWidth={2.25} aria-hidden="true" />
+                  <span>{pageContext.action.label}</span>
+                </button>
+              )}
+            </motion.div>
+          )}
           {row}
           {mobileTabs && (
-            <div className="island-tabs" hidden={isMobile && isOpen}>
+            <div
+              className={`island-tabs ${tabsPersistent ? 'island-tabs-persistent' : ''}`}
+              hidden={isOpen && (isMobile || tabsPersistent)}
+            >
               {mobileTabs}
             </div>
           )}

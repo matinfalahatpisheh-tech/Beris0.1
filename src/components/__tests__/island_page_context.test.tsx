@@ -1,0 +1,72 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getPermissionsForRole } from '../../navigation/navigationRegistry.ts';
+import { BerisIsland, type BerisIslandProps } from '../island/BerisIsland.tsx';
+import type { IslandPageContext } from '../island/pageContext.ts';
+import { detectCommandIntent } from '../OsShellLayout.tsx';
+
+const SALES: IslandPageContext = {
+  id: 'business_space/sales',
+  fact: { label: 'فروش ثبت‌شده', value: '۹۰۰٬۰۰۰ تومان', tone: 'neutral' },
+  action: { label: 'فروش جدید', run: { type: 'create', kind: 'sale' } },
+  placeholder: 'جست‌وجو در فروش…',
+};
+
+function renderIsland(overrides: Partial<BerisIslandProps> = {}) {
+  const props: BerisIslandProps = {
+    roleId: 'admin',
+    navPermissions: getPermissionsForRole('admin'),
+    onNavigate: vi.fn(),
+    onAsk: vi.fn(),
+    onCreateAction: vi.fn(),
+    onToggleVoice: vi.fn(),
+    onTriggerScanCamera: vi.fn(),
+    onTriggerUploadFile: vi.fn(),
+    classifyIntent: detectCommandIntent,
+    ...overrides,
+  };
+  render(<BerisIsland {...props} />);
+  return props;
+}
+
+describe('island page strip', () => {
+  afterEach(cleanup);
+
+  it('shows the page figure and runs the page action', () => {
+    const props = renderIsland({ pageContext: SALES });
+    const strip = screen.getByTestId('island-page-strip');
+    expect(within(strip).getByText('فروش ثبت‌شده')).toBeTruthy();
+    expect(within(strip).getByText('۹۰۰٬۰۰۰ تومان')).toBeTruthy();
+    fireEvent.click(within(strip).getByRole('button', { name: 'فروش جدید' }));
+    expect(props.onCreateAction).toHaveBeenCalledWith('sale');
+  });
+
+  it('sends a scan action to the camera', () => {
+    const props = renderIsland({ pageContext: { id: 'work_center/ocr', action: { label: 'عکس فاکتور', run: { type: 'scan' } } } });
+    fireEvent.click(screen.getByRole('button', { name: 'عکس فاکتور' }));
+    expect(props.onTriggerScanCamera).toHaveBeenCalled();
+  });
+
+  it('scopes the search hint to the page', () => {
+    renderIsland({ pageContext: SALES });
+    expect((screen.getByRole('combobox') as HTMLInputElement).placeholder).toBe('جست‌وجو در فروش…');
+  });
+
+  it('steps aside while the island is open, and when there is no context', () => {
+    renderIsland({ pageContext: SALES });
+    fireEvent.keyDown(document.body, { key: '/' });
+    expect(screen.queryByTestId('island-page-strip')).toBeNull();
+    cleanup();
+    renderIsland();
+    expect(screen.queryByTestId('island-page-strip')).toBeNull();
+  });
+
+  it('keeps persistent tabs in the surface at desktop width and marks the anchor rail-less', () => {
+    renderIsland({ mobileTabs: <nav aria-label="بخش‌های اصلی" />, tabsPersistent: true, noRail: true });
+    const anchor = screen.getByTestId('beris-island-anchor');
+    expect(anchor.className).toContain('island-anchor-no-rail');
+    expect(within(anchor).getByRole('navigation', { name: 'بخش‌های اصلی' })).toBeTruthy();
+    expect(anchor.querySelector('.island-tabs-persistent')).toBeTruthy();
+  });
+});
