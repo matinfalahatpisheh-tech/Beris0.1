@@ -1213,6 +1213,8 @@ export function OsShellLayout({
           roleId={activeRoleId}
           navPermissions={navPermissions}
           enabledModules={ctx.enabledModules}
+          allowedPillars={hasProvider ? ctx.activeWorkspaceDef?.allowedPillars : undefined}
+          teamShape={ctx.teamShape}
           activePillar={activePillar}
           activeSubTarget={activeSubTarget}
           authToken={authToken}
