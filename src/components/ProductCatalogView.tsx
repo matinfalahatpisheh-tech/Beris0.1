@@ -79,22 +79,24 @@ export function ProductCatalogView({
 
   // One click, one change: more clicks are ignored while a save is running, and a refusal is shown.
   const { run, isBusy } = useAsyncAction();
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{ id: string; message: string } | null>(null);
   const runShown = async (id: string, task: () => Promise<void>, failMessage: string) => {
     setActionError(null);
     try {
       await run(id, task);
     } catch (err) {
-      setActionError(err instanceof Error && err.message ? err.message : failMessage);
+      setActionError({ id, message: err instanceof Error && err.message ? err.message : failMessage });
     }
   };
   const adjustOnce = (productId: string, mode: 'in' | 'out', reason: string) =>
     runShown(`stock:${productId}`, () => onAdjustStock(productId, mode, 1, reason), 'تغییر موجودی انجام نشد.');
-  const actionErrorNote = actionError ? (
-    <p role="alert" className="text-xs text-[var(--status-danger)]">
-      {actionError}
-    </p>
-  ) : null;
+  // Shown beside what was pressed: the stock buttons, or the suppliers card further down.
+  const actionErrorNote = (place: 'stock' | 'supplier') =>
+    actionError && actionError.id.startsWith('stock:') === (place === 'stock') ? (
+      <p role="alert" className="text-xs text-[var(--status-danger)]">
+        {actionError.message}
+      </p>
+    ) : null;
 
   useEffect(() => {
     if (initialSelectedProductId) {
@@ -277,7 +279,7 @@ export function ProductCatalogView({
           </div>
         </div>
 
-        {actionErrorNote}
+        {actionErrorNote('stock')}
 
         {/* Hero Identity Card */}
         <div className="soft-card p-5 flex flex-col md:flex-row gap-5 items-start">
@@ -682,13 +684,15 @@ export function ProductCatalogView({
             </p>
           </div>
 
+          {actionErrorNote('supplier')}
+
           {suppliers.length > 0 && (
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!linkSupplierId) return;
                 setLinkBusy(true);
-                try {
+                await runShown('link', async () => {
                   const tom = parseInt(linkPriceToman || '0', 10) || rialToToman(selectedProduct.costPriceRial);
                   await onSaveSupplierLink(selectedProduct.id, {
                     supplierId: linkSupplierId,
@@ -700,9 +704,8 @@ export function ProductCatalogView({
                     lastQuotedDateIso: todayIsoDate(),
                   });
                   setLinkPriceToman('');
-                } finally {
-                  setLinkBusy(false);
-                }
+                }, 'تأمین‌کننده ثبت نشد.');
+                setLinkBusy(false);
               }}
               className="p-3 rounded-2xl bg-[var(--bg-canvas)] grid grid-cols-1 sm:grid-cols-6 gap-2 items-end"
             >
@@ -943,7 +946,7 @@ export function ProductCatalogView({
         </div>
       )}
 
-      {actionErrorNote}
+      {actionErrorNote('stock')}
 
       {/* Search + Category Filters + Grid/Table Switch */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">

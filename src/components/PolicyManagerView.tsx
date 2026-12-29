@@ -37,6 +37,7 @@ export function PolicyManagerView({
   const [text, setText] = useState(initialPrompt ?? '');
   const [applying, setApplying] = useState(false);
   const [appliedMsg, setAppliedMsg] = useState<string | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialPrompt && initialPrompt.trim()) {
@@ -63,10 +64,13 @@ export function PolicyManagerView({
     if (!parsedPreview) return;
     setApplying(true);
     setAppliedMsg(null);
+    setApplyError(null);
     try {
       await onSavePolicy(parsedPreview.userId, parsedPreview.patch);
       setAppliedMsg(parsedPreview.summaryFa);
       setText('');
+    } catch (err) {
+      setApplyError(err instanceof Error && err.message ? err.message : 'سیاست اعمال نشد. دوباره تلاش کنید.');
     } finally {
       setApplying(false);
     }
@@ -102,6 +106,7 @@ export function PolicyManagerView({
             onChange={(e) => {
               setText(e.target.value);
               setAppliedMsg(null);
+              setApplyError(null);
             }}
             placeholder="مثال: آقای رضایی فقط انبار مرکزی تا سقف ۵۰ میلیون در شیفت صبح"
             className="w-full p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm focus:outline-none focus:border-[var(--brand-primary)] leading-relaxed"
@@ -193,6 +198,12 @@ export function PolicyManagerView({
               </button>
             </div>
           </div>
+        )}
+
+        {applyError && (
+          <p role="alert" className="text-xs text-[var(--status-danger)]">
+            {applyError}
+          </p>
         )}
 
         {appliedMsg && (

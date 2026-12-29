@@ -54,6 +54,7 @@ export function AccountantView({
   const [shareLabel, setShareLabel] = useState('لینک گزارش حسابدار رسمی');
   const [shareDays, setShareDays] = useState(30);
   const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
   const { run: runOnce } = useAsyncAction();
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -71,6 +72,7 @@ export function AccountantView({
   const handleCreateShare = async () => {
     if (!token || shareBusy) return;
     setShareBusy(true);
+    setShareError(null);
     try {
       const body = { label: shareLabel, expiresInDays: shareDays };
       const d = await runOnce(`share:${JSON.stringify(body)}`, (idempotencyKey) =>
@@ -86,8 +88,8 @@ export function AccountantView({
         const created = d.share;
         setShares((prev) => [created, ...prev]);
       }
-    } catch {
-      /* the list simply does not change; the user can retry */
+    } catch (err) {
+      setShareError(err instanceof Error && err.message ? err.message : 'لینک ساخته نشد. دوباره تلاش کنید.');
     } finally {
       setShareBusy(false);
     }
@@ -95,11 +97,13 @@ export function AccountantView({
 
   const handleRevokeShare = async (id: string) => {
     if (!token) return;
+    setShareError(null);
     try {
       await mutateApiJson({ url: `/api/accountant/shares/${id}`, method: 'DELETE', token });
       setShares((prev) => prev.map((s) => (s.id === id ? { ...s, revoked: true } : s)));
-    } catch {
-      /* revoke failed; link stays active in the list */
+    } catch (err) {
+      const reason = err instanceof Error && err.message ? err.message : 'دوباره تلاش کنید.';
+      setShareError(`دسترسی لغو نشد و لینک هنوز باز است. ${reason}`);
     }
   };
 
@@ -779,6 +783,12 @@ export function AccountantView({
               <span>{shareBusy ? 'در حال ساخت…' : 'ساخت لینک گزارش'}</span>
             </button>
           </div>
+
+          {shareError && (
+            <p role="alert" className="text-xs text-[var(--status-danger)]">
+              {shareError}
+            </p>
+          )}
 
           <div className="space-y-2 pt-2 border-t border-[var(--border-hairline)]">
             {shares.length === 0 ? (

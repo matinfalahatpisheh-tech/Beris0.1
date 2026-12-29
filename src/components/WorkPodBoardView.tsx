@@ -100,6 +100,25 @@ export function WorkPodBoardView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmItem, setConfirmItem] = useState<PodHandoffItem | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [podError, setPodError] = useState<string | null>(null);
+
+  /** Runs one step in a room; a refusal is shown in the room and what was typed stays. */
+  const runInPod = async (id: string, task: () => Promise<void>) => {
+    setBusyId(id);
+    setPodError(null);
+    try {
+      await task();
+    } catch (err) {
+      setPodError(err instanceof Error && err.message ? err.message : 'انجام نشد. دوباره تلاش کنید.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+  const podErrorNote = podError ? (
+    <p role="alert" className="text-xs text-[var(--status-danger)]">
+      {podError}
+    </p>
+  ) : null;
 
   const activePod: WorkPod | null = pods.find((p) => p.id === selectedPodId) ?? pods[0] ?? null;
   // Liquidity is only shown inside the confirm sheet, so compute it only while one is open.
@@ -338,13 +357,18 @@ export function WorkPodBoardView({
           </div>
           <button
             type="button"
-            onClick={() => setNewPodSheetOpen(true)}
+            onClick={() => {
+              setPodError(null);
+              setNewPodSheetOpen(true);
+            }}
             className="min-h-[40px] px-4 rounded-full bg-[var(--bg-surface-muted)] hover:bg-[var(--brand-primary-soft)] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>غرفه جدید</span>
           </button>
         </div>
+
+        {!newPodSheetOpen && podErrorNote}
 
         {pods.length > 0 && (
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -424,19 +448,16 @@ export function WorkPodBoardView({
                           <button
                             type="button"
                             disabled={busyId === `draft_${item.id}`}
-                            onClick={async () => {
-                              setBusyId(`draft_${item.id}`);
-                              try {
-                                await onCreateHandoff(activePod.id, {
+                            onClick={() =>
+                              void runInPod(`draft_${item.id}`, () =>
+                                onCreateHandoff(activePod.id, {
                                   kind: 'warehouse_receipt',
                                   titleFa: `پیش‌نویس رسید انبار: ${item.titleFa}`,
                                   assignedToUserId: item.assignedToUserId,
                                   amountRial: item.amountRial,
-                                });
-                              } finally {
-                                setBusyId(null);
-                              }
-                            }}
+                                })
+                              )
+                            }
                             className="min-h-[40px] px-3.5 rounded-full bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-xs font-semibold cursor-pointer"
                           >
                             پیش‌نویس رسید انبار
@@ -446,17 +467,12 @@ export function WorkPodBoardView({
                           <button
                             type="button"
                             disabled={busyId === item.id}
-                            onClick={async () => {
+                            onClick={() => {
                               if (isFinalStep) {
                                 setConfirmItem(item);
                                 return;
                               }
-                              setBusyId(item.id);
-                              try {
-                                await onTransitionHandoff(item.id, stageInfo.next!);
-                              } finally {
-                                setBusyId(null);
-                              }
+                              void runInPod(item.id, () => onTransitionHandoff(item.id, stageInfo.next!));
                             }}
                             className="min-h-[40px] px-4 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                           >
@@ -481,13 +497,10 @@ export function WorkPodBoardView({
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (noteInput.trim().length < 2) return;
-                setBusyId('note');
-                try {
+                await runInPod('note', async () => {
                   await onAddPodNote(activePod.id, noteInput.trim());
                   setNoteInput('');
-                } finally {
-                  setBusyId(null);
-                }
+                });
               }}
               className="pt-3 border-t border-[var(--border-hairline)] flex items-center gap-2"
             >
@@ -520,9 +533,8 @@ export function WorkPodBoardView({
           <button
             type="button"
             disabled={busyId === 'create_pod' || newPodName.trim().length < 2}
-            onClick={async () => {
-              setBusyId('create_pod');
-              try {
+            onClick={() =>
+              void runInPod('create_pod', async () => {
                 await onCreatePod({
                   nameFa: newPodName.trim(),
                   memberUserIds: Array.from(new Set([memberA, memberB].filter(Boolean))),
@@ -531,10 +543,8 @@ export function WorkPodBoardView({
                 });
                 setNewPodName('');
                 setNewPodSheetOpen(false);
-              } finally {
-                setBusyId(null);
-              }
-            }}
+              })
+            }
             className="w-full min-h-[46px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer"
           >
             ساخت غرفه
@@ -542,6 +552,7 @@ export function WorkPodBoardView({
         }
       >
         <div className="space-y-3 text-xs">
+          {podErrorNote}
           <label className="block space-y-1">
             <span className="text-[var(--text-secondary)]">نام غرفه</span>
             <input
@@ -601,17 +612,11 @@ export function WorkPodBoardView({
               </button>
               <button
                 type="button"
-                onClick={async () => {
+                onClick={() => {
                   const target = confirmItem;
                   const next = STAGE_META[target.stage].next;
                   setConfirmItem(null);
-                  if (!next) return;
-                  setBusyId(target.id);
-                  try {
-                    await onTransitionHandoff(target.id, next);
-                  } finally {
-                    setBusyId(null);
-                  }
+                  if (next) void runInPod(target.id, () => onTransitionHandoff(target.id, next));
                 }}
                 className="flex-1 min-h-[46px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
               >
