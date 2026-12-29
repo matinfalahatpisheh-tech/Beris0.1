@@ -114,7 +114,7 @@ describe('UiModeSetting', () => {
       </Providers>
     );
 
-    expect(screen.queryByRole('radiogroup', { name: 'پیش‌فرض کسب‌وکار' })).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: 'نمای پیش‌فرض همکاران' })).toBeNull();
     const mine = screen.getByRole('radiogroup', { name: 'حالت من' });
     expect(within(mine).getByRole('radio', { name: 'حرفه‌ای' }).getAttribute('aria-checked')).toBe('true');
 
@@ -134,7 +134,7 @@ describe('UiModeSetting', () => {
       </Providers>
     );
 
-    const business = screen.getByRole('radiogroup', { name: 'پیش‌فرض کسب‌وکار' });
+    const business = screen.getByRole('radiogroup', { name: 'نمای پیش‌فرض همکاران' });
     fireEvent.click(within(business).getByRole('radio', { name: 'ساده' }));
 
     expect(onSetBusinessDefault).toHaveBeenCalledWith('simple');

@@ -75,7 +75,7 @@ export function UiModeSetting({ canSetBusinessDefault, businessDefault, onSetBus
   const { t } = useI18n();
   const { uiMode, setUiMode } = useWorkspaceContext();
   const myLabel = t('حالت من', 'My view');
-  const businessLabel = t('پیش‌فرض کسب‌وکار', 'Business default');
+  const businessLabel = t('نمای پیش‌فرض همکاران', 'Default view for colleagues');
 
   return (
     <>
@@ -98,8 +98,8 @@ export function UiModeSetting({ canSetBusinessDefault, businessDefault, onSetBus
             <div className="text-sm font-medium">{businessLabel}</div>
             <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
               {t(
-                'برای همکارانی که هنوز خودشان انتخاب نکرده‌اند.',
-                'For colleagues who have not chosen for themselves yet.'
+                'همکاری که هنوز خودش انتخاب نکرده، برنامه را با این نما می‌بیند. روی صفحهٔ خود شما، حسابداری و دسترسی‌ها اثری ندارد.',
+                'A colleague who has not chosen yet sees the app in this view. It does not change your own screen, the books or anyone\'s access.'
               )}
             </div>
           </div>
