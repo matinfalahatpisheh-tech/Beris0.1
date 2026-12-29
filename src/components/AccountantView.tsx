@@ -570,7 +570,7 @@ export function AccountantView({
             <tfoot>
               <tr className="border-t-2 border-[var(--border-hairline)] font-bold">
                 <td colSpan={2} className="py-3">
-                  جمع کل تراز آزمایشی (تراز کامل ✓)
+                  جمع کل تراز آزمایشی ({sumDebit === sumCredit ? 'تراز کامل ✓' : 'تراز نیست'})
                 </td>
                 <td className="py-3 text-end text-[var(--brand-primary)]">{formatToman(sumDebit)}</td>
                 <td className="py-3 text-end text-[var(--brand-primary)]">{formatToman(sumCredit)}</td>
