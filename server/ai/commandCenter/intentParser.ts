@@ -231,7 +231,9 @@ function matchWarehouse(clean: string, ctx: ResolvedBusinessContext) {
 function detectPriority(clean: string): 'critical' | 'high' | 'medium' | 'low' {
   if (clean.includes('فوری') || clean.includes('بحرانی') || clean.includes('اورژانسی') || clean.includes('urgent')) return 'critical';
   if (clean.includes('مهم') || clean.includes('بالا') || clean.includes('high')) return 'high';
-  if (clean.includes('عادی') || clean.includes('کم') || clean.includes('low')) return 'low';
+  // «کم» as a word of its own: not inside «کمک» or «کمیسیون», and not the «کم» of «کم‌موجود».
+  const saysLow = /(?<!\p{L})کم(?!\p{L})(?!\s+موجود)/u.test(clean);
+  if (clean.includes('عادی') || saysLow || clean.includes('low')) return 'low';
   return 'medium';
 }
 

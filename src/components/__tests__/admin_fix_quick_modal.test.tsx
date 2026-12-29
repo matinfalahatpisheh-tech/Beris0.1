@@ -49,6 +49,12 @@ describe('QuickActionModal state handling', () => {
     expect(submit.disabled).toBe(true);
   });
 
+  it('shows profit and margin as unknown while a line has no product', () => {
+    render(<QuickActionModal modalType="sale" parties={[party('p1', 'اول')]} products={[]} {...handlers} />);
+    expect(screen.getByText('سود ناخالص برآوردی').nextElementSibling?.textContent).toBe('نامشخص');
+    expect(screen.getByText('حاشیه سود (قبل ← بعد)').nextElementSibling?.textContent).toBe('نامشخص');
+  });
+
   it('starts the check form without a fake serial or bank', () => {
     render(<QuickActionModal modalType="check" parties={[party('p1', 'اول')]} products={[]} {...handlers} />);
     const inputs = screen.getAllByRole('textbox') as HTMLInputElement[];

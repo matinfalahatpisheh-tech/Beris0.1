@@ -1896,7 +1896,8 @@ export function performThreeWayMatch(
   const seenSignatures = new Map<string, InvoiceRecord>();
 
   for (const inv of invoices) {
-    if (inv.status === 'reversed') continue;
+    // A converted quote or order is closed: the invoice made from it carries the same figures.
+    if (inv.status === 'reversed' || inv.status === 'converted') continue;
     const sig = `${inv.type}:${inv.partyId}:${inv.issueDateIso}:${inv.grandTotalRial}`;
     const prior = seenSignatures.get(sig);
     if (prior) {
@@ -1938,10 +1939,11 @@ export interface InvoiceImpactSimulation {
   subtotalRial: number;
   discountRial: number;
   grandTotalRial: number;
-  estimatedCostRial: number;
-  grossProfitRial: number;
-  grossMarginPct: number;
-  marginBeforeDiscountPct: number;
+  /** `null` in this and the next three: a line has no known product, so its cost is not known either. */
+  estimatedCostRial: number | null;
+  grossProfitRial: number | null;
+  grossMarginPct: number | null;
+  marginBeforeDiscountPct: number | null;
   liquidDeltaNowRial: number;
   deferredReceivableRial: number;
   projectedLiquidAfterRial: number;
@@ -1976,28 +1978,29 @@ export function simulateInvoiceImpact(params: {
 
   const prodMap = new Map(products.map((p) => [p.id, p]));
   let subtotalRial = 0;
-  let estimatedCostRial = 0;
+  let estimatedCostRial: number | null = 0;
 
   for (const l of lines) {
     const qty = Math.max(0, Math.trunc(l.qty));
     const unitPrice = Math.max(0, Math.trunc(l.unitPriceRial));
     subtotalRial += qty * unitPrice;
     const prod = l.productId ? prodMap.get(l.productId) : undefined;
-    estimatedCostRial += qty * (prod ? (prod.kind === 'service' ? 0 : Math.max(0, prod.costPriceRial)) : Math.round(unitPrice * 0.78));
+    if (!prod) estimatedCostRial = null;
+    else if (estimatedCostRial !== null) estimatedCostRial += qty * (prod.kind === 'service' ? 0 : Math.max(0, prod.costPriceRial));
   }
 
   const safeDiscount = Math.min(subtotalRial, Math.max(0, Math.trunc(discountRial)));
   const grandTotalRial = Math.max(0, subtotalRial - safeDiscount);
-  const grossProfitRial = type === 'purchase' ? 0 : grandTotalRial - estimatedCostRial;
-  const profitBeforeDiscount = type === 'purchase' ? 0 : subtotalRial - estimatedCostRial;
-  const marginBeforeDiscountPct =
-    type === 'purchase' || subtotalRial <= 0
-      ? 0
-      : Math.round((profitBeforeDiscount / subtotalRial) * 1000) / 10;
-  const grossMarginPct =
-    type === 'purchase' || grandTotalRial <= 0
-      ? 0
-      : Math.round((grossProfitRial / grandTotalRial) * 1000) / 10;
+  const profitOn = (revenueRial: number): number | null =>
+    type === 'purchase' ? 0 : estimatedCostRial === null ? null : revenueRial - estimatedCostRial;
+  const marginOn = (revenueRial: number): number | null => {
+    const profitRial = profitOn(revenueRial);
+    if (profitRial === null) return null;
+    return type === 'purchase' || revenueRial <= 0 ? 0 : Math.round((profitRial / revenueRial) * 1000) / 10;
+  };
+  const grossProfitRial = profitOn(grandTotalRial);
+  const marginBeforeDiscountPct = marginOn(subtotalRial);
+  const grossMarginPct = marginOn(grandTotalRial);
 
   const isImmediate = paymentMode === 'cash' || paymentMode === 'bank';
   const sign = type === 'purchase' ? -1 : 1;
@@ -2005,10 +2008,10 @@ export function simulateInvoiceImpact(params: {
   const deferredReceivableRial = isImmediate ? 0 : sign * grandTotalRial;
   const projectedLiquidAfterRial = currentLiquidRial + liquidDeltaNowRial;
 
-  const marginWarning = type === 'sale' && grossMarginPct < minHealthyMarginPct;
+  const marginWarning = type === 'sale' && grossMarginPct !== null && grossMarginPct < minHealthyMarginPct;
   let alternativeSuggestionFa: string | undefined;
 
-  if (type === 'sale' && safeDiscount > 0 && marginWarning) {
+  if (type === 'sale' && safeDiscount > 0 && marginWarning && estimatedCostRial !== null) {
     const minPriceForTarget =
       minHealthyMarginPct < 100
         ? Math.ceil(estimatedCostRial / (1 - minHealthyMarginPct / 100))

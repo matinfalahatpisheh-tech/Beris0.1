@@ -338,7 +338,7 @@ describe('Multi-warehouse stock map, inventory analytics, and Digital Twin simul
       },
     ];
 
-    const stockMap = computeWarehouseStockMap(products, warehouses, movements);
+    const stockMap = computeWarehouseStockMap([{ ...products[0], stockQty: 20 }, products[1]], warehouses, movements);
     expect(stockMap.p1.wh_1).toBe(12);
     expect(stockMap.p1.wh_2).toBe(8);
 

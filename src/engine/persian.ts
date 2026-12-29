@@ -152,13 +152,23 @@ function parseSmallWordOrDigit(token: string): number | null {
   return null;
 }
 
+const NUMBER_WORD = `(?:\\d+(?:\\.\\d+)?|${Object.keys(WORD_NUMBERS).sort((a, b) => b.length - a.length).join('|')})`;
+/** "یک و نیم میلیون", "بیست و دو و نیم میلیون": a number before the half, unlike a plain "نیم میلیون". */
+const AND_HALF_MILLION_RE = new RegExp(`(?:^|\\s)(${NUMBER_WORD}(?:\\s+و\\s+${NUMBER_WORD})*)\\s+و\\s+(?:نیم|نصف)\\s+میلیون`);
+
 /**
  * Parses Iranian conversational Toman amounts such as:
- * "نیم میلیون", "دو میلیون و پانصد", "۵۰۰ هزار تومان", "1500000"
+ * "نیم میلیون", "یک و نیم میلیون", "دو میلیون و پانصد", "۵۰۰ هزار تومان", "1500000"
  */
 export function parsePersianSpokenAmountToman(input: string): number | null {
   const clean = normalizePersianText(input);
   if (!clean) return null;
+
+  const andHalf = clean.match(AND_HALF_MILLION_RE);
+  if (andHalf) {
+    const millions = andHalf[1].split(/\s+و\s+/).reduce((sum, part) => sum + (parseSmallWordOrDigit(part) ?? 0), 0);
+    return Math.round((millions + 0.5) * 1_000_000);
+  }
 
   // Handle "نیم میلیون" / "نصف میلیون"
   if (/(نیم|نصف)\s+میلیون/.test(clean)) {

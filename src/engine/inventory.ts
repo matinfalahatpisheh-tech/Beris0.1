@@ -192,10 +192,17 @@ export function traceBatchRecallImpact(
   };
 }
 
+/**
+ * Stock of each product per warehouse. As on the server (`warehouseStockQty`), a quantity no movement
+ * explains, such as opening stock, belongs to the default warehouse.
+ * Pass `seesAllWarehouses: false` for a viewer who is sent the movements of some warehouses only:
+ * what is missing then may lie in a warehouse they cannot see, so it is not credited to any.
+ */
 export function computeWarehouseStockMap(
   products: Product[],
   warehouses: Warehouse[],
-  movements: InventoryMovement[]
+  movements: InventoryMovement[],
+  seesAllWarehouses = true
 ): Record<string, Record<string, number>> {
   const map: Record<string, Record<string, number>> = {};
   const defaultWhId = warehouses.find((w) => w.isDefault)?.id ?? warehouses[0]?.id ?? 'wh_default';
@@ -217,6 +224,13 @@ export function computeWarehouseStockMap(
   for (const m of movements) {
     if (!map[m.productId]) map[m.productId] = {};
     map[m.productId][m.warehouseId] = (map[m.productId][m.warehouseId] ?? 0) + m.qtyDelta;
+  }
+
+  if (seesAllWarehouses) {
+    for (const p of products) {
+      const explained = Object.values(map[p.id]).reduce((sum, qty) => sum + qty, 0);
+      map[p.id][defaultWhId] = (map[p.id][defaultWhId] ?? 0) + p.stockQty - explained;
+    }
   }
 
   return map;

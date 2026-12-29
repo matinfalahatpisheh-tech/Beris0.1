@@ -43,7 +43,8 @@ function legacyIsWithinShiftWindow(shift: ShiftWindow, nowDate: Date = new Date(
     }
     return currentMin >= startMin || currentMin <= endMin;
   } catch {
-    return true;
+    // The original answered true here; a shift that cannot be checked is now closed.
+    return false;
   }
 }
 
@@ -75,10 +76,15 @@ describe('perf refactor: isWithinShiftWindow with cached formatters', () => {
     expect(trueCount).toBeLessThan(checked);
   }, 30_000);
 
-  it('still fails open for an invalid timezone on repeated calls', () => {
+  it('fails closed for an invalid timezone on repeated calls', () => {
     const shift = { startTime: '08:00', endTime: '09:00', daysOfWeek: [], timezone: 'Invalid/Zone' } as unknown as ShiftWindow;
-    expect(isWithinShiftWindow(shift, new Date())).toBe(true);
-    expect(isWithinShiftWindow(shift, new Date())).toBe(true);
+    expect(isWithinShiftWindow(shift, new Date())).toBe(false);
+    expect(isWithinShiftWindow(shift, new Date())).toBe(false);
+  });
+
+  it('fails closed for a stored shift without working days', () => {
+    const shift = { startTime: '00:00', endTime: '23:59', timezone: 'Asia/Tehran' } as unknown as ShiftWindow;
+    expect(isWithinShiftWindow(shift, new Date())).toBe(false);
   });
 });
 

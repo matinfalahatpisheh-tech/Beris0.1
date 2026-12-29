@@ -162,7 +162,8 @@ export function ProductCatalogView({
     const stockMap = computeWarehouseStockMap(
       [selectedProduct],
       workspace.warehouses,
-      workspace.inventoryMovements
+      workspace.inventoryMovements,
+      (workspace.authContext?.scopes.warehouseScope ?? 'all') === 'all'
     );
     const productSuppliers = (workspace.productSuppliers ?? []).filter(
       (ps) => ps.productId === selectedProduct.id

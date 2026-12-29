@@ -108,9 +108,10 @@ export function WarehouseAndMedicalView({
   const [ctrTermsDays, setCtrTermsDays] = useState(30);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
+  const seesAllWarehouses = (workspace.authContext?.scopes.warehouseScope ?? 'all') === 'all';
   const stockMap = useMemo(
-    () => computeWarehouseStockMap(workspace.products, workspace.warehouses, workspace.inventoryMovements),
-    [workspace.products, workspace.warehouses, workspace.inventoryMovements]
+    () => computeWarehouseStockMap(workspace.products, workspace.warehouses, workspace.inventoryMovements, seesAllWarehouses),
+    [workspace.products, workspace.warehouses, workspace.inventoryMovements, seesAllWarehouses]
   );
   const expiring = useMemo(
     () => findExpiringBatches(workspace.batches, workspace.products, workspace.warehouses, today, 60),

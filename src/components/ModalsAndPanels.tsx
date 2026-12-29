@@ -1140,14 +1140,16 @@ export function QuickActionModal({
                             <>
                               <div>
                                 <div className="text-[var(--text-secondary)]">سود ناخالص برآوردی</div>
-                                <div className={impactSim.marginWarning ? 'font-bold text-[var(--status-warning)]' : 'font-bold text-[var(--status-success)]'}>
-                                  {formatToman(impactSim.grossProfitRial)}
+                                <div className={impactSim.grossProfitRial === null ? 'font-bold text-[var(--text-secondary)]' : impactSim.marginWarning ? 'font-bold text-[var(--status-warning)]' : 'font-bold text-[var(--status-success)]'}>
+                                  {impactSim.grossProfitRial === null ? 'نامشخص' : formatToman(impactSim.grossProfitRial)}
                                 </div>
                               </div>
                               <div>
                                 <div className="text-[var(--text-secondary)]">حاشیه سود (قبل ← بعد)</div>
                                 <div className={impactSim.marginWarning ? 'font-bold text-[var(--status-warning)]' : 'font-bold text-[var(--text-primary)]'}>
-                                  {toPersianDigits(impactSim.marginBeforeDiscountPct)}٪ ← {toPersianDigits(impactSim.grossMarginPct)}٪
+                                  {impactSim.marginBeforeDiscountPct === null || impactSim.grossMarginPct === null
+                                    ? 'نامشخص'
+                                    : `${toPersianDigits(impactSim.marginBeforeDiscountPct)}٪ ← ${toPersianDigits(impactSim.grossMarginPct)}٪`}
                                 </div>
                               </div>
                             </>

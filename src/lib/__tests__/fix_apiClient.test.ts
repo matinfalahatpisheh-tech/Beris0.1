@@ -69,13 +69,21 @@ describe('offline queue replay failure handling', () => {
     expect(getSyncConflicts(scope)).toHaveLength(0);
   });
 
-  it('keeps the queue intact on 401 (session expired) instead of discarding work', async () => {
+  it('pauses on 401 (session expired) without using up an attempt, however often it happens', async () => {
     const item = enqueue('auth');
-    vi.stubGlobal('fetch', vi.fn(async () => response({ error: 'unauthorized' }, 401)));
+    const later = enqueue('later');
+    const fetchMock = vi.fn(async () => response({ error: 'unauthorized' }, 401));
+    vi.stubGlobal('fetch', fetchMock);
 
-    await flushOfflineMutationQueue({ token: 't', scope });
+    for (let i = 0; i < MAX_OFFLINE_REPLAY_RETRIES + 1; i++) {
+      await flushOfflineMutationQueue({ token: 't', scope });
+    }
 
-    expect(getOfflineQueue(scope)).toMatchObject([{ id: item.id, retries: 1 }]);
+    expect(fetchMock).toHaveBeenCalledTimes(MAX_OFFLINE_REPLAY_RETRIES + 1);
+    expect(getOfflineQueue(scope).map((q) => [q.id, q.retries])).toEqual([
+      [item.id, 0],
+      [later.id, 0],
+    ]);
     expect(getSyncConflicts(scope)).toHaveLength(0);
   });
 

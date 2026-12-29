@@ -274,8 +274,11 @@ export async function flushOfflineMutationQueue({
         );
         const remaining = clearOfflineQueueItem(item.id, scope);
         onConflictItem?.(conflicts, remaining.length);
+      } else if (res.status === 401) {
+        // The session ended, not the change: keep the queue as it is until the person signs in again.
+        break;
       } else {
-        // Transient failure (5xx/408/429/401): keep order by stopping here.
+        // Transient failure (5xx/408/429): keep order by stopping here.
         const updated = incrementOfflineRetry(item.id, scope).find((q) => q.id === item.id);
         if ((updated?.retries ?? 0) >= MAX_OFFLINE_REPLAY_RETRIES) {
           const errorMessage = await readReplayErrorMessage(

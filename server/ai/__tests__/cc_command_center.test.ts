@@ -195,5 +195,15 @@ describe('intent parser', () => {
     expect(parseCommandDeterministic('لیست منتظر تایید', ctx).searchSubKind).toBe('pending_approvals');
     expect(parseCommandDeterministic('فاکتورهای تأیید شده را نشان بده', ctx).searchSubKind).not.toBe('pending_approvals');
   });
+
+  it('reads low priority from the word «کم», not from words that contain it or from low stock', () => {
+    const { ctx } = resolveBusinessContext(setup(), owner);
+    const priority = (text: string) => parseCommandDeterministic(text, ctx).entities.priority;
+    expect(priority('وظیفه کمک به انبار تا فردا بساز')).toBe('medium');
+    expect(priority('وظیفه محاسبه کمیسیون فروش بساز')).toBe('medium');
+    expect(priority('وظیفه سفارش کالاهای کم‌موجود بساز')).toBe('medium');
+    expect(priority('وظیفه مرتب کردن بایگانی با اولویت کم بساز')).toBe('low');
+    expect(priority('وظیفه کم‌اهمیت مرتب کردن بایگانی بساز')).toBe('low');
+  });
 });
 
