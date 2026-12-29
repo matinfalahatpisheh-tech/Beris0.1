@@ -22,6 +22,7 @@ import {
   UserPlus,
   Users,
   Wallet,
+  Wrench,
 } from 'lucide-react';
 import { buildEffectivePermissionContext, type EffectivePermissionContext } from '../engine/authorization.ts';
 import type { TeamShape } from '../engine/experience.ts';
@@ -675,7 +676,7 @@ export function canAccessNavItem(
   enabledModules: readonly ShellFeature[] = []
 ): boolean {
   if (item.visibility !== 'visible') return false;
-  if (item.needsGoods && enabledModules.includes('without_goods')) return false;
+  if (item.needsGoods && enabledModules.includes('without_goods') && !enabledModules.includes('services')) return false;
   if (item.hiddenForRoles?.includes(role)) return false;
   if (item.requiredPermission && !permissions.has(item.requiredPermission)) return false;
   if (item.requiredFeature) {
@@ -694,14 +695,27 @@ export function canAccessNavItem(
   return true;
 }
 
+/** A business that keeps no goods has only services in its catalogue, and the menu says so. */
+const SERVICES_ONLY_CATALOGUE = {
+  labelFa: 'خدمات',
+  labelEn: 'Services',
+  descriptionFa: 'فهرست خدمت‌ها و نرخ هر کدام',
+  descriptionEn: 'The services you sell and their rates',
+  icon: Wrench,
+} as const;
+
+function namedForFeatures(item: NavigationItem, features: readonly ShellFeature[]): NavigationItem {
+  return item.needsGoods && features.includes('without_goods') ? { ...item, ...SERVICES_ONLY_CATALOGUE } : item;
+}
+
 export function getVisibleNavigationItems(
   role: RoleId,
   enabledModules: readonly ShellFeature[] = []
 ): NavigationItem[] {
   const permissions = getPermissionsForRole(role);
-  return NAVIGATION_REGISTRY.filter((item) =>
-    canAccessNavItem(item, role, permissions, enabledModules)
-  ).sort((a, b) => a.order - b.order);
+  return NAVIGATION_REGISTRY.filter((item) => canAccessNavItem(item, role, permissions, enabledModules))
+    .map((item) => namedForFeatures(item, enabledModules))
+    .sort((a, b) => a.order - b.order);
 }
 
 export function getVisibleNavigationGroups(
@@ -735,7 +749,9 @@ export function getVisibleNavigationGroupsForContext(
   const items = NAVIGATION_REGISTRY.filter((item) => {
     if (pillarAllowSet && !pillarAllowSet.has(item.pillar)) return false;
     return canAccessNavItem(item, role, permissions, enabledModules);
-  }).sort((a, b) => a.order - b.order);
+  })
+    .map((item) => namedForFeatures(item, enabledModules))
+    .sort((a, b) => a.order - b.order);
 
   return NAVIGATION_GROUP_META.map((meta) => ({
     ...meta,

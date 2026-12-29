@@ -24,6 +24,27 @@ describe('a business that does not keep goods', () => {
   });
 });
 
+describe('a business that sells services and keeps no goods', () => {
+  const find = (groups: ReturnType<typeof getVisibleNavigationGroups>) =>
+    groups.flatMap((group) => group.items).find((item) => item.id === 'biz_inventory');
+
+  it('keeps the catalogue in its menus, named for what it holds', () => {
+    const item = find(getVisibleNavigationGroups('admin', ['services', 'without_goods']));
+    expect(item?.labelFa).toBe('خدمات');
+    expect(item?.labelEn).toBe('Services');
+    expect(item?.descriptionFa).not.toContain('انبار');
+  });
+
+  it('is named the same way through the server-verified resolver', () => {
+    const permissions = getPermissionsForRole('admin');
+    expect(find(getVisibleNavigationGroupsForContext('admin', permissions, ['services', 'without_goods']))?.labelFa).toBe('خدمات');
+  });
+
+  it('leaves the name alone for a business that keeps goods as well', () => {
+    expect(find(getVisibleNavigationGroups('admin', ['services']))?.labelFa).toBe('کالا و انبار');
+  });
+});
+
 describe('shellFeaturesFor', () => {
   it('passes the modules of a business from before trades existed unchanged', () => {
     expect(shellFeaturesFor({ enabledModules: ['hr_payroll'] })).toEqual(['hr_payroll']);

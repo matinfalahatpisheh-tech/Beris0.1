@@ -64,6 +64,7 @@ import type {
   UserRole,
 } from './engine/types.ts';
 import { shellFeaturesFor } from './engine/trades.ts';
+import { ServicesView } from './components/catalogue/ServicesView.tsx';
 import type { WorkNotification } from './types/workCenter.ts';
 import { buildI18nValue, I18nContext } from './i18n/index.tsx';
 import {
@@ -1389,6 +1390,27 @@ export default function App() {
   const grantedPermissionList = workspace?.authContext?.permissions ?? EMPTY_PERMISSIONS;
   const grantedPermissions = useMemo(() => new Set<string>(grantedPermissionList), [grantedPermissionList]);
 
+  // The catalogue holds goods and, for a business that sells work, services. The stock screens only
+  // ever see the goods; services have their own plain list.
+  const servicesOn = enabledModules.includes('services');
+  const goodsOn = !tradeWithoutGoods;
+  const [catalogueTab, setCatalogueTab] = useState<'goods' | 'services'>('goods');
+  const workspaceProducts = workspace?.products;
+  const serviceItems = useMemo(
+    () => (workspaceProducts ?? []).filter((item) => item.kind === 'service'),
+    [workspaceProducts]
+  );
+  const goodsWorkspace = useMemo(
+    () =>
+      workspace && serviceItems.length > 0
+        ? { ...workspace, products: workspace.products.filter((item) => item.kind !== 'service') }
+        : workspace,
+    [workspace, serviceItems]
+  );
+  const showServices = servicesOn && (!goodsOn || catalogueTab === 'services');
+  const canEditCatalogue =
+    grantedPermissions.has('inventory.movement.create') || grantedPermissions.has('procurement.purchase_order.create');
+
   // Lazy overlays: mounted on first open only. These keep internal state between
   // openings (chat history, staged import batch, selected document) and/or play a
   // GlassSheet exit animation, so they stay mounted once opened.
@@ -2357,13 +2379,53 @@ export default function App() {
 
                     {section === 'business' && workflowTab === 'inventory' && (
                       <div className="space-y-4">
+                        {servicesOn && goodsOn && (
+                          <div
+                            role="tablist"
+                            aria-label={i18n.t('کاتالوگ', 'Catalogue')}
+                            className="inline-flex rounded-full bg-[var(--bg-surface-muted)] p-1 text-sm"
+                          >
+                            {([['goods', i18n.t('کالاها', 'Goods')], ['services', i18n.t('خدمات', 'Services')]] as const).map(([id, label]) => (
+                              <button
+                                key={id}
+                                type="button"
+                                role="tab"
+                                aria-selected={catalogueTab === id}
+                                onClick={() => setCatalogueTab(id)}
+                                className={`min-h-[44px] md:min-h-[34px] px-4 rounded-full cursor-pointer transition-colors ${
+                                  catalogueTab === id
+                                    ? 'bg-[var(--bg-surface-solid)] text-[var(--text-primary)] font-semibold shadow-sm'
+                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {showServices ? (
+                          <ServicesView
+                            services={serviceItems}
+                            canEdit={canEditCatalogue}
+                            searchQuery={deferredSearchQuery}
+                            onCreate={async (payload) => {
+                              await apiMutate('/api/products', 'POST', payload, 'تعریف خدمت جدید');
+                              showToast(i18n.t('خدمت اضافه شد ✓', 'Service added ✓'));
+                            }}
+                            onUpdate={async (item, payload) => {
+                              await apiMutate(`/api/products/${item.id}`, 'PUT', payload, 'ویرایش خدمت', item.version);
+                              showToast(i18n.t('خدمت به‌روز شد ✓', 'Service updated ✓'));
+                            }}
+                          />
+                        ) : (
+                          <>
                         <OperationsStockAndMatchPanel
                           mode="inventory"
-                          workspace={workspace}
+                          workspace={goodsWorkspace ?? workspace}
                           onOpenApprovals={() => navigateTo('business', 'approvals')}
                         />
                         <WarehouseAndMedicalView
-                        workspace={workspace}
+                        workspace={goodsWorkspace ?? workspace}
                         token={token}
                         activeRoleId={effectiveRoleId}
                         searchQuery={deferredSearchQuery}
@@ -2431,6 +2493,8 @@ export default function App() {
                           await fetchWorkspace(token);
                         }}
                       />
+                          </>
+                        )}
                       </div>
                     )}
 
