@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Building2, FileSpreadsheet, KeyRound, Moon, Palette, Shield, Sun, Wifi, WifiOff } from 'lucide-react';
 import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
 import { AiAccountSetting } from './settings/AiAccountSetting.tsx';
+import { ValuationMethodSetting } from './settings/ValuationMethodSetting.tsx';
 import { UiModeSetting } from './experience/UiModeSetting.tsx';
 import { TradeProfileSetting } from './trade/TradeProfileSetting.tsx';
 import { toPersianDigits } from '../engine/persian.ts';
@@ -332,43 +333,10 @@ export function SettingsView({
             onSetBusinessDefault={(mode) => void onUpdateSettings({ uiMode: mode })}
           />
 
-          <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]">
-            <div>
-              <div className="text-sm font-medium">
-                {t('روش ارزش‌گذاری موجودی کالا', 'Inventory Valuation Method')}
-              </div>
-              <div className="text-xs text-[var(--text-secondary)]">
-                {t(
-                  'محاسبه بهای تمام‌شده کالای فروش‌رفته (COGS) با میانگین موزون یا اولین ورود، اولین خروج',
-                  'Compute COGS using Weighted Average or FIFO layers'
-                )}
-              </div>
-            </div>
-            <div className="inline-flex rounded-full bg-[var(--bg-surface-muted)] p-1 text-xs shrink-0">
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ inventoryValuationMethod: 'weighted_avg' })}
-                className={`px-3 py-1 rounded-full cursor-pointer ${
-                  currentValuationMethod === 'weighted_avg'
-                    ? 'bg-[var(--brand-primary)] text-white font-semibold'
-                    : ''
-                }`}
-              >
-                {t('میانگین موزون', 'Weighted Avg')}
-              </button>
-              <button
-                type="button"
-                onClick={() => onUpdateSettings({ inventoryValuationMethod: 'fifo' })}
-                className={`px-3 py-1 rounded-full cursor-pointer ${
-                  currentValuationMethod === 'fifo'
-                    ? 'bg-[var(--brand-primary)] text-white font-semibold'
-                    : ''
-                }`}
-              >
-                FIFO
-              </button>
-            </div>
-          </div>
+          <ValuationMethodSetting
+            value={currentValuationMethod}
+            onChange={(method) => onUpdateSettings({ inventoryValuationMethod: method })}
+          />
 
           <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]">
             <div>

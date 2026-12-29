@@ -22,6 +22,7 @@ import { formatToman } from './src/engine/money.ts';
 import { persianMatch, normalizePersianTight } from './src/engine/persian.ts';
 import { suggestPurchaseProductMatches } from './src/engine/purchaseMatching.ts';
 import { normalizeTradeSettings } from './src/engine/trades.ts';
+import { assertValuationMethodChange } from './server/services/valuationMethodService.ts';
 import type {
   CheckRecord,
   CheckStatus,
@@ -2740,6 +2741,15 @@ app.post(
       trade,
     } = req.body ?? {};
     const tradeSettings = normalizeTradeSettings({ trade, enabledModules }, biz.settings);
+    if (inventoryValuationMethod === 'fifo' || inventoryValuationMethod === 'weighted_avg') {
+      try {
+        assertValuationMethodChange(db, s.businessId, inventoryValuationMethod);
+      } catch (err) {
+        if (!(err instanceof HttpServiceError)) throw err;
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+    }
     let nextLock = biz.settings.lockedUntilIso;
     if (lockedUntilIso !== undefined) {
       try {
