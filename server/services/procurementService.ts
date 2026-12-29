@@ -1,11 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
-import { formatToman } from '../../src/engine/money.ts';
+import { formatToman, roundHalfUp, shareOfRial } from '../../src/engine/money.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { evaluateSegregationOfDuties } from '../../src/engine/segregationOfDuties.ts';
+import type { InvoiceRecord } from '../../src/engine/types.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
-import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import { refreshProductCostTx } from './inventoryAdjustmentService.ts';
+import { HttpServiceError, insertExactIntegerLayers, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { listReceiptConflicts, loadUninvoicedReceipts } from './receiptLinkService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -710,6 +712,7 @@ export function postGoodsReceiptTx(
           receivedDateIso,
           nowIso
         );
+        refreshProductCostTx(db, actor.businessId, prod.id);
       }
 
       if (quarantinedQty > 0) {
@@ -800,6 +803,46 @@ export function postGoodsReceiptTx(
   });
 }
 
+/** What goods leaving quarantine cost: the receipt's price, or what they cost when they went out. */
+function releasedValueRial(
+  db: DatabaseSync,
+  businessId: string,
+  qc: { product_id: string; source_id: string; source_type: string },
+  qty: number
+): number {
+  if (qc.source_type === 'grn') {
+    const grn = db
+      .prepare('SELECT lines_json FROM goods_receipt_notes WHERE id = ? AND business_id = ?')
+      .get(qc.source_id, businessId) as { lines_json: string } | undefined;
+    const line = safeParse<GrnLineItem[]>(grn?.lines_json, []).find((l) => l.productId === qc.product_id);
+    if (line) return qty * Number(line.unitCostRial);
+  } else {
+    const delivery = db
+      .prepare('SELECT lines_json FROM delivery_orders WHERE business_id = ? AND customer_return_id = ?')
+      .get(businessId, qc.source_id) as { lines_json: string } | undefined;
+    const invoice = db
+      .prepare(
+        `SELECT i.data_json FROM customer_returns r JOIN invoices i ON i.id = r.original_invoice_id AND i.business_id = r.business_id
+         WHERE r.business_id = ? AND r.id = ?`
+      )
+      .get(businessId, qc.source_id) as { data_json: string } | undefined;
+    const out = delivery
+      ? safeParse<Array<{ productId: string; qty: number; cogsTotalRial?: number }>>(delivery.lines_json, [])
+          .filter((l) => l.productId === qc.product_id && l.cogsTotalRial !== undefined)
+          .map((l) => ({ qty: Number(l.qty), costRial: Number(l.cogsTotalRial) }))
+      : (safeParse<Partial<InvoiceRecord>>(invoice?.data_json, {}).costAllocations ?? [])
+          .filter((a) => a.productId === qc.product_id)
+          .map((a) => ({ qty: a.qty, costRial: a.totalCostRial }));
+    const outQty = out.reduce((s, l) => s + l.qty, 0);
+    if (outQty > 0) return shareOfRial(out.reduce((s, l) => s + l.costRial, 0), qty, outQty);
+  }
+  // Nothing says what these goods cost (a return without its invoice): the current cost is the best known figure.
+  const prod = db
+    .prepare('SELECT cost_price_rial FROM products WHERE id = ? AND business_id = ?')
+    .get(qc.product_id, businessId) as { cost_price_rial: number };
+  return qty * Math.max(0, prod.cost_price_rial);
+}
+
 /**
  * Resolves a pending Quality Inspection item (releases quarantined qty to available stock or marks damaged).
  */
@@ -859,9 +902,20 @@ export function resolveQualityInspectionTx(
     ).run(qc.quarantined_qty, acceptedQty, damagedQty, qc.product_id, actor.businessId);
 
     if (acceptedQty > 0) {
-      const prod = db
-        .prepare('SELECT cost_price_rial FROM products WHERE id = ? AND business_id = ?')
-        .get(qc.product_id, actor.businessId) as { cost_price_rial: number };
+      const valueRial = releasedValueRial(db, actor.businessId, qc, acceptedQty);
+      insertExactIntegerLayers(db, [], {
+        idPrefix: `svl_qc_${qc.id}`,
+        businessId: actor.businessId,
+        productId: qc.product_id,
+        warehouseId: qc.warehouse_id,
+        sourceType: qc.source_type === 'grn' ? 'purchase' : 'sale_return',
+        sourceId: qc.id,
+        qty: acceptedQty,
+        totalValueRial: valueRial,
+        acquiredDateIso: todayIsoDate(),
+        nowIso,
+      });
+      refreshProductCostTx(db, actor.businessId, qc.product_id);
       db.prepare(
         `INSERT INTO inventory_movements (
           id, business_id, product_id, warehouse_id, batch_id, movement_type,
@@ -873,7 +927,7 @@ export function resolveQualityInspectionTx(
         qc.product_id,
         qc.warehouse_id,
         acceptedQty,
-        prod.cost_price_rial,
+        roundHalfUp(valueRial, acceptedQty),
         qc.id,
         `آزادسازی از قرنطینه کنترل کیفیت`,
         actor.userId,

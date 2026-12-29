@@ -11,6 +11,7 @@ interface InventoryPosition {
   ledgerInventoryRial: number;
   pendingReceiptsRial: number;
   pendingDeliveriesRial: number;
+  pendingReturnsRial: number;
   gapRial: number;
   quantityMismatches: Array<{ productId: string; name: string; stockQty: number; layerQty: number }>;
 }
@@ -94,6 +95,7 @@ export function LedgerGapNotice({ token }: { token?: string | null }) {
             ارزش انبار {formatToman(position.layerValueRial)} و مانده حساب موجودی کالا {formatToman(position.ledgerInventoryRial)} است.
             {position.pendingReceiptsRial !== 0 && ` ${formatToman(position.pendingReceiptsRial)} رسید بدون فاکتور کنار گذاشته شده است.`}
             {position.pendingDeliveriesRial !== 0 && ` ${formatToman(position.pendingDeliveriesRial)} ارسال بدون فاکتور کنار گذاشته شده است.`}
+            {position.pendingReturnsRial !== 0 && ` ${formatToman(position.pendingReturnsRial)} مرجوعی مشتری بدون سند کنار گذاشته شده است.`}
             {` اختلاف: ${formatToman(position.gapRial)}.`}
             {position.quantityMismatches.length > 0 &&
               ` تعداد ${toPersianDigits(position.quantityMismatches.length)} کالا با لایه‌های ارزش‌گذاری نمی‌خواند.`}

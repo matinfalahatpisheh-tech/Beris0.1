@@ -270,6 +270,8 @@ export interface InventoryLedgerPosition {
   pendingReceiptsRial: number;
   /** Goods that left on a delivery whose sales invoice is not posted yet: still in 1200, not in the layers. */
   pendingDeliveriesRial: number;
+  /** Customer returns released from quarantine: in the layers, but no entry has brought them back to 1200. */
+  pendingReturnsRial: number;
   /** What 1200 lacks (positive) or carries too much (negative). */
   gapRial: number;
   quantityMismatches: Array<{ productId: string; name: string; stockQty: number; layerQty: number }>;
@@ -350,12 +352,26 @@ export function computeInventoryLedgerPosition(db: DatabaseSync, businessId: str
     }
   }
 
+  const pendingReturnsRial = Number(
+    (
+      db
+        .prepare(
+          `SELECT COALESCE(SUM(l.initial_qty * l.unit_cost_rial), 0) AS total
+           FROM stock_valuation_layers l JOIN quality_inspections q ON q.id = l.source_id AND q.business_id = l.business_id
+           WHERE l.business_id = ? AND l.source_type = 'sale_return' AND q.source_type = 'sale_return'
+             AND NOT EXISTS (SELECT 1 FROM delivery_orders d WHERE d.business_id = q.business_id AND d.customer_return_id = q.source_id)`
+        )
+        .get(businessId) as { total: number }
+    ).total
+  );
+
   return {
     layerValueRial,
     ledgerInventoryRial,
     pendingReceiptsRial,
     pendingDeliveriesRial,
-    gapRial: layerValueRial - pendingReceiptsRial + pendingDeliveriesRial - ledgerInventoryRial,
+    pendingReturnsRial,
+    gapRial: layerValueRial - pendingReceiptsRial - pendingReturnsRial + pendingDeliveriesRial - ledgerInventoryRial,
     quantityMismatches,
   };
 }
