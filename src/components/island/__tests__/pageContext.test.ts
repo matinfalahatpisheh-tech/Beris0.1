@@ -93,3 +93,31 @@ describe('island page context', () => {
     );
   });
 });
+
+describe('the catalogue page of a business that only sells services', () => {
+  const page = () =>
+    buildIslandPageContext(
+      input({
+        pillar: 'business_space',
+        subTarget: 'inventory',
+        kpis: [kpi('kpi_low_stock', 4, '۴', { valueType: 'count', unitFa: 'قلم', tone: 'warning' })],
+        catalogueHolds: 'services',
+      })
+    );
+
+  it('offers a new service, not a new product', () => {
+    expect(page()?.action?.label).toBe('خدمت جدید');
+    expect(page()?.action?.run).toEqual({ type: 'create', kind: 'product' });
+  });
+
+  it('searches services and shows no stock figure', () => {
+    expect(page()?.placeholder).toBe('جست‌وجو در خدمات…');
+    expect(page()?.fact).toBeUndefined();
+  });
+
+  it('is unchanged for a business that keeps goods', () => {
+    const goods = buildIslandPageContext(input({ pillar: 'business_space', subTarget: 'inventory' }));
+    expect(goods?.action?.label).toBe('کالای جدید');
+    expect(goods?.placeholder).toBe('جست‌وجو در کالا و انبار…');
+  });
+});

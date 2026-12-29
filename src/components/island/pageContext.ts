@@ -46,6 +46,8 @@ export interface IslandPageContextInput {
   openCheques: number | null;
   permissions: ReadonlySet<PermissionKey>;
   isEn: boolean;
+  /** 'services' when the catalogue on screen holds services only: no stock figure, and a new item is a service. */
+  catalogueHolds?: 'goods' | 'services';
 }
 
 interface PageDef {
@@ -131,6 +133,10 @@ const PAGES: Readonly<Record<string, PageDef>> = {
   },
 };
 
+/** The catalogue of a business without goods: services have no stock, so there is no figure to show. */
+const SERVICES_PAGE: PageDef = { action: 'product', scope: { fa: 'خدمات', en: 'services' } };
+const NEW_SERVICE_LABEL: Bilingual = { fa: 'خدمت جدید', en: 'New service' };
+
 function canRun(action: CreateKind | 'scan', permissions: ReadonlySet<PermissionKey>): boolean {
   const allowed = (kind: CreateKind) => {
     const def = QUICK_CREATE_ACTIONS.find((item) => item.kind === kind);
@@ -142,7 +148,8 @@ function canRun(action: CreateKind | 'scan', permissions: ReadonlySet<Permission
 export function buildIslandPageContext(input: IslandPageContextInput): IslandPageContext | null {
   const { pillar, subTarget, isEn } = input;
   const key = subTarget && PAGES[`${pillar}/${subTarget}`] ? `${pillar}/${subTarget}` : pillar;
-  const def = PAGES[key];
+  const servicesOnly = key === 'business_space/inventory' && input.catalogueHolds === 'services';
+  const def = servicesOnly ? SERVICES_PAGE : PAGES[key];
   if (!def) return null;
   const say = (text: Bilingual) => (isEn ? text.en : text.fa);
 
@@ -171,7 +178,7 @@ export function buildIslandPageContext(input: IslandPageContextInput): IslandPag
   const action: IslandPageAction | undefined =
     def.action && canRun(def.action, input.permissions)
       ? {
-          label: say(ACTION_LABELS[def.action]),
+          label: say(servicesOnly ? NEW_SERVICE_LABEL : ACTION_LABELS[def.action]),
           run: def.action === 'scan' ? { type: 'scan' } : { type: 'create', kind: def.action },
         }
       : undefined;

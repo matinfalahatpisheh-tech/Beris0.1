@@ -380,6 +380,8 @@ export function OsShellLayout({
   const teamShape = ctx.teamShape;
   // The Simple shell (no sidebar, sections in the island) needs the app to own the section state.
   const isSimpleShell = hasProvider && activeUiMode === 'simple' && Boolean(onSelectSimpleTab);
+  // A business that keeps no goods has only services in its catalogue.
+  const servicesOnlyCatalogue = ctx.enabledModules.includes('without_goods') && ctx.enabledModules.includes('services');
   const handleToggleUiMode = () => {
     const next: 'simple' | 'pro' = activeUiMode === 'simple' ? 'pro' : 'simple';
     // Entering Simple lands on the section that matches where the person already is.
@@ -563,8 +565,9 @@ export function OsShellLayout({
         : null,
       permissions: navPermissions,
       isEn,
+      catalogueHolds: servicesOnlyCatalogue ? 'services' : 'goods',
     });
-  }, [isSimpleShell, simpleHubOpen, primaryActionVisible, simpleTab, hubInput, activePillar, activeSubTarget, experience, navPermissions, isEn]);
+  }, [isSimpleShell, simpleHubOpen, primaryActionVisible, simpleTab, hubInput, activePillar, activeSubTarget, experience, navPermissions, isEn, servicesOnlyCatalogue]);
 
   const handleNavClick = (pillar: OsPillarId, subTarget?: string) => {
     // Map registry 'review' back to legacy App.tsx subTarget alias 'ocr' when in work_center
