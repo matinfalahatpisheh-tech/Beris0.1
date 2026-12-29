@@ -2,8 +2,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { addDaysIso, todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
-import { userRoleToRoleId } from '../../src/engine/policies.ts';
-import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { insertAuditLogRow } from '../db.ts';
+import { assertActorHolds, resolveActorAuth, seesWholeBusiness } from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -27,23 +27,12 @@ function nextDocNumber(db: DatabaseSync, table: string, prefix: string, business
   return `${prefix}-${1001 + Number(row.c ?? 0)}`;
 }
 
-function getEffectiveRole(db: DatabaseSync, actor: LifecycleActor): string {
-  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  if (policy && !policy.active) {
-    throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
-  }
-  return policy?.role ?? userRoleToRoleId(actor.role);
-}
-
 // ── B9: Support Tickets & Quarantine Customer Returns ──
 export function getSupportOverview(db: DatabaseSync, actor: LifecycleActor) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales') {
-    throw new HttpServiceError(403, 'دسترسی به میز پشتیبانی برای نقش فعلی فعال نیست.');
-  }
+  const auth = assertActorHolds(db, actor, ['support.ticket.manage'], 'دسترسی به میز پشتیبانی برای نقش فعلی فعال نیست.');
   // Scope is applied in SQL (before LIMIT) so a salesperson never sees an empty list
   // just because other customers' rows are newer. Fail-closed: no assigned party => no rows.
-  const salesScoped = roleId === 'sales';
+  const salesScoped = !seesWholeBusiness(auth);
   const assignedPartySql = `party_id IN (SELECT id FROM parties WHERE business_id = ? AND assigned_salesperson_id = ?)`;
   const scopeArgs = salesScoped ? [actor.userId] : [];
 
@@ -109,10 +98,7 @@ export function createSupportTicketTx(
     relatedEntityId?: string | null;
   }
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales') {
-    throw new HttpServiceError(403, 'مجوز ثبت تیکت پشتیبانی را ندارید.');
-  }
+  const auth = assertActorHolds(db, actor, ['support.ticket.manage'], 'مجوز ثبت تیکت پشتیبانی را ندارید.');
   const subject = String(params.subject ?? '').trim();
   if (subject.length < 3) throw new HttpServiceError(400, 'موضوع تیکت پشتیبانی الزامی است.');
 
@@ -125,7 +111,7 @@ export function createSupportTicketTx(
         | { id: string; name: string; assigned_salesperson_id: string | null }
         | undefined;
       if (!p) throw new HttpServiceError(404, 'مشتری یافت نشد.');
-      if (roleId === 'sales' && p.assigned_salesperson_id !== actor.userId) {
+      if (!seesWholeBusiness(auth) && p.assigned_salesperson_id !== actor.userId) {
         throw new HttpServiceError(403, 'این مشتری به شما تخصیص داده نشده است.');
       }
       partyName = p.name;
@@ -182,10 +168,7 @@ export function resolveSupportTicketTx(
   actor: LifecycleActor,
   params: { ticketId: string; status: 'resolved' | 'closed' | 'in_progress'; resolutionNote?: string }
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales') {
-    throw new HttpServiceError(403, 'مجوز تغییر وضعیت تیکت پشتیبانی را ندارید.');
-  }
+  const auth = assertActorHolds(db, actor, ['support.ticket.manage'], 'مجوز تغییر وضعیت تیکت پشتیبانی را ندارید.');
   return runInTransaction(db, () => {
     const t = db
       .prepare('SELECT id, number, party_id FROM support_tickets WHERE id = ? AND business_id = ?')
@@ -193,7 +176,7 @@ export function resolveSupportTicketTx(
       | { id: string; number: string; party_id: string | null }
       | undefined;
     if (!t) throw new HttpServiceError(404, 'تیکت یافت نشد.');
-    if (roleId === 'sales' && t.party_id) {
+    if (!seesWholeBusiness(auth) && t.party_id) {
       const party = db.prepare(
         'SELECT assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?'
       ).get(t.party_id, actor.businessId) as { assigned_salesperson_id: string | null } | undefined;
@@ -238,10 +221,7 @@ export function createQuarantineReturnTx(
     lines: Array<{ productId: string; qty: number; unitPriceRial?: number }>;
   }
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales') {
-    throw new HttpServiceError(403, 'مجوز ثبت مرجوعی مشتری را ندارید.');
-  }
+  const auth = assertActorHolds(db, actor, ['sales.return.create'], 'مجوز ثبت مرجوعی مشتری را ندارید.');
   const reason = String(params.reason ?? '').trim();
   if (reason.length < 3) throw new HttpServiceError(400, 'ثبت دلیل مرجوعی کالا الزامی است.');
   if (!Array.isArray(params.lines) || params.lines.length === 0) {
@@ -255,7 +235,7 @@ export function createQuarantineReturnTx(
       | { id: string; name: string; assigned_salesperson_id: string | null }
       | undefined;
     if (!party) throw new HttpServiceError(404, 'مشتری یافت نشد.');
-    if (roleId === 'sales' && party.assigned_salesperson_id !== actor.userId) {
+    if (!seesWholeBusiness(auth) && party.assigned_salesperson_id !== actor.userId) {
       throw new HttpServiceError(403, 'این مشتری به شما تخصیص داده نشده است.');
     }
 
@@ -263,11 +243,8 @@ export function createQuarantineReturnTx(
       .prepare('SELECT id FROM warehouses WHERE id = ? AND business_id = ?')
       .get(params.warehouseId, actor.businessId) as { id: string } | undefined;
     if (!wh) throw new HttpServiceError(404, 'انبار یافت نشد.');
-    if (roleId !== 'admin' && actor.role !== 'owner') {
-      const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-      if (!isWarehouseAllowedFailClosed('explicit_only', policy?.allowedWarehouseIds ?? [], wh.id)) {
-        throw new HttpServiceError(403, 'انبار مقصد خارج از محدوده دسترسی شماست.');
-      }
+    if (!isWarehouseAllowedFailClosed(auth.scopes.warehouseScope, auth.scopes.allowedWarehouseIds, wh.id)) {
+      throw new HttpServiceError(403, 'انبار مقصد خارج از محدوده دسترسی شماست.');
     }
 
     const id = genId('ret');
@@ -364,11 +341,8 @@ export function createQuarantineReturnTx(
 
 // ── B10: Unified Versioned Document Center ──
 export function getDocumentsOverview(db: DatabaseSync, actor: LifecycleActor) {
-  const roleId = getEffectiveRole(db, actor);
-  if (!['admin', 'accountant', 'sales', 'buyer', 'warehouse', 'hr', 'medical_plugin'].includes(roleId)) {
-    throw new HttpServiceError(403, 'مجوز مشاهده اسناد داخلی را ندارید.');
-  }
-  const isPrivileged = actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant';
+  const auth = assertActorHolds(db, actor, ['documents.internal.read'], 'مجوز مشاهده اسناد داخلی را ندارید.');
+  const isPrivileged = auth.permissions.includes('documents.restricted.read');
 
   // Restricted-document visibility is filtered in SQL so it applies before the LIMIT.
   const visible = (isPrivileged
@@ -424,10 +398,10 @@ export function createDocumentTx(
     summary?: string;
   }
 ) {
-  const roleId = getEffectiveRole(db, actor);
+  const auth = resolveActorAuth(db, actor);
   const requestedScope = params.accessScope === 'restricted' ? 'restricted' : 'internal';
-  const canManageInternal = ['admin', 'accountant', 'buyer', 'hr'].includes(roleId) || actor.role === 'owner';
-  const canManageRestricted = ['admin', 'accountant'].includes(roleId) || actor.role === 'owner';
+  const canManageInternal = auth.permissions.includes('documents.internal.manage');
+  const canManageRestricted = canManageInternal && auth.permissions.includes('documents.restricted.read');
   if (requestedScope === 'restricted' ? !canManageRestricted : !canManageInternal) {
     throw new HttpServiceError(403, 'مجوز ثبت سند با این سطح محرمانگی را ندارید.');
   }
@@ -485,9 +459,9 @@ export function addDocumentVersionTx(
   const note = String(params.note ?? '').trim();
   if (note.length < 2) throw new HttpServiceError(400, 'توضیح تغییرات نسخه جدید الزامی است.');
 
-  const roleId = getEffectiveRole(db, actor);
-  const isPrivileged = actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant';
-  const canManageInternal = ['admin', 'accountant', 'buyer', 'hr'].includes(roleId) || actor.role === 'owner';
+  const auth = resolveActorAuth(db, actor);
+  const isPrivileged = auth.permissions.includes('documents.restricted.read');
+  const canManageInternal = auth.permissions.includes('documents.internal.manage');
 
   return runInTransaction(db, () => {
     const doc = db

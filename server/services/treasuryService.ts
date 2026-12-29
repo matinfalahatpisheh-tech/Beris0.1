@@ -1,30 +1,28 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { GranularPermission } from '../../src/engine/authorization.ts';
 import { jalaliMonthLength, jalaliToIsoDate, todayIsoDate } from '../../src/engine/jalali.ts';
 import { toAsciiDigits } from '../../src/engine/persian.ts';
 import { formatToman } from '../../src/engine/money.ts';
-import { userRoleToRoleId } from '../../src/engine/policies.ts';
-import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { insertAuditLogRow } from '../db.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
-import { enforceSegregationOfDuties, resolveActorAuth, sodAuditJson, type SodException } from './actorAuthorization.ts';
+import { assertActorHolds, enforceSegregationOfDuties, resolveActorAuth, sodAuditJson, type SodException } from './actorAuthorization.ts';
 import { runInTransaction } from './transaction.ts';
 
 function genId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function assertTreasuryRole(db: DatabaseSync, actor: LifecycleActor): void {
-  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  if (policy && !policy.active) {
-    throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
-  }
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'accountant') {
-    throw new HttpServiceError(403, 'فقط مالک، مدیر سیستم یا حسابدار مجاز به دسترسی به خزانه‌داری و تطبیق بانکی است.');
-  }
+function assertTreasuryAccess(db: DatabaseSync, actor: LifecycleActor, permission: GranularPermission): void {
+  assertActorHolds(
+    db,
+    actor,
+    [permission],
+    'فقط مالک، مدیر سیستم یا حسابدار مجاز به دسترسی به خزانه‌داری و تطبیق بانکی است.'
+  );
 }
 
 export function getTreasuryOverview(db: DatabaseSync, actor: LifecycleActor) {
-  assertTreasuryRole(db, actor);
+  assertTreasuryAccess(db, actor, 'finance.bank_account.read');
 
   const accounts = (
     db
@@ -92,7 +90,7 @@ export function createBankAccountTx(
     openingBalanceRial?: number;
   }
 ) {
-  assertTreasuryRole(db, actor);
+  assertTreasuryAccess(db, actor, 'finance.bank_reconciliation.manage');
   const label = String(params.label ?? '').trim();
   if (label.length < 2) throw new HttpServiceError(400, 'عنوان حساب بانکی/صندوق الزامی است.');
 
@@ -171,7 +169,7 @@ export function importBankStatementsTx(
     }>;
   }
 ) {
-  assertTreasuryRole(db, actor);
+  assertTreasuryAccess(db, actor, 'finance.bank_reconciliation.manage');
   if (!Array.isArray(params.rows) || params.rows.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک ردیف صورت‌حساب بانکی برای ورود الزامی است.');
   }
@@ -290,7 +288,7 @@ export function runMultiSignalReconciliationTx(
   actor: LifecycleActor,
   params?: { statementId?: string }
 ) {
-  assertTreasuryRole(db, actor);
+  assertTreasuryAccess(db, actor, 'finance.bank_reconciliation.manage');
   return runInTransaction(db, () => {
     const stmts = params?.statementId
       ? (db
@@ -475,7 +473,7 @@ export function reverseStatementMatchTx(
   actor: LifecycleActor,
   statementId: string
 ) {
-  assertTreasuryRole(db, actor);
+  assertTreasuryAccess(db, actor, 'finance.bank_reconciliation.manage');
   return runInTransaction(db, () => {
     const row = db
       .prepare('SELECT id, status FROM bank_statements WHERE id = ? AND business_id = ?')

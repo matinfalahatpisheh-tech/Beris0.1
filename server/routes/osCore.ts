@@ -1,8 +1,8 @@
 import type { Express } from 'express';
 import { ROLE_WORKSPACE_CONFIGS, userRoleToRoleId } from '../../src/engine/policies.ts';
-import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
+import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { db, loadUserPolicyRow } from '../db.ts';
-import { requireAnyPermission, requirePermission } from '../services/authorizationService.ts';
+import { requireAnyPermission, requirePermission, requireRole } from '../services/authorizationService.ts';
 import { HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import {
   addPodPinnedNoteTx,

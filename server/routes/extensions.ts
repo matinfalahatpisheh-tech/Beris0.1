@@ -41,8 +41,8 @@ import {
 } from '../ai/agent.ts';
 import { isGeminiConfigured } from '../ai/config.ts';
 import { synthesizeBriefAudio } from '../ai/provider.ts';
-import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
-import { requirePermission } from '../services/authorizationService.ts';
+import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
+import { requirePermission, requireRole } from '../services/authorizationService.ts';
 import { appendAuditLog, db, getBusinessById, insertAuditLogRow } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
 import { repairPlaceholderWarehousePolicies } from '../policyRepair.ts';

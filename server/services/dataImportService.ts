@@ -4,6 +4,7 @@ import { jalaliMonthLength, jalaliToIsoDate, todayIsoDate } from '../../src/engi
 import { normalizePersianText, toAsciiDigits } from '../../src/engine/persian.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { effectiveRoleOf, resolveActorAuth } from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -110,7 +111,7 @@ function assertImportPermission(db: DatabaseSync, actor: LifecycleActor): void {
   if (policy && !policy.active) {
     throw new HttpServiceError(403, 'حساب کاربری غیرفعال اجازه ورود داده ندارد.');
   }
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
+  const roleId = effectiveRoleOf(resolveActorAuth(db, actor));
   if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'accountant') {
     throw new HttpServiceError(403, 'ورود گروهی اطلاعات فقط برای مالک، مدیر سیستم یا حسابدار مجاز است.');
   }
@@ -443,7 +444,7 @@ export function stageOnboardingImportTx(
 
 function canManageAllImportBatches(db: DatabaseSync, actor: LifecycleActor): boolean {
   const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
+  const roleId = effectiveRoleOf(resolveActorAuth(db, actor));
   return actor.role === 'owner' || roleId === 'admin';
 }
 
@@ -618,7 +619,7 @@ export function commitOnboardingImportTx(
     } | undefined;
 
     if (!batch) throw new HttpServiceError(404, 'بسته ورود داده در این سازمان یافت نشد.');
-    const roleId = loadUserPolicyRow(db, actor.businessId, actor.userId)?.role ?? userRoleToRoleId(actor.role);
+    const roleId = effectiveRoleOf(resolveActorAuth(db, actor));
     if (batch.created_by_user_id !== actor.userId && actor.role !== 'owner' && roleId !== 'admin') {
       throw new HttpServiceError(403, 'فقط ایجادکننده بسته یا مدیر سازمان می‌تواند آن را ثبت قطعی کند.');
     }

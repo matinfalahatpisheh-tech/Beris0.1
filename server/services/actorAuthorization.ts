@@ -30,12 +30,34 @@ export function resolveActorAuth(db: DatabaseSync, actor: LifecycleActor): Effec
 }
 
 /**
- * The role whose view of the business applies. An owner or accountant delegation widens it; any other
+ * The role whose view of the business applies. An admin or accountant delegation widens it; any other
  * extra role adds permissions without replacing the person's own workspace.
  */
 export function effectiveRoleOf(ctx: EffectivePermissionContext): RoleId {
-  if (ctx.isOwnerOrAdmin) return 'admin';
+  if (ctx.isOwnerOrAdmin || ctx.activeRoles.includes('admin')) return 'admin';
   return ctx.activeRoles.includes('accountant') ? 'accountant' : ctx.effectiveRoleId;
+}
+
+/** True for people whose work is not limited to their own customers or warehouses. */
+export function seesWholeBusiness(ctx: EffectivePermissionContext): boolean {
+  const role = effectiveRoleOf(ctx);
+  return role === 'admin' || role === 'accountant';
+}
+
+/**
+ * Throws 403 unless the person holds one of the permissions at all. For services that check the warehouse
+ * or customer themselves once the document is loaded; otherwise use assertActorPermission.
+ */
+export function assertActorHolds(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  permissions: readonly GranularPermission[],
+  messageFa: string
+): EffectivePermissionContext {
+  const ctx = resolveActorAuth(db, actor);
+  if (!ctx.active) throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
+  if (!permissions.some((p) => ctx.permissions.includes(p))) throw new HttpServiceError(403, messageFa);
+  return ctx;
 }
 
 /** Throws 403 unless at least one of the permissions is granted for the target. */

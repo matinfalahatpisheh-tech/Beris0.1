@@ -53,7 +53,6 @@ import {
   hashPassword,
   listActiveUserSessions,
   requireAuth,
-  requireRole,
   revokeAllUserSessions,
   revokeSessionByJti,
   verifyPassword,
@@ -68,7 +67,7 @@ import {
   listAllBusinesses,
 } from './server/db.ts';
 import { assertActorAmountLimit, resolveActorAuth } from './server/services/actorAuthorization.ts';
-import { requirePermission } from './server/services/authorizationService.ts';
+import { requirePermission, requireRole } from './server/services/authorizationService.ts';
 import { getUserScopedWorkspaceSnapshot } from './server/services/workspaceScopeService.ts';
 import {
   dispatchBusinessMessage,
@@ -728,18 +727,6 @@ app.post(
       warehouseId,
     } = req.body ?? {};
 
-    if (s.role === 'salesperson' && (type === 'purchase' || type === 'purchase_return')) {
-      res.status(403).json({
-        error: 'فروشنده مجوز ثبت فاکتور خرید یا برگشت از خرید را ندارد.',
-      });
-      return;
-    }
-    if (s.role === 'buyer' && (type === 'sale' || type === 'sale_return')) {
-      res.status(403).json({
-        error: 'کارشناس خرید فقط مجاز به ثبت اسناد خرید است.',
-      });
-      return;
-    }
 
     try {
       const result = executeIdempotentMutation(db, {

@@ -6,7 +6,8 @@ import type {
   ProductTechnicalSpec,
   ProductVariant,
 } from '../../src/engine/types.ts';
-import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
+import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
+import { requireRole } from '../services/authorizationService.ts';
 import { appendAuditLog, db } from '../db.ts';
 import { runInTransaction } from '../services/transaction.ts';
 import { assertExpectedVersion, validateBase64Image, VersionConflictError } from '../middleware/security.ts';

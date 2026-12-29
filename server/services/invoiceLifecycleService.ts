@@ -28,12 +28,13 @@ import type {
   UserRole,
 } from '../../src/engine/types.ts';
 import { buildOcrDocumentDraft } from '../../src/engine/policies.ts';
-import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { insertAuditLogRow } from '../db.ts';
 import {
   assertActorPermission,
   assertActorPolicy,
   assertCanPrepareInvoice,
   authorizeInvoicePosting,
+  seesWholeBusiness,
   sodAudit,
   type SodException,
 } from './actorAuthorization.ts';
@@ -1332,10 +1333,8 @@ export function createSalesOrderInvoiceDraftTx(
     'SELECT assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?'
   ).get(source.order.party_id, actor.businessId) as { assigned_salesperson_id: string | null } | undefined;
   if (!party) throw new HttpServiceError(404, 'مشتری سفارش یافت نشد.');
-  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  if (policy && !policy.active) throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
-  const effectiveRole = policy?.role ?? actor.role;
-  if (effectiveRole === 'sales' && party.assigned_salesperson_id !== actor.userId) {
+  const auth = assertActorPermission(db, actor, ['sales.order.manage', 'finance.journal.create']);
+  if (!seesWholeBusiness(auth) && party.assigned_salesperson_id !== actor.userId) {
     throw new HttpServiceError(403, 'این سفارش به مشتری تخصیص‌یافته به شما تعلق ندارد.');
   }
 
