@@ -1,0 +1,121 @@
+# Beris: where the work stands (2026-12-29)
+
+یادداشت تحویل: این فایل می‌گوید تا این تاریخ چه کارهایی انجام شده، چه چیزی مانده و پروژه روی یک سیستم دیگر چطور بالا می‌آید.
+
+Written for whoever (person or assistant) picks this branch up on another machine. It replaces nothing:
+`docs/PROJECT_CONTINUITY.md` is the older note from the previous repository.
+
+## The branch
+
+- Repository: `mr-bayati-1378/hesabdari`. Work branch: `feature/two-modes-solo-island`, about 70 commits ahead of `main`. `main` is untouched.
+- Every commit message is a plain sentence saying what changed for the user; `git log main..HEAD` reads as the changelog.
+- Nothing here has been reviewed by a second person and no pull request is open.
+
+## Running it
+
+| What | Command |
+|---|---|
+| Install | `npm install` (npm, not bun; `bun.lock` is stale) |
+| Live app with hot reload | `npm run dev`, then http://localhost:3000 |
+| Type check | `npx tsc --noEmit` |
+| Tests | `npx vitest run --exclude ".claude/**"` (about 7 minutes; the exclude matters when agent worktrees exist) |
+| Client build | `npm run build` |
+| Windows test build | `npm run build:exe`, which writes `build/exe/Beris.exe` |
+
+- Node 22.5 or newer for `node:sqlite`; the exe build needs Node 25.5 or newer (`node --build-sea`). This was built with Node 26.13.
+- The database is `data/business.db`, created and seeded with demo businesses on first start. `data/` and `.env` are git-ignored and never leave the machine. A change on the server side needs a restart of `npm run dev`; migrations run at start-up (the last one is `042_product_kind`).
+- Without `GEMINI_API_KEY` in `.env` the app runs with its rule-based fallback; see `docs/ai-providers.md`.
+- The working copy on the first machine is CRLF. `src/lib/__tests__/__snapshots__/fix_homeAggregation_equivalence.test.ts.snap` rewrites itself on every test run; discard it, never commit it.
+
+### The Windows test build
+
+`desktop/entry.ts` and `scripts/build-exe.mjs`. The exe is Node with the bundled server and the built client inside it.
+Started from any folder, it unpacks `dist/` beside itself, creates `data/` there, takes the first free port from 3000
+and opens the browser. It is a test build, not a production deployment: the demo businesses and instant demo entry
+are on (`BERIS_SERVE_BUILT_CLIENT=1` instead of `NODE_ENV=production`), and it answers the same computer only
+(`HOST=127.0.0.1`). The exe is not code-signed, so Windows may warn before running it.
+
+## What this branch added
+
+1. **Two modes and a one-person business** (spec and plan under `docs/superpowers/`). Simple mode: one task per screen,
+   no sidebar, tabs inside the island. Pro mode: sidebar and dense tables. A business with one user hides team-only
+   screens. Mode, team shape and trade are display lenses; they never change permissions or posting.
+2. **The island** (`src/components/island/`): one figure and one main action per page, `Alt+N` runs the action.
+3. **AI accounts** (`docs/ai-providers.md`): each person can use their own Gemini, OpenAI, Claude or Grok key, or the
+   business's own local model. Keys are stored per user in `data/`.
+4. **Two audits and their fixes** (`docs/audits/`): 15 roles-and-permissions findings and 15 accounting-and-inventory
+   findings, all fixed, each with tests. Migrations 027 to 041.
+5. **Trades** (`src/engine/trades.ts`, `src/components/trade/`): a business picks a trade in Settings; a trade is a preset
+   over a few capabilities (goods, services, production, projects, serials, batch and expiry, payroll, fixed assets), and
+   each capability can be switched by itself. Menus follow the switches. Stored as `settings.trade` and
+   `settings.enabledModules`.
+6. **Stock valuation guard** (`server/services/valuationMethodService.ts`): the method can change only when no goods have
+   left stock in the open period.
+7. **Services** (ready): a catalogue item is `goods` or `service` (`products.kind`). Services have their own screen
+   (`src/components/catalogue/ServicesView.tsx`), never hold stock, post revenue to the new account 4200 and purchases to
+   6100, and are refused by every stock operation (`server/services/catalogKindService.ts`).
+
+## Decisions taken on the owner's behalf
+
+The owner delegated design. These are the calls most worth a second look:
+
+- Salespeople cannot record receipts, cheques or expenses. Accountants cannot post their own invoices of 50 million rial
+  or more. Purchase orders from 50 million rial need an approved request. Stock corrections from 10 million rial are the
+  owner's.
+- Accountants approve and post payroll; HR prepares it.
+- Simple receipts settle the oldest open invoices first. Opening stock posts to 3100; counts and adjustments to 5300.
+  Lot and expiry are mandatory for batch-tracked goods. Purchase lines without a product post to 6100.
+- Accountants, like owners, may change the trade and capabilities.
+- A service's cost price is always 0. An item's kind cannot change after its first posted document or stock movement.
+  Orders, receipts, dispatch and warehouse returns refuse services; they go straight on an invoice.
+- The setup checklist's trade step stays open until a trade is picked in Settings.
+
+## Checked, and how
+
+- Whole suite on the last feature commit (`7f2839d`): 155 files, 917 tests passed, 2 skipped. `tsc --noEmit` clean.
+- Seen in Chrome at about 1280px, light and dark: trade section, valuation refusal, services list, add and edit a
+  service, the grouped line picker in the sale form, island labels.
+- The exe was started from an empty folder and opened to the demo home page with no console errors.
+- Not checked in a browser: posting a service sale end to end (covered by `server/services/__tests__/services_posting.test.ts`
+  against temporary databases), and the migrations on a copy of real data.
+- `desktop/entry.ts`, `scripts/build-exe.mjs`, the two CSS files of this branch and the catalogue tabs in `src/App.tsx`
+  have no automated tests.
+
+## Not done
+
+In the order they were planned:
+
+1. **Editable chart of accounts.** Not started. The sketch: the 17 fixed accounts stay (posting rules depend on their
+   codes) and can be renamed per business; the business adds its own sub-accounts under them (for example rent and
+   utilities under 6100, each bank under 1020), picks them in manual journal entries and expenses, and the trial balance
+   rolls them up. A used sub-account is deactivated, never deleted. It would be a new tab in `AccountantView`.
+2. **Production**: bills of material, production orders, material consumption, work in progress, product cost.
+3. **Projects and contracts.**
+4. **Serials and warranty.**
+   Items 2 to 4 show in Settings with a "being built" tag; switching them on changes nothing yet.
+5. Choosing the trade while creating a business (only Settings has it).
+
+Smaller leftovers:
+
+- No "accept with reason" for a photographed purchase whose price differs by more than 20 percent.
+- Shift hours are not enforced for settlements, cheques, expenses, stock work and payroll.
+- Salespeople can message any customer; the new-customer form shows credit and discount fields to them.
+- Stock-correction buttons send no warehouse, so staff with several warehouses get an error until a picker exists.
+- `server/ai` reads the issue-day balance; Work Center lists old converted quotes; a customer return through quarantine
+  plus a later return invoice counts twice; damaged goods stay in 1200; My Desk and Today scope the sales target
+  differently.
+- The old modules tab (`CommandModulesBrowser`) still toggles three modules by its own route.
+- The quick-create grid still says "new product" for a business that only sells services (the action itself opens the
+  service form).
+- Command-centre intent refinement uses only the shared Gemini key. A dark flash on first load was seen once.
+- Existing data after the audit migrations: cheques re-deposited and corrected by hand could double; warehouses with
+  negative stock refuse sales until counted; old drafts with incomplete cheques or missing lots cannot be confirmed.
+
+## Only on the first machine
+
+Not in the repository, so not on another machine:
+
+- `data/business.db` and its backups in `data/backups/` (before the audit merge and before the services migration).
+  In that demo business the trade is set to food distribution, services are switched on, and one test service exists.
+- Three finished agent worktrees under `.claude/worktrees/`, all merged; they can be removed.
+- The working ledger under `.superpowers/` and the assistant's memory files.
