@@ -35,3 +35,39 @@ describe('open orders on the sales home', () => {
     expect(kpi?.value).toBe(2);
   });
 });
+
+describe('confirmed sales on the sales home', () => {
+  const invoices = [
+    doc('now', { grandTotalRial: 1000 }),
+    doc('now-return', { type: 'sale_return', grandTotalRial: 400 }),
+    doc('draft-return', { type: 'sale_return', status: 'draft', grandTotalRial: 50 }),
+    doc('before', { issueDateIso: '2026-11-10', grandTotalRial: 2000 }),
+    doc('before-return', { type: 'sale_return', issueDateIso: '2026-11-12', grandTotalRial: 1200 }),
+  ];
+
+  it('is net of confirmed returns and says so', () => {
+    const kpi = salesKpi('kpi_sales_total', invoices);
+    expect(kpi?.value).toBe(1400);
+    expect(kpi?.formulaFa).toContain('برگشت از فروش');
+    expect(kpi?.trace.formula).toContain('برگشت از فروش');
+  });
+
+  it('compares net sales with net sales of the period before', () => {
+    // 1000 - 400 = 600 against 2000 - 1200 = 800
+    expect(salesKpi('kpi_sales_total', invoices)?.comparison?.deltaPct).toBe(-25);
+  });
+});
+
+describe('due cheques on the home', () => {
+  it('names the cheques it counts: in flow and deposited, not endorsed', () => {
+    const cheque = (id: string, status: string) => ({
+      id, serialNumber: id, status, direction: 'receivable', partyId: 'p', partyName: 'مشتری', amountRial: 100, dueDateIso: AS_OF,
+    });
+    const checks = [cheque('flow', 'in_flow'), cheque('bank', 'deposited'), cheque('endorsed', 'endorsed')];
+    const bundle = buildHomeDataBundle(workspace({ checks: checks as never }), 'admin', 'all', AS_OF);
+    const trace = bundle.priorities.find((p) => p.id === 'prio_due_checks')?.trace;
+    expect(trace?.documentIds).toEqual(['flow', 'bank']);
+    expect(trace?.formula).toContain('خوابانده به بانک');
+    expect(trace?.formula).not.toContain('واگذار');
+  });
+});

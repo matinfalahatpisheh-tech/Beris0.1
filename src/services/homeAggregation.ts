@@ -295,6 +295,7 @@ function isSensitiveAuditLog(log: AuditLogEntry, role: RoleId): boolean {
   return false;
 }
 
+/** Net of confirmed returns, like the figure it stands beside. */
 function resolvePeriodComparison(
   invoices: InvoiceRecord[],
   type: 'sale' | 'purchase',
@@ -305,14 +306,16 @@ function resolvePeriodComparison(
   let currentCount = 0;
   let previousCount = 0;
   for (const inv of invoices) {
-    if (inv.status !== 'confirmed' || inv.type !== type) continue;
+    const isReturn = inv.type === `${type}_return`;
+    if (inv.status !== 'confirmed' || (inv.type !== type && !isReturn)) continue;
+    const amountRial = isReturn ? -inv.grandTotalRial : inv.grandTotalRial;
     const daysAgo = diffDaysIso(inv.issueDateIso, asOfIso);
     if (daysAgo >= 0 && daysAgo < 30) {
-      current += inv.grandTotalRial;
-      currentCount++;
+      current += amountRial;
+      if (!isReturn) currentCount++;
     } else if (daysAgo >= 30 && daysAgo < 60) {
-      previous += inv.grandTotalRial;
-      previousCount++;
+      previous += amountRial;
+      if (!isReturn) previousCount++;
     }
   }
   if (currentCount === 0 || previousCount === 0 || previous <= 0) return undefined;
@@ -564,7 +567,11 @@ export function buildHomeDataBundle(
     });
   } else if (activeRoleId === 'sales') {
     const confirmedSales = scopedInvoices.filter((i) => i.type === 'sale' && i.status === 'confirmed');
-    const confirmedSalesSum = confirmedSales.length > 0 ? confirmedSales.reduce((s, i) => s + i.grandTotalRial, 0) : null;
+    const returnedSalesSum = scopedInvoices
+      .filter((i) => i.type === 'sale_return' && i.status === 'confirmed')
+      .reduce((s, i) => s + i.grandTotalRial, 0);
+    const confirmedSalesSum =
+      confirmedSales.length > 0 ? confirmedSales.reduce((s, i) => s + i.grandTotalRial, 0) - returnedSalesSum : null;
     pushKpi({
       id: 'kpi_sales_total',
       domain: 'sales',
@@ -580,8 +587,8 @@ export function buildHomeDataBundle(
       tone: 'positive',
       periodLabelFa: 'کل دوره فعال',
       periodLabelEn: 'Active period',
-      formulaFa: 'جمع مبلغ کل فاکتورهای فروش قطعی‌شده',
-      formulaEn: 'Sum of confirmed sales invoice grand totals',
+      formulaFa: 'جمع مبلغ کل فاکتورهای فروش قطعی‌شده منهای برگشت از فروش',
+      formulaEn: 'Sum of confirmed sales invoice grand totals less confirmed returns',
       filtersFa,
       filtersEn,
       dataSourcesFa: ['فاکتورهای فروش'],
@@ -598,9 +605,12 @@ export function buildHomeDataBundle(
       fullPageTarget: { pillar: 'workflow', subTarget: 'sales', labelFa: 'فروش و فاکتورها', labelEn: 'Open Sales' },
       trace: {
         label: 'فروش ثبت‌شده',
-        formula: 'جمع فاکتورهای فروش در وضعیت قطعی',
+        formula: 'جمع فاکتورهای فروش در وضعیت قطعی منهای برگشت از فروش قطعی',
         documentIds: confirmedSales.slice(0, 5).map((i) => i.number),
-        details: [`تعداد فاکتور فروش قطعی: ${toPersianDigits(confirmedSales.length)}`],
+        details: [
+          `تعداد فاکتور فروش قطعی: ${toPersianDigits(confirmedSales.length)}`,
+          ...(returnedSalesSum > 0 ? [`برگشت از فروش: ${formatToman(returnedSalesSum)}`] : []),
+        ],
         timestampIso: lastUpdatedIso,
       },
     });
@@ -1083,7 +1093,7 @@ export function buildHomeDataBundle(
       target: { pillar: 'finance_people', subTarget: 'checks' },
       trace: {
         label: 'چک‌های سررسید نزدیک',
-        formula: 'چک‌های در جریان یا واگذارشده با سررسید ≤ ۱ روز یا عقب‌افتاده',
+        formula: 'چک‌های در جریان یا خوابانده به بانک با سررسید ≤ ۱ روز یا عقب‌افتاده',
         documentIds: dueChecks.slice(0, 5).map((c) => c.serialNumber),
         details: [`جمع مبلغ: ${formatToman(dueSum)}`],
         timestampIso: lastUpdatedIso,
