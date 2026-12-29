@@ -727,6 +727,8 @@ app.post(
       docKind = 'invoice',
       warehouseId,
       separateFromReceipts,
+      originalInvoiceId,
+      withoutOriginalInvoice,
     } = req.body ?? {};
 
     if (s.role === 'salesperson' && (type === 'purchase' || type === 'purchase_return')) {
@@ -768,6 +770,8 @@ app.post(
             docKind,
             warehouseId: warehouseId ? String(warehouseId) : undefined,
             separateFromReceipts: separateFromReceipts === true,
+            originalInvoiceId: originalInvoiceId ? String(originalInvoiceId) : undefined,
+            withoutOriginalInvoice: withoutOriginalInvoice === true,
           }),
         }),
       });
@@ -802,6 +806,8 @@ app.post(
             actor: { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
             invoiceId: String(req.params.id),
             separateFromReceipts: req.body?.separateFromReceipts === true,
+            originalInvoiceId: req.body?.originalInvoiceId ? String(req.body.originalInvoiceId) : undefined,
+            withoutOriginalInvoice: req.body?.withoutOriginalInvoice === true,
           }),
         }),
       });

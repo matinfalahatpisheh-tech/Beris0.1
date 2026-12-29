@@ -203,6 +203,7 @@ export function generateJournalForInvoice(
     | 'remainingCreditRial'
     | 'createdBy'
     | 'cogsTotalRial'
+    | 'stockCostRial'
   >,
   nowIso: string,
   options: { trackInventoryInLedger?: boolean } = {}
@@ -411,12 +412,25 @@ export function generateJournalForInvoice(
         creditRial: 0,
       });
     }
-    lines.push({
-      accountCode: purchaseAssetAccount,
-      accountName: ACCOUNT_NAMES[purchaseAssetAccount],
-      debitRial: 0,
-      creditRial: invoice.taxableBaseRial,
-    });
+    // Goods leave at their own cost; what the supplier credits more or less is a stock difference.
+    const stockCostRial = trackInventory ? (invoice.stockCostRial ?? invoice.taxableBaseRial) : invoice.taxableBaseRial;
+    if (stockCostRial > 0) {
+      lines.push({
+        accountCode: purchaseAssetAccount,
+        accountName: ACCOUNT_NAMES[purchaseAssetAccount],
+        debitRial: 0,
+        creditRial: stockCostRial,
+      });
+    }
+    const priceDifferenceRial = invoice.taxableBaseRial - stockCostRial;
+    if (priceDifferenceRial !== 0) {
+      lines.push({
+        accountCode: '5300',
+        accountName: ACCOUNT_NAMES['5300'],
+        debitRial: priceDifferenceRial < 0 ? -priceDifferenceRial : 0,
+        creditRial: priceDifferenceRial > 0 ? priceDifferenceRial : 0,
+      });
+    }
     if (invoice.taxTotalRial > 0) {
       lines.push({
         accountCode: purchaseVatAccount,

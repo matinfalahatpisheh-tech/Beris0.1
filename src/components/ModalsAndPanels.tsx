@@ -617,6 +617,7 @@ export function QuickActionModal({
 
   const [error, setError] = useState<string | null>(null);
   const [receiptConflict, setReceiptConflict] = useState(false);
+  const [returnCandidates, setReturnCandidates] = useState<Array<{ id: string; number: string; issueDateIso: string }>>([]);
   const [busy, setBusy] = useState(false);
 
   const partiesRef = useRef(parties);
@@ -628,6 +629,7 @@ export function QuickActionModal({
     if (!modalType) return;
     setError(null);
     setReceiptConflict(false);
+    setReturnCandidates([]);
     setBusy(false);
     setDueDays(30);
     setPaymentMode('credit');
@@ -753,9 +755,10 @@ export function QuickActionModal({
     (modalType === 'purchase' || modalType === 'sale_return') &&
     Boolean(products.find((p) => p.id === l.productId)?.trackBatches);
 
-  const submitInvoice = async (separateFromReceipts: boolean) => {
+  const submitInvoice = async (answer: { separateFromReceipts?: true; originalInvoiceId?: string; withoutOriginalInvoice?: true } = {}) => {
     setError(null);
     setReceiptConflict(false);
+    setReturnCandidates([]);
     const sayad = validateSayadId(sayadId);
     if (paymentMode === 'check' && (!sayad.valid || !serialNumber.trim() || !bankName.trim())) {
       setError(sayad.message ?? 'شماره سریال و نام بانک چک را وارد کنید.');
@@ -799,12 +802,14 @@ export function QuickActionModal({
             }
           : {}),
         confirmNow: true,
-        ...(separateFromReceipts ? { separateFromReceipts: true } : {}),
+        ...answer,
       });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطا');
       setReceiptConflict(err instanceof ConflictHttpError && Array.isArray(err.payload?.uninvoicedReceipts));
+      const candidates = err instanceof ConflictHttpError ? err.payload?.originalInvoiceCandidates : undefined;
+      setReturnCandidates(Array.isArray(candidates) ? candidates : []);
     } finally {
       setBusy(false);
     }
@@ -1131,7 +1136,7 @@ export function QuickActionModal({
                   <button
                     type="button"
                     disabled={busy || !invPreview || hasUnpickedLine}
-                    onClick={() => void submitInvoice(false)}
+                    onClick={() => void submitInvoice()}
                     className="flex-1 min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer"
                   >
                     {busy ? 'در حال ثبت...' : 'تأیید و ثبت قطعی'}
@@ -1140,13 +1145,39 @@ export function QuickActionModal({
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => void submitInvoice(true)}
+                      onClick={() => void submitInvoice({ separateFromReceipts: true })}
                       className="flex-1 min-h-[44px] rounded-full border border-[var(--border-hairline)] text-sm font-semibold cursor-pointer disabled:opacity-60"
                     >
                       خرید جداگانه است؛ ثبت شود
                     </button>
                   )}
                 </div>
+                {returnCandidates.length > 0 && (
+                  <div className="space-y-2 text-xs">
+                    <span className="font-semibold">این کالا با کدام فاکتور فروخته شده بود؟</span>
+                    <div className="flex flex-wrap gap-2">
+                      {returnCandidates.map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void submitInvoice({ originalInvoiceId: c.id })}
+                          className="min-h-[36px] px-3 rounded-full border border-[var(--border-hairline)] tabular-nums cursor-pointer disabled:opacity-60"
+                        >
+                          {c.number} · {jalaliDateLabel(c.issueDateIso)}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void submitInvoice({ withoutOriginalInvoice: true })}
+                        className="min-h-[36px] px-3 rounded-full border border-[var(--border-hairline)] cursor-pointer disabled:opacity-60"
+                      >
+                        هیچ‌کدام؛ با بهای فعلی ثبت شود
+                      </button>
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </div>

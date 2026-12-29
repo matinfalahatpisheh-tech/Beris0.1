@@ -31,8 +31,10 @@ import type {
 import { buildOcrDocumentDraft, evaluateUserPolicyAction } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import { addToBatchTx, requireLot, takeFromBatchesTx, warehouseStockQty } from './batchStockService.ts';
+import { consumeLayersTx } from './inventoryAdjustmentService.ts';
 import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
 import { assertMatchesOwnReceipt, assertNoReceiptConflict } from './receiptLinkService.ts';
+import { assertReturnSource, hasConfirmedReturns, resolveReturnSource } from './returnLinkService.ts';
 import { runInTransaction } from './transaction.ts';
 
 export interface LifecycleActor {
@@ -733,7 +735,8 @@ function applyConfirmedInventoryEffects(
   actor: LifecycleActor,
   biz: Business,
   inv: InvoiceRecord,
-  nowIso: string
+  nowIso: string,
+  options: { withoutOriginalInvoice?: boolean } = {}
 ): InvoiceRecord {
   const valuationMethod: InventoryValuationMethod = biz.settings.inventoryValuationMethod ?? 'weighted_avg';
   const defaultWh = getDefaultWarehouseId(db, actor.businessId);
@@ -754,6 +757,8 @@ function applyConfirmedInventoryEffects(
   const batchAllocations: BatchAllocationRecord[] = [];
   const costAllocations: CostAllocationRecord[] = [];
   let cogsTotalRial = 0;
+  let stockCostRial: number | undefined;
+  const returnSource = resolveReturnSource(db, actor.businessId, inv, options.withoutOriginalInvoice);
 
   const insertMovement = db.prepare(
     `INSERT INTO inventory_movements (
@@ -989,21 +994,27 @@ function applyConfirmedInventoryEffects(
       const prod = productsMap.get(line.productId);
       if (!prod) return;
 
+      const fromSale = returnSource?.take(prod.id, line.qty);
       const currentTotals = getProductLayerTotals(layers, prod.id);
-      const unitCost = currentTotals.totalQty > 0 ? currentTotals.avgUnitCostRial : prod.cost_price_rial || line.unitPriceRial;
-      const totalRestored = line.qty * Math.max(0, unitCost);
-      if (prod.track_batches === 1) {
-        const batch = addToBatchTx(db, {
-          ...requireLot(line, prod.name),
-          businessId: actor.businessId,
-          productId: prod.id,
-          warehouseId: targetWhId,
-          qty: line.qty,
-          unitCostRial: unitCost,
-        });
-        batchAllocations.push({ lineIndex, productId: prod.id, ...batch });
-      }
+      const averageCost = currentTotals.totalQty > 0 ? currentTotals.avgUnitCostRial : prod.cost_price_rial || line.unitPriceRial;
+      const totalRestored = fromSale?.valueRial ?? line.qty * Math.max(0, averageCost);
+      const unitCost = roundHalfUp(totalRestored, line.qty);
       cogsTotalRial += totalRestored;
+      if (prod.track_batches === 1) {
+        const lots = fromSale && fromSale.lots.length > 0 ? fromSale.lots : [{ ...requireLot(line, prod.name), qty: line.qty }];
+        for (const lot of lots) {
+          const batch = addToBatchTx(db, {
+            lotNumber: lot.lotNumber,
+            expiryDateIso: lot.expiryDateIso,
+            businessId: actor.businessId,
+            productId: prod.id,
+            warehouseId: targetWhId,
+            qty: lot.qty,
+            unitCostRial: unitCost,
+          });
+          batchAllocations.push({ lineIndex, productId: prod.id, ...batch });
+        }
+      }
 
       const createdIds = insertExactIntegerLayers(db, layers, {
         idPrefix: `svl_ret_${inv.id}_${lineIndex}_${Math.random().toString(36).slice(2, 5)}`,
@@ -1075,28 +1086,33 @@ function applyConfirmedInventoryEffects(
         defaultWarehouseId: defaultWh,
         fallbackUnitCostRial: prod.cost_price_rial,
       });
-      for (const c of costRes.consumptions) {
-        consumeLayerStmt.run(c.qty, c.layerId, actor.businessId);
-        const memLayer = layers.find((l) => l.id === c.layerId);
-        if (memLayer) memLayer.remainingQty = Math.max(0, memLayer.remainingQty - c.qty);
-        costAllocations.push({
-          lineIndex,
-          productId: prod.id,
-          layerId: c.layerId,
-          qty: c.qty,
-          unitCostRial: c.unitCostRial,
-          totalCostRial: c.totalCostRial,
-        });
+      consumeLayersTx(db, actor, {
+        productId: prod.id,
+        warehouseId: targetWhId,
+        qty: line.qty,
+        sourceId: inv.id,
+        dateIso: inv.issueDateIso,
+      });
+      stockCostRial = (stockCostRial ?? 0) + costRes.cogsTotalRial;
+      if (valuationMethod === 'fifo') {
+        for (const c of costRes.consumptions) {
+          costAllocations.push({ lineIndex, productId: prod.id, layerId: c.layerId, qty: c.qty, unitCostRial: c.unitCostRial, totalCostRial: c.totalCostRial });
+        }
       }
+      // Without a layer of its own (pooled average, or stock that had no layer) the reversal builds one from this cost.
+      const restQty = line.qty - (valuationMethod === 'fifo' ? costRes.consumptions.reduce((s, c) => s + c.qty, 0) : 0);
+      if (restQty > 0) {
+        const restRial = costRes.cogsTotalRial - (valuationMethod === 'fifo' ? costRes.consumptions.reduce((s, c) => s + c.totalCostRial, 0) : 0);
+        costAllocations.push({ lineIndex, productId: prod.id, qty: restQty, unitCostRial: roundHalfUp(restRial, restQty), totalCostRial: restRial });
+      }
+      const remainingLayers = loadValuationLayers(db, actor.businessId, productScope);
+      layers.splice(0, layers.length, ...remainingLayers);
+      const totalsAfter = getProductLayerTotals(layers, prod.id);
       // assertStockAvailable guarantees no clamping, so the reversal can add back exactly line.qty.
       const nextStockQty = prod.stock_qty - line.qty;
       prod.stock_qty = nextStockQty;
-      db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
-        nextStockQty,
-        nowIso,
-        prod.id,
-        actor.businessId
-      );
+      if (totalsAfter.totalQty > 0) prod.cost_price_rial = totalsAfter.avgUnitCostRial;
+      updateProductStmt.run(nextStockQty, prod.cost_price_rial, nowIso, prod.id, actor.businessId);
       insertMovement.run(
         `mov_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         actor.businessId,
@@ -1120,6 +1136,8 @@ function applyConfirmedInventoryEffects(
     batchAllocations: batchAllocations.length > 0 ? batchAllocations : inv.batchAllocations,
     costAllocations: costAllocations.length > 0 ? costAllocations : undefined,
     cogsTotalRial: cogsTotalRial > 0 ? cogsTotalRial : undefined,
+    ...(returnSource ? { originalInvoiceId: returnSource.originalInvoiceId } : {}),
+    ...(stockCostRial !== undefined ? { stockCostRial } : {}),
     valuationMethod,
   };
 }
@@ -1186,6 +1204,10 @@ export interface CreateInvoiceTxParams {
   goodsReceiptId?: string;
   /** A person confirmed that these goods are not the ones on an uninvoiced receipt. */
   separateFromReceipts?: boolean;
+  /** Sale return: the sale the goods come back from. */
+  originalInvoiceId?: string;
+  /** Sale return: a person confirmed that no invoice of these goods exists here. */
+  withoutOriginalInvoice?: boolean;
 }
 
 export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams): { invoice: InvoiceRecord } {
@@ -1200,6 +1222,9 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
     const finalConfirmNow = cleanDocKind === 'invoice' ? Boolean(params.confirmNow) : false;
     const issueDateIso = String(params.issueDateIso || todayIsoDate());
     const dueDateIso = String(params.dueDateIso || issueDateIso);
+
+    const originalInvoiceId = type === 'sale_return' && params.originalInvoiceId ? String(params.originalInvoiceId) : undefined;
+    if (originalInvoiceId) assertReturnSource(db, actor.businessId, String(params.partyId), originalInvoiceId);
 
     let linkedSalesOrder: SalesOrderInvoiceSource | undefined;
     if (params.salesOrderId) {
@@ -1332,6 +1357,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       version: 1,
       updatedAt: nowIso,
       salesOrderId: params.salesOrderId,
+      ...(originalInvoiceId ? { originalInvoiceId } : {}),
       ...(params.goodsReceiptId ? { goodsReceiptId: params.goodsReceiptId, inventoryReceiptManaged: true } : {}),
       cheque: computed.paidCheckRial > 0 && params.cheque ? requireChequeDetails(params.cheque) : undefined,
       moadianStatus: biz.settings.enableMoadianPrep
@@ -1345,7 +1371,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
 
     if (finalConfirmNow) {
       assertNoReceiptConflict(db, actor.businessId, record, params.separateFromReceipts);
-      record = applyConfirmedInventoryEffects(db, actor, biz, record, nowIso);
+      record = applyConfirmedInventoryEffects(db, actor, biz, record, nowIso, params);
       const journal = generateJournalForInvoice(record, nowIso, { trackInventoryInLedger: true });
       insertJournalEntryRow(db, journal);
       recordInvoiceChequeTx(db, actor, record);
@@ -1464,7 +1490,7 @@ function buildPurchaseMatchFingerprint(invoice: Pick<InvoiceRecord, 'lines'>): s
 
 export function confirmDraftInvoiceTx(
   db: DatabaseSync,
-  params: { actor: LifecycleActor; invoiceId: string; separateFromReceipts?: boolean }
+  params: { actor: LifecycleActor; invoiceId: string; separateFromReceipts?: boolean; originalInvoiceId?: string; withoutOriginalInvoice?: boolean }
 ): { invoice: InvoiceRecord } {
   return runInTransaction(db, () => {
     const { actor, invoiceId } = params;
@@ -1586,6 +1612,7 @@ export function confirmDraftInvoiceTx(
 
     let updated: InvoiceRecord = {
       ...inv,
+      ...(inv.type === 'sale_return' && params.originalInvoiceId ? { originalInvoiceId: params.originalInvoiceId } : {}),
       status: 'confirmed',
       number: confirmedNumber,
       confirmedAt: nowIso,
@@ -1596,7 +1623,7 @@ export function confirmDraftInvoiceTx(
     // OCR supplier bills are financially posted after confirmation, but physical stock
     // and valuation layers are managed only by the GRN workflow.
     if (!(updated.type === 'purchase' && updated.inventoryReceiptManaged)) {
-      updated = applyConfirmedInventoryEffects(db, actor, biz, updated, nowIso);
+      updated = applyConfirmedInventoryEffects(db, actor, biz, updated, nowIso, params);
     }
     const journal = generateJournalForInvoice(updated, nowIso, { trackInventoryInLedger: true });
     insertJournalEntryRow(db, journal);
@@ -1824,6 +1851,9 @@ export function reverseConfirmedInvoiceTx(
       );
     }
 
+    if (inv.type === 'sale' && hasConfirmedReturns(db, actor.businessId, inv.id)) {
+      throw new HttpServiceError(409, 'برای این فروش برگشت ثبت شده است؛ ابتدا فاکتور برگشت آن را برگردانید.');
+    }
     assertPeriodNotLocked(inv.issueDateIso, biz.settings.lockedUntilIso);
     const origRow = db
       .prepare('SELECT * FROM journal_entries WHERE reference_id = ? AND business_id = ? AND is_reversal = 0 LIMIT 1')
@@ -2092,15 +2122,33 @@ export function reverseConfirmedInvoiceTx(
       );
       for (const c of inv.costAllocations ?? []) {
         if (c.layerId && c.qty > 0) restoreLayerStmt.run(c.qty, c.layerId, actor.businessId);
+        else if (c.qty > 0) {
+          insertExactIntegerLayers(db, layers, {
+            idPrefix: `svl_rev_${inv.id}_${c.lineIndex}_${Math.random().toString(36).slice(2, 7)}`,
+            businessId: actor.businessId,
+            productId: c.productId,
+            warehouseId: targetWhId,
+            sourceType: 'adjustment',
+            sourceId: inv.id,
+            qty: c.qty,
+            totalValueRial: c.totalCostRial,
+            acquiredDateIso: inv.issueDateIso,
+            nowIso,
+          });
+        }
       }
+      const restoredLayers = loadValuationLayers(db, actor.businessId, productScope);
       for (const line of inv.lines) {
         if (!line.productId) continue;
         const prod = productsMap.get(line.productId);
         if (!prod) continue;
         const nextStock = prod.stock_qty + line.qty;
         prod.stock_qty = nextStock;
-        db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
+        const totalsAfter = getProductLayerTotals(restoredLayers, prod.id);
+        if (totalsAfter.totalQty > 0) prod.cost_price_rial = totalsAfter.avgUnitCostRial;
+        db.prepare('UPDATE products SET stock_qty = ?, cost_price_rial = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
           nextStock,
+          prod.cost_price_rial,
           nowIso,
           prod.id,
           actor.businessId

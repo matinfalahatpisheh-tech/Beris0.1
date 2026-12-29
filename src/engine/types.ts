@@ -358,6 +358,10 @@ export interface InvoiceRecord extends ComputedInvoice {
   cheque?: ChequeDetails;
   /** OCR purchase bill: GRN owns stock quantity and valuation layers. */
   inventoryReceiptManaged?: boolean;
+  /** The sale a sale return takes goods back from. */
+  originalInvoiceId?: string;
+  /** Cost of the goods a purchase return took out of stock; its price may differ. */
+  stockCostRial?: number;
   /** The goods receipt this purchase invoice was made from. */
   goodsReceiptId?: string;
   /** What is still unpaid after settlements; the server sets it when a settlement was allocated to the invoice. */
