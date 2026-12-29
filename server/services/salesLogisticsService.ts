@@ -2,8 +2,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
-import { userRoleToRoleId } from '../../src/engine/policies.ts';
-import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { insertAuditLogRow } from '../db.ts';
+import { assertActorHolds, seesWholeBusiness } from './actorAuthorization.ts';
 import {
   consumeDispatchedInventoryTx,
   HttpServiceError,
@@ -89,14 +89,6 @@ function safeParse<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-function getEffectiveRole(db: DatabaseSync, actor: LifecycleActor): string {
-  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  if (policy && !policy.active) {
-    throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
-  }
-  return policy?.role ?? userRoleToRoleId(actor.role);
-}
-
 function nextDocNumber(db: DatabaseSync, table: string, prefix: string, businessId: string): string {
   const row = db
     .prepare(`SELECT COUNT(*) as c FROM ${table} WHERE business_id = ?`)
@@ -105,23 +97,21 @@ function nextDocNumber(db: DatabaseSync, table: string, prefix: string, business
 }
 
 export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActor) {
-  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  if (policy && !policy.active) {
-    throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
-  }
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
-  if (roleId === 'hr' || roleId === 'restricted') {
-    throw new HttpServiceError(403, 'مجوز دسترسی به فروش و ارسال را ندارید.');
-  }
+  const auth = assertActorHolds(
+    db,
+    actor,
+    ['sales.customer.read', 'inventory.item.read'],
+    'مجوز دسترسی به فروش و ارسال را ندارید.'
+  );
 
-  const isPrivileged = actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant';
-  const partyScoped = !isPrivileged && (roleId === 'sales' || roleId === 'medical_plugin');
+  const isPrivileged = seesWholeBusiness(auth);
+  const partyScoped = !isPrivileged && ['sales', 'medical_plugin'].includes(auth.effectiveRoleId);
 
   // Scope filters are applied in SQL (before LIMIT) so older in-scope rows are not
   // pushed out by newer rows the user may not see. Fail-closed: an empty scope yields no rows.
   const assignedPartySql =
     'party_id IN (SELECT id FROM parties WHERE business_id = ? AND assigned_salesperson_id = ?)';
-  const allowedWarehouseIds = policy?.allowedWarehouseIds ?? [];
+  const allowedWarehouseIds = auth.scopes.allowedWarehouseIds;
   const warehouseScoped = !isPrivileged && !partyScoped;
   const warehouseAllowed = (wid: string) =>
     isWarehouseAllowedFailClosed('explicit_only', allowedWarehouseIds, wid);
@@ -266,9 +256,9 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
     reservations,
     deliveries,
     permissions: {
-      canCreateOrder: actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant' || roleId === 'sales',
-      canDispatch: actor.role === 'owner' || roleId === 'admin' || roleId === 'warehouse' || roleId === 'sales',
-      canReturnDelivery: actor.role === 'owner' || roleId === 'admin' || roleId === 'sales',
+      canCreateOrder: auth.permissions.includes('sales.order.manage'),
+      canDispatch: auth.permissions.includes('sales.order.manage') || auth.permissions.includes('inventory.movement.create'),
+      canReturnDelivery: auth.permissions.includes('sales.return.create'),
     },
   };
 }
@@ -288,10 +278,7 @@ export function createSalesOrderTx(
     notes?: string;
   }
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales') {
-    throw new HttpServiceError(403, 'مجوز ثبت سفارش فروش را ندارید.');
-  }
+  const auth = assertActorHolds(db, actor, ['sales.order.manage'], 'مجوز ثبت سفارش فروش را ندارید.');
   if (!Array.isArray(params.lines) || params.lines.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک قلم کالا برای سفارش فروش الزامی است.');
   }
@@ -309,9 +296,7 @@ export function createSalesOrderTx(
     if (!party) throw new HttpServiceError(404, 'مشتری یافت نشد.');
 
     if (
-      actor.role !== 'owner' &&
-      roleId !== 'admin' &&
-      roleId !== 'accountant' &&
+      !seesWholeBusiness(auth) &&
       party.assigned_salesperson_id !== actor.userId
     ) {
       throw new HttpServiceError(403, 'این مشتری به شما تخصیص داده نشده است و مجاز به ثبت سفارش برای آن نیستید.');
@@ -409,10 +394,7 @@ export function reserveSalesOrderInventoryTx(
   actor: LifecycleActor,
   salesOrderId: string
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales' && roleId !== 'warehouse') {
-    throw new HttpServiceError(403, 'مجوز رزرو موجودی سفارش فروش را ندارید.');
-  }
+  assertActorHolds(db, actor, ['sales.order.manage', 'inventory.movement.create'], 'مجوز رزرو موجودی سفارش فروش را ندارید.');
 
   return runInTransaction(db, () => {
     const so = db
@@ -498,10 +480,7 @@ export function dispatchDeliveryOrderTx(
     lines: Array<{ productId: string; qty: number }>;
   }
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'warehouse' && roleId !== 'sales') {
-    throw new HttpServiceError(403, 'مجوز ارسال حواله و تحویل کالا را ندارید.');
-  }
+  assertActorHolds(db, actor, ['sales.order.manage', 'inventory.movement.create'], 'مجوز ارسال حواله و تحویل کالا را ندارید.');
   if (!Array.isArray(params.lines) || params.lines.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک قلم کالا برای ارسال الزامی است.');
   }
@@ -714,10 +693,7 @@ export function cancelSalesOrderTx(
   actor: LifecycleActor,
   salesOrderId: string
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales' && roleId !== 'warehouse') {
-    throw new HttpServiceError(403, 'مجوز لغو سفارش فروش را ندارید.');
-  }
+  const auth = assertActorHolds(db, actor, ['sales.order.manage', 'inventory.movement.create'], 'مجوز لغو سفارش فروش را ندارید.');
 
   return runInTransaction(db, () => {
     const so = db
@@ -727,7 +703,7 @@ export function cancelSalesOrderTx(
       | undefined;
     if (!so) throw new HttpServiceError(404, 'سفارش فروش یافت نشد.');
 
-    if (actor.role !== 'owner' && roleId === 'sales') {
+    if (!seesWholeBusiness(auth) && !auth.permissions.includes('inventory.movement.create')) {
       const party = db
         .prepare('SELECT assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?')
         .get(so.party_id, actor.businessId) as { assigned_salesperson_id: string | null } | undefined;
@@ -803,10 +779,7 @@ export function updateDeliveryStatusTx(
     failureReason?: string;
   }
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'warehouse' && roleId !== 'sales') {
-    throw new HttpServiceError(403, 'مجوز ثبت نتیجه تحویل ندارید.');
-  }
+  assertActorHolds(db, actor, ['sales.order.manage', 'inventory.movement.create'], 'مجوز ثبت نتیجه تحویل ندارید.');
 
   return runInTransaction(db, () => {
     const dlv = db

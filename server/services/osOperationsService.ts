@@ -21,12 +21,12 @@ import {
   deriveDefaultHandoffStateFromStage,
   deriveStageFromHandoffState,
   evaluateActionPolicy,
-  hasPayrollAccess,
+
   isWithinShiftWindow,
   roleIdToUserRole,
   userRoleToRoleId,
 } from '../../src/engine/policies.ts';
-import { evaluateSegregationOfDuties } from '../../src/engine/segregationOfDuties.ts';
+
 import type {
   EmployeeRecord,
   JournalEntry,
@@ -35,10 +35,11 @@ import type {
 } from '../../src/engine/types.ts';
 import { revokeAllUserSessions } from '../auth.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { assertActorPermission, enforceSegregationOfDuties, sodAudit } from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
-const VALID_ROLES = new Set<RoleId>([
+export const ASSIGNABLE_ROLES: ReadonlySet<RoleId> = new Set<RoleId>([
   'admin',
   'accountant',
   'buyer',
@@ -75,6 +76,23 @@ const PAYROLL_TRANSITIONS: Record<PayrollRun['status'], PayrollRun['status'][]> 
   posted: [],
 };
 
+/** Refuses to take the business away from its last active owner; only an owner could ever give it back. */
+export function assertNotLastOwner(db: DatabaseSync, businessId: string, userId: string): void {
+  const other = db
+    .prepare(
+      `SELECT 1 FROM users u
+       LEFT JOIN user_policies p ON p.user_id = u.id AND p.business_id = u.business_id
+       WHERE u.business_id = ? AND u.id <> ? AND u.role = 'owner' AND COALESCE(p.active, 1) = 1`
+    )
+    .get(businessId, userId);
+  if (!other) {
+    throw new HttpServiceError(
+      409,
+      'این حساب تنها مالک فعال کسب‌وکار است. اول یک مالک دیگر تعیین کنید، بعد نقش یا وضعیت آن را تغییر دهید.'
+    );
+  }
+}
+
 export function upsertUserPolicyTx(
   db: DatabaseSync,
   actor: LifecycleActor,
@@ -98,7 +116,7 @@ export function upsertUserPolicyTx(
 
     const existing = loadUserPolicyRow(db, actor.businessId, targetUserId) ?? createDefaultUserPolicy(userRow, whIds);
 
-    const nextRole: RoleId = patch.role && VALID_ROLES.has(patch.role) ? patch.role : existing.role;
+    const nextRole: RoleId = patch.role && ASSIGNABLE_ROLES.has(patch.role) ? patch.role : existing.role;
     const nextShift = patch.shift
       ? {
           daysOfWeek: Array.isArray(patch.shift.daysOfWeek)
@@ -173,6 +191,10 @@ export function upsertUserPolicyTx(
             ? patch.canAccessPayroll
             : existing.canAccessPayroll === true,
     };
+
+    if (userRow.role === 'owner' && existing.active && (nextPolicy.role !== 'admin' || !nextPolicy.active)) {
+      assertNotLastOwner(db, actor.businessId, userRow.id);
+    }
 
     const nowIso = new Date().toISOString();
     db.prepare(
@@ -548,6 +570,7 @@ export function transitionHandoffStageTx(
       const evalCheck = evaluateActionPolicy({
         policy: actorPolicy,
         amountRial: row.amount_rial ?? 0,
+        warehouseId: null,
         isWithinShift: isWithinShiftWindow(actorPolicy.shift),
         action: 'approve_posting',
       });
@@ -711,6 +734,7 @@ export function handoffOcrReviewToPodTx(
     if (actorPolicy) {
       const check = evaluateActionPolicy({
         policy: actorPolicy,
+        warehouseId: null,
         isWithinShift: isWithinShiftWindow(actorPolicy.shift),
         action: 'handoff_to_pod',
       });
@@ -853,11 +877,7 @@ export function createPayrollRunTx(
   }
 ): { payrollRun: PayrollRun } {
   return runInTransaction(db, () => {
-    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-    const actorRoleId = actorPolicy?.role ?? userRoleToRoleId(actor.role);
-    if (!hasPayrollAccess(actorRoleId, actorPolicy)) {
-      throw new HttpServiceError(403, 'دسترسی به ایجاد لیست حقوق و دستمزد مجاز نیست.');
-    }
+    assertActorPermission(db, actor, 'hr.payroll.prepare', {}, 'دسترسی به ایجاد لیست حقوق و دستمزد مجاز نیست.');
 
     const periodJalali = String(params.periodJalali || '').trim();
     if (periodJalali.length < 4) {
@@ -972,29 +992,29 @@ export function transitionPayrollRunTx(
       );
     }
 
-    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-    const actorRoleId = actorPolicy?.role ?? userRoleToRoleId(actor.role);
-    if (!hasPayrollAccess(actorRoleId, actorPolicy)) {
-      throw new HttpServiceError(403, 'دسترسی به عملیات حقوق و دستمزد مجاز نیست.');
-    }
-
-    if ((params.nextStatus === 'approved' || params.nextStatus === 'posted') && actor.role !== 'owner' && actor.role !== 'accountant') {
-      throw new HttpServiceError(403, 'تأیید و ثبت حسابداری حقوق فقط برای مدیر یا حسابدار مجاز است.');
-    }
+    const preparing = params.nextStatus === 'draft' || params.nextStatus === 'accountant_review';
+    const auth = assertActorPermission(
+      db,
+      actor,
+      preparing
+        ? ['hr.payroll.prepare', 'finance.payroll.approve']
+        : params.nextStatus === 'posted'
+          ? 'finance.payroll.post'
+          : 'finance.payroll.approve',
+      {},
+      preparing
+        ? 'دسترسی به عملیات حقوق و دستمزد مجاز نیست.'
+        : 'تأیید، پرداخت و ثبت حسابداری حقوق فقط برای مدیر یا حسابدارِ دارای دسترسی حقوق مجاز است.'
+    );
 
     // Maker-checker control via canonical Segregation of Duties engine
-    if (params.nextStatus === 'approved') {
-      const sod = evaluateSegregationOfDuties({
-        action: 'payroll.approve',
-        creatorUserId: row.created_by,
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        isOwner: actor.role === 'owner',
-      });
-      if (!sod.allowed) {
-        throw new HttpServiceError(403, sod.reasonFa ?? 'طبق کنترل تفکیک وظایف، تهیه‌کننده لیست حقوق مجاز به تأیید نهایی لیست خودش نیست.');
-      }
-    }
+    const sodException =
+      params.nextStatus === 'approved'
+        ? enforceSegregationOfDuties(db, actor, auth, {
+            action: 'payroll.approve',
+            creatorUserId: row.created_by,
+          })
+        : null;
 
     const lines = JSON.parse(row.lines_json) as PayrollLine[];
     const nowIso = new Date().toISOString();
@@ -1108,7 +1128,7 @@ export function transitionPayrollRunTx(
       targetId: row.id,
       summary: `وضعیت لیست حقوق ${row.period_jalali} به «${params.nextStatus}» تغییر یافت`,
       beforeJson: JSON.stringify({ status: row.status }),
-      afterJson: JSON.stringify({ status: params.nextStatus, journalEntryId }),
+      afterJson: JSON.stringify({ status: params.nextStatus, journalEntryId, ...sodAudit(sodException) }),
     });
 
     return {

@@ -194,14 +194,15 @@ describe('V2.0 Security & Centralized Authorization Architecture', () => {
     const accActor = { userId: 'u_acc', businessId: 'biz_v2', name: 'حسابدار', role: 'accountant' as const };
     const hrActor = { userId: 'u_hr', businessId: 'biz_v2', name: 'منابع انسانی', role: 'hr' as const };
 
-    // Accountant prepares a payroll run
-    const { payrollRun } = createPayrollRunTx(mem, accActor, {
+    // HR prepares; the run is then attributed to the accountant to exercise maker-checker below
+    const { payrollRun } = createPayrollRunTx(mem, hrActor, {
       periodJalali: '1405/09',
       adjustmentsByEmployee: {
         emp_1: { overtimePayRial: 20_000_000, applyInsuranceEstimate: true },
       },
     });
     transitionPayrollRunTx(mem, hrActor, { runId: payrollRun.id, nextStatus: 'accountant_review' });
+    mem.prepare('UPDATE payroll_runs SET created_by = ? WHERE id = ?').run(accActor.userId, payrollRun.id);
 
     // Maker-checker: accountant CANNOT self-approve the payroll run they created!
     expect(() =>

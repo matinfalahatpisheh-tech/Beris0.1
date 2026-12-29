@@ -340,7 +340,8 @@ export function isWithinShiftWindow(shift: ShiftWindow, nowDate: Date = new Date
 export function evaluateActionPolicy(params: {
   policy: UserPolicy;
   amountRial?: number;
-  warehouseId?: string;
+  /** `null` says this work has no warehouse; `undefined` means it was not stated and is refused. */
+  warehouseId?: string | null;
   isWithinShift: boolean;
   action: 'create_draft' | 'handoff_to_pod' | 'approve_posting';
 }): { allowed: boolean; reasonFa?: string; requiresEscalation?: boolean } {
@@ -354,17 +355,18 @@ export function evaluateActionPolicy(params: {
   }
   const requiresWarehouseScope =
     policy.role !== 'admin' && policy.role !== 'accountant' && policy.role !== 'hr';
-  if (requiresWarehouseScope) {
+  if (requiresWarehouseScope && warehouseId !== null) {
     if (policy.allowedWarehouseIds.length === 0) {
       return { allowed: false, reasonFa: 'هیچ انباری به این کاربر تخصیص داده نشده است.' };
     }
     if (!warehouseId || !policy.allowedWarehouseIds.includes(warehouseId)) {
       return { allowed: false, reasonFa: 'این انبار نامشخص است یا در محدوده دسترسی فردی شما نیست.' };
     }
-  } else if (warehouseId && policy.allowedWarehouseIds.length > 0 && !policy.allowedWarehouseIds.includes(warehouseId)) {
-    return { allowed: false, reasonFa: 'این انبار در محدوده دسترسی فردی شما نیست.' };
   }
-  if (action === 'approve_posting' && amountRial > policy.approvalLimitRial) {
+  // Admin and accountant work across every warehouse (same rule as the effective permission scope),
+  // so a stale warehouse list in their policy never blocks them.
+  // The owner has no ceiling: there is nobody above them to refer the document to.
+  if (action === 'approve_posting' && policy.role !== 'admin' && amountRial > policy.approvalLimitRial) {
     return {
       allowed: false,
       requiresEscalation: true,
@@ -377,7 +379,8 @@ export function evaluateActionPolicy(params: {
 export interface PolicyEvaluationInput {
   policy: UserPolicy;
   amountRial?: number;
-  warehouseId?: string;
+  /** `null` says this work has no warehouse; `undefined` means it was not stated and is refused. */
+  warehouseId?: string | null;
   customerGroupId?: string;
   action?: 'create_draft' | 'handoff_to_pod' | 'approve_posting';
   nowDate?: Date;

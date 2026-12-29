@@ -1,7 +1,8 @@
 import type { Express } from 'express';
 import { ROLE_WORKSPACE_CONFIGS, userRoleToRoleId } from '../../src/engine/policies.ts';
-import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
+import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { db, loadUserPolicyRow } from '../db.ts';
+import { requireAnyPermission, requirePermission, requireRole } from '../services/authorizationService.ts';
 import { HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import {
   addPodPinnedNoteTx,
@@ -14,6 +15,7 @@ import {
   verifyOcrReviewFieldsTx,
 } from '../services/osOperationsService.ts';
 import { executeIdempotentMutation } from '../services/transaction.ts';
+import { createUserTx, resetUserPasswordTx } from '../services/userManagementService.ts';
 
 function handleRouteError(res: { status: (code: number) => { json: (body: unknown) => void } }, err: unknown, fallback: string) {
   if (err instanceof HttpServiceError) {
@@ -53,6 +55,29 @@ export function registerOsCoreRoutes(app: Express): void {
         res.json(result);
       } catch (err) {
         handleRouteError(res, err, 'خطا در ذخیره سیاست دسترسی کاربر.');
+      }
+    }
+  );
+
+  // Add a team member with a temporary password (Owner only)
+  app.post('/api/os/users', requireAuth, requireRole(['owner']), (req: AuthenticatedRequest, res) => {
+    try {
+      res.status(201).json(createUserTx(db, req.session!, req.body ?? {}));
+    } catch (err) {
+      handleRouteError(res, err, 'خطا در افزودن کاربر.');
+    }
+  });
+
+  // Give a team member a new temporary password (Owner only)
+  app.post(
+    '/api/os/users/:userId/reset-password',
+    requireAuth,
+    requireRole(['owner']),
+    (req: AuthenticatedRequest, res) => {
+      try {
+        res.json(resetUserPasswordTx(db, req.session!, String(req.params.userId), req.body?.password));
+      } catch (err) {
+        handleRouteError(res, err, 'خطا در بازنشانی رمز کاربر.');
       }
     }
   );
@@ -207,7 +232,7 @@ export function registerOsCoreRoutes(app: Express): void {
   app.post(
     '/api/hr/payroll-runs',
     requireAuth,
-    requireRole(['owner', 'accountant']),
+    requirePermission('hr.payroll.prepare'),
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
       const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
@@ -238,7 +263,7 @@ export function registerOsCoreRoutes(app: Express): void {
   app.post(
     '/api/hr/payroll-runs/:id/transition',
     requireAuth,
-    requireRole(['owner', 'accountant']),
+    requireAnyPermission(['hr.payroll.prepare', 'finance.payroll.approve']),
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
       const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);

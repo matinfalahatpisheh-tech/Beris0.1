@@ -1,7 +1,8 @@
 import type { Express } from 'express';
 import { createHash } from 'node:crypto';
 import { appendAuditLog, db } from '../db.ts';
-import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
+import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
+import { requireRole } from '../services/authorizationService.ts';
 import { createRateLimiter } from '../middleware/security.ts';
 import { aiSourcesFor } from '../ai/sources.ts';
 import { analyzeWorkbookWithAi } from '../ai/workbookIntelligence.ts';

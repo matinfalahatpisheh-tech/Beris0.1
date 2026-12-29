@@ -8,7 +8,7 @@ import {
   type ScopeCheckTarget,
 } from '../../src/engine/authorization.ts';
 import type { RoleId, UserPolicy } from '../../src/engine/osContracts.ts';
-import { userRoleToRoleId } from '../../src/engine/policies.ts';
+import { roleIdToUserRole, userRoleToRoleId } from '../../src/engine/policies.ts';
 import type { EnabledModule, UserRole } from '../../src/engine/types.ts';
 import type { AuthenticatedRequest } from '../auth.ts';
 import { db as defaultDb, insertAuditLogRow, loadUserPolicyRow, prepareCached } from '../db.ts';
@@ -215,6 +215,36 @@ export function requireAnyPermission(
       return;
     }
 
+    next();
+  };
+}
+
+/**
+ * Guard for routes that are not described by a single permission. It looks at the roles the person holds
+ * right now (own role, extra positions, delegations), so it cannot disagree with requirePermission:
+ *   - ownership is never delegated; a delegated admin passes everything except owner-only routes;
+ *   - medical_plugin is stored as a salesperson but holds none of the salesperson's rights.
+ */
+export function requireRole(allowedRoles: UserRole[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    const session = req.session;
+    if (!session) {
+      res.status(401).json({ error: 'لطفاً ابتدا وارد شوید.' });
+      return;
+    }
+    const ctx = resolveEffectiveAuthContext(defaultDb, session);
+    const allowed =
+      ctx.active &&
+      (ctx.isOwnerOrAdmin
+        ? allowedRoles.includes('owner')
+        : ctx.activeRoles.some((roleId) => {
+            if (roleId === 'admin') return allowedRoles.some((r) => r !== 'owner');
+            return roleId !== 'medical_plugin' && allowedRoles.includes(roleIdToUserRole(roleId));
+          }));
+    if (!allowed) {
+      res.status(403).json({ error: 'نقش کاربری شما مجوز انجام این عملیات را ندارد.' });
+      return;
+    }
     next();
   };
 }

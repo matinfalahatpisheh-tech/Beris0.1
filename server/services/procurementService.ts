@@ -2,9 +2,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
-import { userRoleToRoleId } from '../../src/engine/policies.ts';
-import { evaluateSegregationOfDuties } from '../../src/engine/segregationOfDuties.ts';
-import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { insertAuditLogRow } from '../db.ts';
+import {
+  assertActorHolds,
+  assertActorPermission,
+  enforceSegregationOfDuties,
+  sodAuditJson,
+  type SodException,
+} from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -39,37 +44,6 @@ function safeParse<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
-function getEffectiveRole(db: DatabaseSync, actor: LifecycleActor): string {
-  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  if (policy && !policy.active) {
-    throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
-  }
-  return policy?.role ?? userRoleToRoleId(actor.role);
-}
-
-function assertProcurementRead(db: DatabaseSync, actor: LifecycleActor): string {
-  const roleId = getEffectiveRole(db, actor);
-  if (!['admin', 'accountant', 'buyer', 'warehouse'].includes(roleId)) {
-    throw new HttpServiceError(403, 'نقش فعلی مجوز مشاهده اطلاعات تدارکات را ندارد.');
-  }
-  return roleId;
-}
-
-function assertCanCreateRequisition(db: DatabaseSync, actor: LifecycleActor): void {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'accountant' && roleId !== 'buyer') {
-    throw new HttpServiceError(403, 'مجوز ثبت درخواست خرید را ندارید.');
-  }
-}
-
-function assertCanApproveProcurement(db: DatabaseSync, actor: LifecycleActor): string {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'accountant') {
-    throw new HttpServiceError(403, 'فقط مالک، مدیر سیستم یا حسابدار مجاز به تأیید درخواست/سفارش خرید است.');
-  }
-  return roleId;
-}
-
 function nextDocNumber(db: DatabaseSync, table: string, prefix: string, businessId: string): string {
   const row = db
     .prepare(`SELECT COUNT(*) as c FROM ${table} WHERE business_id = ?`)
@@ -78,10 +52,15 @@ function nextDocNumber(db: DatabaseSync, table: string, prefix: string, business
 }
 
 export function getProcurementOverview(db: DatabaseSync, actor: LifecycleActor) {
-  const roleId = assertProcurementRead(db, actor);
-  const canApprove = actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant';
-  const canReceive = actor.role === 'owner' || roleId === 'admin' || roleId === 'warehouse' || roleId === 'buyer';
-  const canMatch = actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant' || roleId === 'buyer';
+  const auth = assertActorHolds(
+    db,
+    actor,
+    ['procurement.supplier.read'],
+    'نقش فعلی مجوز مشاهده اطلاعات تدارکات را ندارد.'
+  );
+  const canApprove = auth.permissions.includes('procurement.request.approve');
+  const canReceive = auth.permissions.includes('inventory.receipt.confirm');
+  const canMatch = auth.permissions.includes('procurement.three_way_match.manage');
 
   const requisitions = (
     db
@@ -195,7 +174,7 @@ export function createPurchaseRequisitionTx(
     notes?: string;
   }
 ) {
-  assertCanCreateRequisition(db, actor);
+  assertActorHolds(db, actor, ['procurement.request.create'], 'مجوز ثبت درخواست خرید را ندارید.');
   if (!Array.isArray(params.lines) || params.lines.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک قلم کالا برای درخواست خرید الزامی است.');
   }
@@ -269,12 +248,17 @@ export function decidePurchaseRequisitionTx(
   actor: LifecycleActor,
   params: { prId: string; decision: 'approve' | 'reject'; reason?: string }
 ) {
-  assertCanApproveProcurement(db, actor);
+  assertActorHolds(
+    db,
+    actor,
+    ['procurement.request.approve'],
+    'فقط مالک، مدیر سیستم یا حسابدار مجاز به تأیید درخواست/سفارش خرید است.'
+  );
   return runInTransaction(db, () => {
     const row = db
       .prepare('SELECT * FROM purchase_requisitions WHERE id = ? AND business_id = ?')
       .get(params.prId, actor.businessId) as
-      | { id: string; number: string; status: string; requested_by_user_id: string }
+      | { id: string; number: string; status: string; requested_by_user_id: string; estimated_total_rial: number }
       | undefined;
     if (!row) throw new HttpServiceError(404, 'درخواست خرید یافت نشد.');
     if (row.status !== 'pending_approval' && row.status !== 'draft') {
@@ -282,17 +266,16 @@ export function decidePurchaseRequisitionTx(
     }
 
     // Segregation of duties: non-owner cannot self-approve their own requisition
+    let sodException: SodException | null = null;
     if (params.decision === 'approve') {
-      const sod = evaluateSegregationOfDuties({
+      const auth = assertActorPermission(db, actor, 'procurement.request.approve', {
+        amountRial: Number(row.estimated_total_rial ?? 0),
+      });
+      sodException = enforceSegregationOfDuties(db, actor, auth, {
         action: 'procurement.pr.approve',
         creatorUserId: row.requested_by_user_id,
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        isOwner: actor.role === 'owner',
+        amountRial: Number(row.estimated_total_rial ?? 0),
       });
-      if (!sod.allowed) {
-        throw new HttpServiceError(403, sod.reasonFa ?? 'تأیید درخواست خرید خودتان طبق اصل تفکیک وظایف مجاز نیست.');
-      }
     }
 
     const nextStatus = params.decision === 'approve' ? 'approved' : 'rejected';
@@ -317,6 +300,7 @@ export function decidePurchaseRequisitionTx(
       targetType: 'purchase_requisition',
       targetId: row.id,
       summary: `${row.number} -> ${nextStatus}${reason ? ` (${reason})` : ''}`,
+      afterJson: sodAuditJson(sodException),
     });
 
     return { ok: true, id: row.id, status: nextStatus };
@@ -339,10 +323,7 @@ export function createPurchaseOrderTx(
     notes?: string;
   }
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'buyer') {
-    throw new HttpServiceError(403, 'مجوز صدور سفارش خرید (PO) ندارید.');
-  }
+  const auth = assertActorHolds(db, actor, ['procurement.purchase_order.create'], 'مجوز صدور سفارش خرید (PO) ندارید.');
 
   return runInTransaction(db, () => {
     const supplier = db
@@ -355,12 +336,24 @@ export function createPurchaseOrderTx(
       .get(String(params.warehouseId), actor.businessId) as { id: string } | undefined;
     if (!warehouse) throw new HttpServiceError(404, 'انبار مقصد یافت نشد.');
 
+    let independentlyApprovedRial = 0;
     if (params.requisitionId) {
       const pr = db
-        .prepare('SELECT id, status, converted_po_id FROM purchase_requisitions WHERE id = ? AND business_id = ?')
+        .prepare(
+          'SELECT id, status, converted_po_id, approved_by_user_id, estimated_total_rial FROM purchase_requisitions WHERE id = ? AND business_id = ?'
+        )
         .get(params.requisitionId, actor.businessId) as
-        | { id: string; status: string; converted_po_id: string | null }
+        | {
+            id: string;
+            status: string;
+            converted_po_id: string | null;
+            approved_by_user_id: string | null;
+            estimated_total_rial: number;
+          }
         | undefined;
+      if (pr?.approved_by_user_id && pr.approved_by_user_id !== actor.userId) {
+        independentlyApprovedRial = Number(pr.estimated_total_rial ?? 0);
+      }
       if (!pr) throw new HttpServiceError(404, 'درخواست خرید مرجع یافت نشد.');
       if (pr.status !== 'approved') {
         throw new HttpServiceError(400, 'فقط درخواست خرید تأییدشده قابل تبدیل به سفارش خرید است.');
@@ -402,6 +395,17 @@ export function createPurchaseOrderTx(
     if (!Number.isSafeInteger(totalAmountRial)) {
       throw new HttpServiceError(400, 'مبلغ کل سفارش خرید از محدوده مجاز بیشتر است.');
     }
+    // An order within a request somebody else approved is already a two-person decision.
+    const sodException =
+      totalAmountRial <= independentlyApprovedRial
+        ? null
+        : enforceSegregationOfDuties(db, actor, auth, {
+            action: 'procurement.po.approve',
+            creatorUserId: actor.userId,
+            amountRial: totalAmountRial,
+            refusalFa:
+              'سفارش خرید با این مبلغ باید بر پایه درخواست خریدی صادر شود که مالک یا حسابدار با همین مبلغ یا بیشتر تأیید کرده باشد.',
+          });
     const id = genId('po');
     const number = nextDocNumber(db, 'purchase_orders', 'PO', actor.businessId);
     const nowIso = new Date().toISOString();
@@ -446,6 +450,7 @@ export function createPurchaseOrderTx(
       targetType: 'purchase_order',
       targetId: id,
       summary: `سفارش خرید ${number} برای «${supplier.name}» به مبلغ ${formatToman(totalAmountRial)} (بدون تغییر موجودی انبار)`,
+      afterJson: sodAuditJson(sodException),
     });
 
     return { id, number, status: 'ordered', totalAmountRial, lines: resolvedLines };
@@ -478,10 +483,7 @@ export function postGoodsReceiptTx(
     notes?: string;
   }
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'warehouse' && roleId !== 'buyer') {
-    throw new HttpServiceError(403, 'فقط انباردار، خریدار یا مدیر سیستم مجاز به ثبت رسید کالا (GRN) است.');
-  }
+  assertActorHolds(db, actor, ['inventory.receipt.confirm'], 'فقط انباردار، خریدار یا مدیر سیستم مجاز به ثبت رسید کالا (GRN) است.');
 
   if (!Array.isArray(params.lines) || params.lines.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک قلم برای رسید کالا الزامی است.');
@@ -809,10 +811,7 @@ export function resolveQualityInspectionTx(
     notes?: string;
   }
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'warehouse' && roleId !== 'buyer') {
-    throw new HttpServiceError(403, 'مجوز ثبت نتیجه کنترل کیفیت را ندارید.');
-  }
+  assertActorHolds(db, actor, ['inventory.quality.resolve'], 'مجوز ثبت نتیجه کنترل کیفیت را ندارید.');
 
   return runInTransaction(db, () => {
     const qc = db
@@ -929,10 +928,7 @@ export function runThreeWayMatchTx(
   actor: LifecycleActor,
   params: { poId: string; grnId: string; invoiceId: string; toleranceBps?: number }
 ) {
-  const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'accountant' && roleId !== 'buyer') {
-    throw new HttpServiceError(403, 'مجوز اجرای کنترل سه‌طرفه (PO/GRN/فاکتور) ندارید.');
-  }
+  assertActorHolds(db, actor, ['procurement.three_way_match.manage'], 'مجوز اجرای کنترل سه‌طرفه (PO/GRN/فاکتور) ندارید.');
 
   if (!params.poId || !params.grnId || !params.invoiceId) {
     throw new HttpServiceError(400, 'سفارش خرید، رسید کالا و فاکتور تأمین‌کننده را انتخاب کنید.');

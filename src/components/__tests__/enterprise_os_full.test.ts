@@ -112,7 +112,7 @@ function setupMemDb() {
 
 describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
   it('Sales-to-Delivery: draft SO never deducts stock, reserve locks qty, partial/full dispatch releases & updates PoD', () => {
-    const { mem, sales } = setupMemDb();
+    const { mem, sales, accountant } = setupMemDb();
     const nowIso = new Date().toISOString();
     mem.prepare(
       `INSERT INTO stock_valuation_layers (
@@ -224,7 +224,9 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
     expect(invoiceDraft.invoice.salesOrderId).toBe(so.id);
     expect(() => createSalesOrderInvoiceDraftTx(mem, sales, so.id)).toThrowError(/قبلاً فاکتور/);
 
-    const confirmed = confirmDraftInvoiceTx(mem, { actor: sales, invoiceId: invoiceDraft.invoice.id });
+    // The salesperson prepares the invoice; finance posts it.
+    expect(() => confirmDraftInvoiceTx(mem, { actor: sales, invoiceId: invoiceDraft.invoice.id })).toThrow();
+    const confirmed = confirmDraftInvoiceTx(mem, { actor: accountant, invoiceId: invoiceDraft.invoice.id });
     expect(confirmed.invoice.status).toBe('confirmed');
     expect(confirmed.invoice.cogsTotalRial).toBe(1_800_000);
     expect(confirmed.invoice.costAllocations?.reduce((sum, item) => sum + item.qty, 0)).toBe(6);
@@ -249,7 +251,7 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
     expect(prod.stock_qty).toBe(4);
     expect(prod.reserved_qty).toBe(0);
     expect(() =>
-      reverseConfirmedInvoiceTx(mem, { actor: sales, invoiceId: invoiceDraft.invoice.id, reason: 'اصلاح' })
+      reverseConfirmedInvoiceTx(mem, { actor: accountant, invoiceId: invoiceDraft.invoice.id, reason: 'اصلاح' })
     ).toThrowError(/مرجوعی واقعی کالا/);
   });
 

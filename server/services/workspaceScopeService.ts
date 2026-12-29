@@ -3,7 +3,7 @@ import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts'
 import type { RoleId, UserPolicy } from '../../src/engine/osContracts.ts';
 import {
   ROLE_WORKSPACE_CONFIGS,
-  hasPayrollAccess,
+
   userRoleToRoleId,
 } from '../../src/engine/policies.ts';
 import type {
@@ -16,16 +16,15 @@ import type {
 } from '../../src/engine/types.ts';
 import type { WorkspaceSnapshot } from '../../src/types/workspace.ts';
 import { getInternalBusinessSnapshot, loadUserPolicyRow, prepareCached } from '../db.ts';
+import { effectiveRoleOf } from './actorAuthorization.ts';
 import { resolveEffectiveAuthContext } from './authorizationService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import { canSeeAuditEntry, canSeeReviewItem, isPayrollText } from './recordVisibility.ts';
 import { listWorkTasks } from './workCenterService.ts';
 
-const PAYROLL_TEXT_RE = /حقوق|دستمزد|payroll|فیش\s*حقوق|مساعده|بیمه\s*تامین/i;
-const SENSITIVE_AUDIT_RE =
-  /حقوق|دستمزد|payroll|فیش\s*حقوق|مالیات|tax|بکاپ|backup|پشتیبان|سیاست\s*دسترسی|user_policy|کد\s*ورود|رمز/i;
 
 function isPayrollJournalEntry(entry: JournalEntry): boolean {
-  if (PAYROLL_TEXT_RE.test(entry.description)) return true;
+  if (isPayrollText(entry.description)) return true;
   if (entry.referenceId && entry.referenceId.startsWith('pr_')) return true;
   if (entry.lines.some((l) => l.accountCode === '6100' && /حقوق|دستمزد/.test(l.accountName))) {
     return true;
@@ -148,14 +147,18 @@ export function getUserScopedWorkspaceSnapshot(
     enabledModules: Array.isArray(enabledModules) ? enabledModules : [],
   });
 
-  const isAdmin = effectiveRoleId === 'admin';
-  const isAccountant = effectiveRoleId === 'accountant';
-  const isHr = effectiveRoleId === 'hr';
-  const isWarehouse = effectiveRoleId === 'warehouse';
-  const isSales = effectiveRoleId === 'sales';
-  const isBuyer = effectiveRoleId === 'buyer';
-  const isRestricted = effectiveRoleId === 'restricted';
-  const payrollAllowed = hasPayrollAccess(effectiveRoleId, policy);
+  // Extra positions and delegations widen the view while they are active; each role still adds only its own part.
+  const role = effectiveRoleOf(authContext);
+  const active = new Set(authContext.activeRoles);
+  const isAdmin = role === 'admin';
+  const isAccountant = role === 'accountant';
+  const isHr = active.has('hr');
+  const hasStockRole = isAdmin || isAccountant || [...active].some((r) => r !== 'hr');
+  const isWarehouse = active.has('warehouse');
+  const isSales = active.has('sales');
+  const isMedical = active.has('medical_plugin');
+  const isBuyer = active.has('buyer');
+  const payrollAllowed = authContext.scopes.payrollAllowed;
 
   // Strict fail-closed warehouse scoping:
   // - Non-privileged roles with EMPTY allowedWarehouseIds get ZERO warehouses (never unrestricted!)
@@ -201,29 +204,24 @@ export function getUserScopedWorkspaceSnapshot(
   let parties: Party[] = [];
   if (isAdmin || isAccountant) {
     parties = full.parties;
-  } else if (isSales) {
-    parties = full.parties.filter(
-      (p) =>
-        (p.type === 'customer' || p.type === 'both') &&
-        p.assignedSalespersonId === actor.userId
-    );
-  } else if (isBuyer) {
-    parties = full.parties.filter((p) => p.type === 'supplier' || p.type === 'both');
-  } else if (isWarehouse) {
-    parties = full.parties
-      .filter((p) => p.type === 'supplier' || p.type === 'both')
-      .map(sanitizePartyForWarehouse);
-  } else if (isHr || isRestricted) {
-    parties = [];
   } else {
-    // medical_plugin gets strictly assigned customers only
-    parties = full.parties.filter(
-      (p) =>
+    // Sales and medical_plugin get strictly assigned customers only
+    parties = full.parties.flatMap((p) => {
+      const ownCustomer =
+        (isSales || isMedical) &&
         (p.type === 'customer' || p.type === 'both') &&
-        p.assignedSalespersonId === actor.userId
-    );
+        p.assignedSalespersonId === actor.userId;
+      const supplier = p.type === 'supplier' || p.type === 'both';
+      if (ownCustomer || (isBuyer && supplier)) return [p];
+      return isWarehouse && supplier ? [sanitizePartyForWarehouse(p)] : [];
+    });
   }
-  const allowedPartyIds = new Set(parties.map((p) => p.id));
+  const allowedPartyIds = new Set(
+    parties.filter((p) => isAdmin || isAccountant || isBuyer || p.type !== 'supplier').map((p) => p.id)
+  );
+  const ownCustomerIds = new Set(
+    isSales || isMedical ? parties.filter((p) => p.assignedSalespersonId === actor.userId).map((p) => p.id) : []
+  );
 
   const partyActivities =
     isAdmin || isAccountant
@@ -241,72 +239,55 @@ export function getUserScopedWorkspaceSnapshot(
 
   // 6. Warehouses, Batches, Inventory Movements, Valuation Layers
   const warehouses =
-    isHr
+    !hasStockRole
       ? []
       : hasWarehouseRestriction
         ? full.warehouses.filter((w) => allowedWarehouseIds.includes(w.id))
         : full.warehouses;
 
-  const batches =
-    isHr
+  const costVisible = authContext.scopes.costPriceAllowed;
+  const visibleBatches =
+    !hasStockRole
       ? []
       : hasWarehouseRestriction
         ? full.batches.filter((b) => warehouseAllowed(b.warehouseId))
         : full.batches;
+  const batches = costVisible ? visibleBatches : visibleBatches.map((b) => ({ ...b, costPriceRial: 0 }));
 
-  const inventoryMovements =
-    isHr
+  const visibleMovements =
+    !hasStockRole
       ? []
       : hasWarehouseRestriction
         ? full.inventoryMovements.filter((m) => warehouseAllowed(m.warehouseId))
         : full.inventoryMovements;
+  const inventoryMovements = costVisible ? visibleMovements : visibleMovements.map((m) => ({ ...m, unitCostRial: 0 }));
 
   const stockValuationLayers =
     isAdmin || isAccountant || isBuyer
       ? (full.stockValuationLayers ?? []).filter((l) => warehouseAllowed(l.warehouseId))
       : [];
 
-  // 7. Products & Suppliers: hide cost prices from sales/warehouse
-  const products: Product[] = isHr
+  // 7. Products & Suppliers: cost and supplier quotes only where the permission scope allows them
+  const products: Product[] = !hasStockRole
     ? []
-    : isSales || isWarehouse
-      ? full.products.map(sanitizeProductCost)
-      : full.products;
+    : costVisible
+      ? full.products
+      : full.products.map(sanitizeProductCost);
 
   const productSuppliers =
     isAdmin || isAccountant || isBuyer || isWarehouse
-      ? full.productSuppliers ?? []
+      ? (full.productSuppliers ?? []).map((l) => (costVisible ? l : { ...l, lastQuotedPriceRial: 0 }))
       : [];
 
   // 8. Invoices
   let invoices = full.invoices;
   if (isAdmin || isAccountant) {
     invoices = full.invoices;
-  } else if (isSales) {
-    invoices = full.invoices.filter(
-      (inv) =>
-        (inv.type === 'sale' || inv.type === 'sale_return') &&
-        (inv.createdBy === actor.userId || allowedPartyIds.has(inv.partyId))
-    );
-  } else if (isBuyer) {
-    invoices = full.invoices.filter(
-      (inv) =>
-        (inv.type === 'purchase' || inv.type === 'purchase_return') &&
-        warehouseAllowed(inv.warehouseId)
-    );
-  } else if (isWarehouse) {
-    invoices = full.invoices.filter(
-      (inv) =>
-        (inv.type === 'purchase' || inv.type === 'purchase_return') &&
-        warehouseAllowed(inv.warehouseId)
-    );
-  } else if (isHr || isRestricted) {
-    invoices = [];
   } else {
-    invoices = full.invoices.filter(
-      (inv) =>
-        (inv.type === 'sale' || inv.type === 'sale_return') &&
-        (inv.createdBy === actor.userId || allowedPartyIds.has(inv.partyId))
+    invoices = full.invoices.filter((inv) =>
+      inv.type === 'sale' || inv.type === 'sale_return'
+        ? (isSales || isMedical) && (inv.createdBy === actor.userId || ownCustomerIds.has(inv.partyId))
+        : (isBuyer || isWarehouse) && warehouseAllowed(inv.warehouseId)
     );
   }
 
@@ -328,14 +309,14 @@ export function getUserScopedWorkspaceSnapshot(
     isAdmin || isAccountant
       ? full.checks
       : isSales
-        ? full.checks.filter((c) => allowedPartyIds.has(c.partyId))
+        ? full.checks.filter((c) => ownCustomerIds.has(c.partyId))
         : [];
 
   const paymentPromises =
     isAdmin || isAccountant
       ? full.paymentPromises
       : isSales
-        ? full.paymentPromises.filter((pp) => allowedPartyIds.has(pp.partyId))
+        ? full.paymentPromises.filter((pp) => ownCustomerIds.has(pp.partyId))
         : [];
 
   // 11. Messages
@@ -347,58 +328,15 @@ export function getUserScopedWorkspaceSnapshot(
         : [];
 
   // 12. Review Queue (OCR)
-  const reviewQueue =
-    isAdmin || isAccountant
-      ? full.reviewQueue
-      : isBuyer || isWarehouse
-        ? full.reviewQueue.filter(
-            (r) =>
-              r.kind !== 'check_photo' &&
-              (r.invoiceType === 'purchase' || r.invoiceType === 'purchase_return')
-          )
-        : isSales
-          ? full.reviewQueue.filter(
-              (r) =>
-                r.kind === 'check_photo' ||
-                ((r.kind === 'command_draft' || r.kind === 'invoice_photo') &&
-                  (r.invoiceType === 'sale' || r.invoiceType === 'sale_return'))
-            )
-          : [];
+  const reviewQueue = full.reviewQueue.filter((r) => canSeeReviewItem(authContext, r));
 
   // 13. Audit Logs
   let auditLogs: AuditLogEntry[] = [];
   if (isAdmin) {
     auditLogs = full.auditLogs;
-  } else if (isAccountant) {
-    auditLogs = full.auditLogs
-      .filter((log) => {
-        if (log.targetType === 'user_policy') return false;
-        if (!payrollAllowed && (log.targetType === 'payroll_run' || PAYROLL_TEXT_RE.test(log.action + ' ' + log.summary))) {
-          return false;
-        }
-        return true;
-      })
-      .map((log) => sanitizeAuditLog(log, false));
-  } else if (isHr) {
-    auditLogs = full.auditLogs
-      .filter((log) => log.targetType === 'payroll_run' || log.userId === actor.userId)
-      .map((log) => sanitizeAuditLog(log, false));
-  } else if (isWarehouse) {
-    auditLogs = full.auditLogs
-      .filter(
-        (log) =>
-          (log.userId === actor.userId ||
-            ['product', 'batch', 'inventory', 'pod_handoff', 'work_task'].includes(log.targetType)) &&
-          !SENSITIVE_AUDIT_RE.test(log.action + ' ' + log.summary)
-      )
-      .map((log) => sanitizeAuditLog(log, false));
   } else {
     auditLogs = full.auditLogs
-      .filter(
-        (log) =>
-          log.userId === actor.userId &&
-          !SENSITIVE_AUDIT_RE.test(log.action + ' ' + log.summary)
-      )
+      .filter((log) => canSeeAuditEntry(authContext, log))
       .map((log) => sanitizeAuditLog(log, false));
   }
 

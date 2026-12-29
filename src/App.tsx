@@ -278,6 +278,8 @@ export default function App() {
   const [loginRequiredBiz, setLoginRequiredBiz] = useState<{ id: string; name: string } | null>(null);
   const [loginPhone, setLoginPhone] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  // Set once the server says the password is temporary (428).
+  const [loginNewPassword, setLoginNewPassword] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // Unified 5-Destination Navigation + Contextual Sub-Tabs
@@ -677,7 +679,8 @@ export default function App() {
 
   useEffect(() => {
     if (shareToken) return;
-    enterDemoSession('biz_bahar', 'owner');
+    // A colleague opens their own business with ?business=<id>; a locked business answers with the login form.
+    enterDemoSession(new URLSearchParams(window.location.search).get('business') || 'biz_bahar', 'owner');
   }, [enterDemoSession, shareToken]);
 
   useEffect(() => {
@@ -1426,6 +1429,16 @@ export default function App() {
             placeholder={i18n.t('رمز عبور', 'Password')}
             className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
           />
+          {loginNewPassword !== null && (
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={loginNewPassword}
+              onChange={(e) => setLoginNewPassword(e.target.value)}
+              placeholder={i18n.t('رمز تازه خودتان (حداقل ۶ کاراکتر)', 'Your own new password (6+ characters)')}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+            />
+          )}
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -1439,10 +1452,13 @@ export default function App() {
                       businessId: loginRequiredBiz.id,
                       phoneOrEmail: loginPhone,
                       password: loginPassword,
+                      newPassword: loginNewPassword || undefined,
                     }),
                   });
+                  if (res.status === 428) setLoginNewPassword((v) => v ?? '');
                   const d = await safeReadJson<{ token: string; user: UserAccount }>(res, 'ورود ناموفق');
                   applySession(d.token, d.user);
+                  setLoginNewPassword(null);
                   setLoginRequiredBiz(null);
                   await fetchWorkspace(d.token);
                 } catch (err) {
@@ -2591,6 +2607,17 @@ export default function App() {
                         onSavePolicy={async (userId, patch) => {
                           await apiMutate(`/api/os/policies/${userId}`, 'PUT', patch, 'ذخیره سیاست دسترسی');
                           showToast('سیاست دسترسی و شیفت کاربر ذخیره شد ✓');
+                        }}
+                        signInUrl={`${window.location.origin}/?business=${workspace.business.id}`}
+                        // Not apiMutate: its offline queue would keep the password in browser storage.
+                        onCreateUser={async (body) => {
+                          await mutateApiJson({ url: '/api/os/users', method: 'POST', token, body });
+                          await fetchWorkspace(token);
+                          showToast('همکار جدید اضافه شد ✓');
+                        }}
+                        onResetPassword={async (userId, password) => {
+                          await mutateApiJson({ url: `/api/os/users/${userId}/reset-password`, method: 'POST', token, body: { password } });
+                          showToast('رمز موقت تازه ثبت شد ✓');
                         }}
                       />
                     )}

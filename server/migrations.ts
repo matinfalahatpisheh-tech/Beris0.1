@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { repairPlaceholderWarehousePolicies } from './policyRepair.ts';
 import { ensureAiAssistantConversationSchema } from './services/aiConversationService.ts';
 
 export interface Migration {
@@ -1577,6 +1578,20 @@ const MIGRATIONS: Migration[] = [
         CREATE INDEX IF NOT EXISTS idx_rate_limit_hits_ts
           ON rate_limit_hits(hit_ts);
       `);
+    },
+  },
+  {
+    id: 40,
+    name: '040_repair_placeholder_warehouse_policies',
+    run: (db) => {
+      repairPlaceholderWarehousePolicies(db);
+    },
+  },
+  {
+    id: 41,
+    name: '041_user_must_change_password',
+    run: (db) => {
+      db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
     },
   },
 ];

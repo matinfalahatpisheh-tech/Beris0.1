@@ -1,5 +1,5 @@
 import type { RoleId, UserPolicy } from './osContracts.ts';
-import type { EnabledModule, UserRole } from './types.ts';
+import type { EnabledModule, InvoiceType, UserRole } from './types.ts';
 
 /**
  * Granular Resource + Action permission codes (canonical V2.0 authorization model).
@@ -353,6 +353,10 @@ export function buildEffectivePermissionContext(
     }
   }
 
+  // A delegated admin holds every permission of the template, so the scopes must match it.
+  const seesWholeBusiness =
+    isOwnerOrAdmin || activeRoles.includes('admin') || activeRoles.includes('accountant');
+
   // Strict fail-closed scopes:
   // Non-privileged roles with EMPTY allowedWarehouseIds get 'explicit_only' with []
   // -> ZERO warehouse access until explicitly assigned (never silently unrestricted!).
@@ -364,9 +368,9 @@ export function buildEffectivePermissionContext(
 
   const warehouseScope: EffectivePermissionContext['scopes']['warehouseScope'] = !active
     ? 'none'
-    : isOwnerOrAdmin || activeRoles.includes('accountant')
+    : seesWholeBusiness
       ? 'all'
-      : activeRoles.includes('hr')
+      : activeRoles.every((r) => r === 'hr')
         ? 'none'
         : 'explicit_only';
 
@@ -378,7 +382,7 @@ export function buildEffectivePermissionContext(
 
   const customerScope: EffectivePermissionContext['scopes']['customerScope'] = !active
     ? 'none'
-    : isOwnerOrAdmin || activeRoles.includes('accountant')
+    : seesWholeBusiness
       ? 'all'
       : activeRoles.includes('sales') || activeRoles.includes('medical_plugin')
         ? 'assigned_only'
@@ -387,12 +391,13 @@ export function buildEffectivePermissionContext(
   const payrollAllowed =
     active &&
     (isOwnerOrAdmin ||
+      activeRoles.includes('admin') ||
       activeRoles.includes('hr') ||
       (activeRoles.includes('accountant') && policy?.canAccessPayroll === true));
 
   const costPriceAllowed =
     active &&
-    (isOwnerOrAdmin || activeRoles.includes('accountant') || activeRoles.includes('buyer'));
+    (seesWholeBusiness || activeRoles.includes('buyer'));
 
   const resolvedLimit = isOwnerOrAdmin
     ? Number.MAX_SAFE_INTEGER
@@ -505,6 +510,16 @@ export function evaluateGranularPermission(
   }
 
   return { allowed: true };
+}
+
+/**
+ * Permissions that allow posting an invoice of this type. Posting to the ledger is the accountant's own
+ * permission, so it also covers confirming a document somebody else prepared.
+ */
+export function invoiceConfirmPermissions(type: InvoiceType): GranularPermission[] {
+  return type === 'purchase' || type === 'purchase_return'
+    ? ['procurement.purchase_order.approve', 'finance.journal.post']
+    : ['sales.invoice.confirm', 'finance.journal.post'];
 }
 
 /**

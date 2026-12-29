@@ -54,7 +54,6 @@ import {
   hashPassword,
   listActiveUserSessions,
   requireAuth,
-  requireRole,
   revokeAllUserSessions,
   revokeSessionByJti,
   verifyPassword,
@@ -68,6 +67,11 @@ import {
   insertAuditLogRow,
   listAllBusinesses,
 } from './server/db.ts';
+import { assertActorAmountLimit, resolveActorAuth } from './server/services/actorAuthorization.ts';
+import { requirePermission, requireRole } from './server/services/authorizationService.ts';
+import { sodAudit } from './server/services/actorAuthorization.ts';
+import { completeFirstSignInTx, normalizeLoginName } from './server/services/userManagementService.ts';
+import { assertCanEditParty, canSetPartyTerms } from './server/services/partyAccess.ts';
 import { getUserScopedWorkspaceSnapshot } from './server/services/workspaceScopeService.ts';
 import {
   dispatchBusinessMessage,
@@ -82,7 +86,12 @@ import {
   validateBase64Image,
   VersionConflictError,
 } from './server/middleware/security.ts';
-import { registerExtensionRoutes } from './server/routes/extensions.ts';
+import {
+  assertAdjustmentValue,
+  registerExtensionRoutes,
+  resolveAdjustmentWarehouse,
+  warehouseStockQty,
+} from './server/routes/extensions.ts';
 import { registerMasterDataRoutes, validateOptionalImageDataUrl } from './server/routes/masterData.ts';
 import { registerOsCoreRoutes } from './server/routes/osCore.ts';
 import { registerAiCommandCenterRoutes } from './server/routes/aiCommandCenter.ts';
@@ -94,6 +103,7 @@ import { registerWorkbookIntelligenceRoutes } from './server/routes/workbookInte
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
+  discardDraftInvoiceTx,
   HttpServiceError,
   resolveReviewItemTx,
   reverseConfirmedInvoiceTx,
@@ -251,7 +261,7 @@ app.post('/api/auth/demo-enter', authLimiter, (req, res) => {
 
 // Real password sign-in
 app.post('/api/auth/login', authLimiter, (req, res) => {
-  const { businessId, phoneOrEmail, password } = req.body ?? {};
+  const { businessId, phoneOrEmail, password, newPassword } = req.body ?? {};
   if (!businessId || !phoneOrEmail || !password) {
     res.status(400).json({ error: 'شماره تماس/ایمیل و رمز عبور الزامی است.' });
     return;
@@ -259,12 +269,19 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
   const user = db
     .prepare(
       `SELECT u.id, u.business_id, u.name, u.phone_or_email, u.password_hash, u.role,
-              b.demo_unlocked
+              u.must_change_password, COALESCE(p.active, 1) AS active, b.demo_unlocked
        FROM users AS u
        INNER JOIN businesses AS b ON b.id = u.business_id
-       WHERE u.business_id = ? AND u.phone_or_email = ?`
+       LEFT JOIN user_policies AS p ON p.user_id = u.id AND p.business_id = u.business_id
+       WHERE u.business_id = ? AND u.phone_or_email IN (?, ?)
+       ORDER BY u.phone_or_email = ? DESC`
     )
-    .get(String(businessId), String(phoneOrEmail).trim()) as
+    .get(
+      String(businessId),
+      String(phoneOrEmail).trim(),
+      normalizeLoginName(phoneOrEmail),
+      String(phoneOrEmail).trim()
+    ) as
     | {
         id: string;
         business_id: string;
@@ -272,6 +289,8 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
         phone_or_email: string;
         password_hash: string;
         role: UserRole;
+        must_change_password: number;
+        active: number;
         demo_unlocked: number;
       }
     | undefined;
@@ -286,6 +305,19 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
   ) {
     res.status(401).json({ error: 'نام کاربری یا رمز عبور اشتباه است.' });
     return;
+  }
+  if (user.active === 0) {
+    res.status(403).json({ error: 'حساب کاربری شما غیرفعال شده است.' });
+    return;
+  }
+  if (user.must_change_password === 1) {
+    try {
+      completeFirstSignInTx(db, user, newPassword);
+    } catch (err) {
+      if (!(err instanceof HttpServiceError)) throw err;
+      res.status(err.statusCode).json({ error: err.message, ...(err.details ?? {}) });
+      return;
+    }
   }
 
   const ctx = getRequestContext();
@@ -453,7 +485,7 @@ app.post('/api/auth/set-owner-password', requireAuth, requireRole(['owner']), (r
     return;
   }
   const s = req.session!;
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ? AND business_id = ?').run(
+  db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ? AND business_id = ?').run(
     hashPassword(String(newPassword)),
     s.userId,
     s.businessId
@@ -529,11 +561,26 @@ app.post(
       res.status(400).json({ error: 'نام مشتری یا تأمین‌کننده الزامی است.' });
       return;
     }
+    // Someone who may not decide commercial terms adds the party with standard ones, assigned to themselves.
+    const partyType = type === 'supplier' || type === 'both' ? type : 'customer';
+    let mayDecideTerms: boolean;
+    let ownCustomer: boolean;
+    try {
+      const auth = assertCanEditParty(db, s, { type: partyType, assignedSalespersonId: s.userId });
+      mayDecideTerms = canSetPartyTerms(auth);
+      ownCustomer = partyType !== 'supplier' && auth.permissions.includes('sales.customer.manage');
+    } catch (err) {
+      if (!(err instanceof HttpServiceError)) throw err;
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
     const id = `pty_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const createdAt = todayIsoDate();
     const nowIso = new Date().toISOString();
-    const cleanSalesId = String(assignedSalespersonId || '').trim() || null;
-    let cleanSalesName = String(assignedSalespersonName || '').trim() || null;
+    const cleanSalesId = mayDecideTerms
+      ? String(assignedSalespersonId || '').trim() || null
+      : ownCustomer ? s.userId : null;
+    let cleanSalesName = mayDecideTerms ? String(assignedSalespersonName || '').trim() || null : null;
     if (cleanSalesId && !cleanSalesName) {
       const u = db
         .prepare('SELECT name FROM users WHERE id = ? AND business_id = ?')
@@ -560,7 +607,7 @@ app.post(
       id,
       s.businessId,
       String(name).trim(),
-      type === 'supplier' || type === 'both' ? type : 'customer',
+      partyType,
       String(phone).trim(),
       String(secondaryPhone || '').trim() || null,
       String(contactPerson || '').trim() || null,
@@ -569,12 +616,14 @@ app.post(
       String(city || '').trim() || null,
       String(postalCode || '').trim() || null,
       String(nationalOrEconomicId).trim(),
-      Number.isSafeInteger(Number(creditLimitRial)) && Number(creditLimitRial) >= 0 ? Number(creditLimitRial) : 0,
-      Math.max(0, Math.trunc(Number(paymentTermsDays) || 30)),
+      mayDecideTerms && Number.isSafeInteger(Number(creditLimitRial)) && Number(creditLimitRial) >= 0
+        ? Number(creditLimitRial)
+        : 0,
+      mayDecideTerms ? Math.max(0, Math.trunc(Number(paymentTermsDays) || 30)) : 30,
       String(organizationType || 'retail'),
       String(customerGroup || '').trim() || null,
-      String(pricingTier || 'standard'),
-      Math.max(0, Math.min(5000, Math.trunc(Number(contractDiscountBps) || 0))),
+      mayDecideTerms ? String(pricingTier || 'standard') : 'standard',
+      mayDecideTerms ? Math.max(0, Math.min(5000, Math.trunc(Number(contractDiscountBps) || 0))) : 0,
       cleanSalesId,
       cleanSalesName,
       JSON.stringify(cleanCats),
@@ -726,18 +775,6 @@ app.post(
       warehouseId,
     } = req.body ?? {};
 
-    if (s.role === 'salesperson' && (type === 'purchase' || type === 'purchase_return')) {
-      res.status(403).json({
-        error: 'فروشنده مجوز ثبت فاکتور خرید یا برگشت از خرید را ندارد.',
-      });
-      return;
-    }
-    if (s.role === 'buyer' && (type === 'sale' || type === 'sale_return')) {
-      res.status(403).json({
-        error: 'کارشناس خرید فقط مجاز به ثبت اسناد خرید است.',
-      });
-      return;
-    }
 
     try {
       const result = executeIdempotentMutation(db, {
@@ -814,7 +851,7 @@ app.post(
 app.post(
   '/api/invoices/:id/reverse',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requirePermission('finance.journal.reverse'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
@@ -829,7 +866,8 @@ app.post(
           body: reverseConfirmedInvoiceTx(db, {
             actor: { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
             invoiceId: String(req.params.id),
-            reason: req.body?.reason,
+            // Always a string, so a missing reason is refused by the service.
+            reason: String(req.body?.reason ?? ''),
           }),
         }),
       });
@@ -845,43 +883,30 @@ app.post(
 );
 
 // Delete draft invoice (only drafts can be discarded; confirmed documents are reversed)
-app.delete(
-  '/api/invoices/:id',
-  requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
-  (req: AuthenticatedRequest, res) => {
-    const s = req.session!;
-    const row = db
-      .prepare('SELECT status, number FROM invoices WHERE id = ? AND business_id = ?')
-      .get(String(req.params.id), s.businessId) as { status: string; number: string } | undefined;
-    if (!row) {
-      res.status(404).json({ error: 'فاکتور یافت نشد.' });
+app.delete('/api/invoices/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  try {
+    res.json(
+      discardDraftInvoiceTx(
+        db,
+        { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+        String(req.params.id)
+      )
+    );
+  } catch (err) {
+    if (err instanceof HttpServiceError) {
+      res.status(err.statusCode).json({ error: err.message });
       return;
     }
-    if (row.status !== 'draft') {
-      res.status(400).json({ error: 'اسناد ثبت‌قطعی را نمی‌توان حذف کرد؛ از گزینه «برگردان» استفاده کنید.' });
-      return;
-    }
-    db.prepare('DELETE FROM invoices WHERE id = ? AND business_id = ?').run(String(req.params.id), s.businessId);
-    appendAuditLog({
-      businessId: s.businessId,
-      userId: s.userId,
-      userName: s.name,
-      userRole: s.role,
-      action: 'لغو پیش‌نویس',
-      targetType: 'invoice',
-      targetId: String(req.params.id),
-      summary: `لغو پیش‌نویس ${row.number}`,
-    });
-    res.json({ ok: true });
+    res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در لغو پیش‌نویس.' });
   }
-);
+});
 
 // Create Check (Atomic + Idempotent)
 app.post(
   '/api/checks',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requirePermission('finance.check.manage'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const biz = getBusinessById(s.businessId)!;
@@ -923,6 +948,7 @@ app.post(
           if (!party) {
             throw new HttpServiceError(400, 'طرف‌حساب چک یافت نشد.');
           }
+          assertActorAmountLimit(resolveActorAuth(db, s), amt);
           assertPeriodNotLocked(String(issueDateIso), biz.settings.lockedUntilIso);
           const nowIso = new Date().toISOString();
           const check: CheckRecord = {
@@ -1010,7 +1036,7 @@ app.post(
 app.post(
   '/api/checks/:id/status',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requirePermission('finance.check.manage'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const biz = getBusinessById(s.businessId)!;
@@ -1050,6 +1076,7 @@ app.post(
           if (!row) {
             throw new HttpServiceError(404, 'چک یافت نشد.');
           }
+          assertActorAmountLimit(resolveActorAuth(db, s), Number(row.amount_rial), { alone: false });
 
           const actionDateIso = todayIsoDate();
           assertExpectedVersion(expectedVersion, row.version ?? 1, row);
@@ -1161,7 +1188,7 @@ app.post(
 app.post(
   '/api/expenses',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requirePermission('finance.expense.manage'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const biz = getBusinessById(s.businessId)!;
@@ -1180,6 +1207,7 @@ app.post(
         method: req.method,
         path: req.path,
         execute: () => {
+          assertActorAmountLimit(resolveActorAuth(db, s), amt);
           assertPeriodNotLocked(String(dateIso), biz.settings.lockedUntilIso);
           const nowIso = new Date().toISOString();
           const expense: ExpenseRecord = {
@@ -1241,6 +1269,10 @@ app.post(
       });
       res.status(result.statusCode).json(result.body);
     } catch (err) {
+      if (err instanceof HttpServiceError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
       res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در ثبت هزینه.' });
     }
   }
@@ -1304,7 +1336,7 @@ app.post(
 app.post(
   '/api/settlements',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requirePermission('finance.settlement.create'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const biz = getBusinessById(s.businessId);
@@ -1336,6 +1368,7 @@ app.post(
           if (!party) {
             throw new HttpServiceError(400, 'طرف‌حساب انتخاب‌شده یافت نشد.');
           }
+          assertActorAmountLimit(resolveActorAuth(db, s), amt);
           assertPeriodNotLocked(String(dateIso), biz.settings.lockedUntilIso);
           const nowIso = new Date().toISOString();
           const settlementId = `stl_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
@@ -1602,10 +1635,9 @@ app.post(
 app.post(
   '/api/products/:id/adjust',
   requireAuth,
-  requireRole(['owner', 'accountant', 'warehouse']),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
-    const { mode = 'in', qty, reason = 'اصلاح دستی موجودی' } = req.body ?? {};
+    const { mode = 'in', qty, reason = 'اصلاح دستی موجودی', warehouseId: requestedWarehouseId } = req.body ?? {};
     const q = Number(qty);
     if (!Number.isSafeInteger(q) || q < 0) {
       res.status(400).json({ error: 'تعداد باید عدد صحیح نامنفی باشد.' });
@@ -1614,6 +1646,7 @@ app.post(
 
     try {
       const nextStock = runInTransaction(db, () => {
+        const target = resolveAdjustmentWarehouse(db, s, String(requestedWarehouseId ?? '').trim());
         const product = db
           .prepare('SELECT id, name, unit, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
           .get(String(req.params.id), s.businessId) as
@@ -1624,9 +1657,13 @@ app.post(
           throw new HttpServiceError(404, 'کالای انتخاب‌شده یافت نشد.');
         }
 
-        const updatedStock =
-          mode === 'set' ? q : mode === 'out' ? Math.max(0, product.stock_qty - q) : product.stock_qty + q;
-        const delta = updatedStock - product.stock_qty;
+        const heldQty = target.perWarehouse
+          ? warehouseStockQty(db, s.businessId, product.id, target.warehouseId, target.defaultWarehouseId, product.stock_qty)
+          : product.stock_qty;
+        const delta =
+          (mode === 'set' ? q : mode === 'out' ? Math.min(heldQty, Math.max(0, heldQty - q)) : heldQty + q) - heldQty;
+        const updatedStock = product.stock_qty + delta;
+        const sodException = assertAdjustmentValue(db, s, target.auth, Math.abs(delta) * product.cost_price_rial);
         const nowIso = new Date().toISOString();
 
         db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
@@ -1671,10 +1708,6 @@ app.post(
           }
         }
 
-        const defaultWh = db
-          .prepare('SELECT id FROM warehouses WHERE business_id = ? ORDER BY is_default DESC LIMIT 1')
-          .get(s.businessId) as { id: string } | undefined;
-
         if (delta !== 0) {
           db.prepare(
             `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
@@ -1683,7 +1716,7 @@ app.post(
             `mov_adj_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
             s.businessId,
             product.id,
-            defaultWh?.id ?? 'wh_default',
+            target.warehouseId,
             delta,
             product.cost_price_rial,
             product.id,
@@ -1704,7 +1737,7 @@ app.post(
           targetId: product.id,
           summary: `${product.name}: از ${product.stock_qty} به ${updatedStock} ${product.unit} (${String(reason).trim()})`,
           beforeJson: JSON.stringify({ stockQty: product.stock_qty }),
-          afterJson: JSON.stringify({ stockQty: updatedStock }),
+          afterJson: JSON.stringify({ stockQty: updatedStock, ...sodAudit(sodException) }),
         });
 
         return updatedStock;

@@ -1,5 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
+import {
+  invoiceConfirmPermissions,
+  isWarehouseAllowedFailClosed,
+  type EffectivePermissionContext,
+} from '../../src/engine/authorization.ts';
 import { findExpiringBatches } from '../../src/engine/inventory.ts';
 import { jalaliDateLabel, todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
@@ -13,6 +17,7 @@ import type {
   UserPolicy,
 } from '../../src/engine/osContracts.ts';
 import { toPersianDigits } from '../../src/engine/persian.ts';
+import { evaluateSegregationOfDuties } from '../../src/engine/segregationOfDuties.ts';
 import {
   buildOcrDocumentDraft,
   deriveDefaultHandoffStateFromStage,
@@ -58,6 +63,16 @@ import {
   type LifecycleActor,
 } from './invoiceLifecycleService.ts';
 import { transitionPayrollRunTx } from './osOperationsService.ts';
+import {
+  assertActorPermission,
+  assertCanPrepareInvoice,
+  authorizeInvoicePosting,
+  effectiveRoleOf,
+  enforceSegregationOfDuties,
+  resolveActorAuth,
+  sodAudit,
+} from './actorAuthorization.ts';
+import { canSeeAuditEntry, canSeeInvoice, canSeeReviewItem } from './recordVisibility.ts';
 import { runInTransaction } from './transaction.ts';
 import { getUserScopedWorkspaceSnapshot } from './workspaceScopeService.ts';
 
@@ -134,12 +149,11 @@ function safeJsonParse<T>(raw: string | null | undefined, fallback: T): T {
 function getEffectiveRoleId(db: DatabaseSync, actor: LifecycleActor): {
   roleId: RoleId;
   policy: UserPolicy | null;
+  auth: EffectivePermissionContext;
 } {
   const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  return {
-    roleId: policy?.role ?? userRoleToRoleId(actor.role),
-    policy,
-  };
+  const auth = resolveActorAuth(db, actor);
+  return { roleId: effectiveRoleOf(auth), policy, auth };
 }
 
 function isPrivilegedRole(roleId: RoleId): boolean {
@@ -180,6 +194,7 @@ function getPodsMap(db: DatabaseSync, businessId: string): Map<string, { id: str
 interface InboxReadCtx {
   roleId: RoleId;
   policy: UserPolicy | null;
+  auth: EffectivePermissionContext;
   usersMap: Map<string, { id: string; name: string; role: UserRole }>;
   podsMap: Map<string, { id: string; nameFa: string; memberUserIds: string[] }>;
 }
@@ -932,7 +947,7 @@ export function actOnHandoffTx(
 ): { handoff: EnhancedPodHandoff } {
   return runInTransaction(db, () => {
     // 1. Verify active user policy
-    const { roleId, policy } = getEffectiveRoleId(db, actor);
+    const { roleId, policy, auth } = getEffectiveRoleId(db, actor);
     if (policy && !policy.active) {
       throw new HttpServiceError(403, 'حساب کاربری غیرفعال است.');
     }
@@ -980,6 +995,7 @@ export function actOnHandoffTx(
       const evalRes = evaluateUserPolicyAction({
         policy,
         amountRial,
+        warehouseId: null,
         action: 'approve_posting',
       });
       if (!evalRes.allowed) {
@@ -988,14 +1004,16 @@ export function actOnHandoffTx(
     }
 
     // 8. Segregation of Duties on high-value completion
-    if (
-      params.operation === 'complete' &&
-      current.createdByUserId === actor.userId &&
-      roleId !== 'admin' &&
-      amountRial >= 50_000_000
-    ) {
-      throw new HttpServiceError(403, 'تفکیک وظایف: تحویل‌دهنده مجاز به تکمیل نهایی مبلغ بالا نیست.');
-    }
+    const sodException =
+      params.operation === 'complete'
+        ? enforceSegregationOfDuties(db, actor, auth, {
+            action: 'pod_handoff.complete',
+            creatorUserId: current.createdByUserId,
+            amountRial,
+            justification: reason,
+            refusalFa: 'تفکیک وظایف: تحویل‌دهنده مجاز به تکمیل نهایی مبلغ بالا نیست.',
+          })
+        : null;
 
     // 9. Derive next canonical state and deterministic stage (single source of truth)
     const nextState: HandoffActionState = rule.nextState;
@@ -1093,6 +1111,7 @@ export function actOnHandoffTx(
         stage: nextStage,
         assignedTo: nextAssignee,
         reason,
+        ...sodAudit(sodException),
       }),
     });
 
@@ -1104,7 +1123,7 @@ export function actOnHandoffTx(
 }
 
 export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor, ctx?: InboxReadCtx): WorkApprovalItem[] {
-  const { roleId, policy } = ctx ?? getEffectiveRoleId(db, actor);
+  const { roleId, policy, auth } = ctx ?? getEffectiveRoleId(db, actor);
   const usersMap = ctx?.usersMap ?? getUsersMap(db, actor.businessId);
   const podsMap = ctx?.podsMap ?? getPodsMap(db, actor.businessId);
   const withinShift = policy ? isWithinShiftWindow(policy.shift) : true;
@@ -1112,31 +1131,37 @@ export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor, ctx?:
 
   // 1. Draft invoices (canonical owner: invoices)
   if (roleId !== 'warehouse' && roleId !== 'hr') {
+    const partyFacts = new Map(
+      (db
+        .prepare('SELECT id, assigned_salesperson_id AS seller, customer_group AS grp FROM parties WHERE business_id = ?')
+        .all(actor.businessId) as Array<{ id: string; seller: string | null; grp: string | null }>
+      ).map((p) => [p.id, p])
+    );
     const draftRows = db
       .prepare("SELECT data_json, status FROM invoices WHERE business_id = ? AND status = 'draft' ORDER BY created_at DESC LIMIT 100")
       .all(actor.businessId) as Array<{ data_json: string; status: string }>;
     for (const r of draftRows) {
       const inv = safeJsonParse<InvoiceRecord | null>(r.data_json, null);
       if (!inv || inv.status !== 'draft') continue;
-      const evalRes = policy
-        ? evaluateUserPolicyAction({
-            policy,
-            amountRial: inv.grandTotalRial,
-            warehouseId: inv.warehouseId,
-            action: 'approve_posting',
-          })
-        : { allowed: isPrivilegedRole(roleId), requiresSecondApprover: false };
-      const isSelf = inv.createdBy === actor.userId;
-      const selfBlocked =
-        isSelf &&
-        roleId !== 'admin' &&
-        (evalRes.requiresSecondApprover || inv.grandTotalRial >= 50_000_000);
-      const canApprove = Boolean(evalRes.allowed && !selfBlocked && (isPrivilegedRole(roleId) || roleId === 'sales'));
-      const blockedReasonFa = selfBlocked
-        ? 'تفکیک وظایف: ایجادکننده سند مجاز به تأیید خود سند با مبلغ بالا نیست.'
-        : !evalRes.allowed
-          ? evalRes.reasonFa
-          : undefined;
+      if (!canSeeInvoice(auth, inv, (partyId) => partyFacts.get(partyId)?.seller === actor.userId)) continue;
+      // Exactly the check that runs when the button is pressed.
+      let canApprove = true;
+      let selfBlocked = false;
+      let blockedReasonFa: string | undefined;
+      try {
+        authorizeInvoicePosting(db, actor, {
+          type: inv.type,
+          amountRial: inv.grandTotalRial,
+          warehouseId: inv.warehouseId,
+          customerGroupId: partyFacts.get(inv.partyId)?.grp || undefined,
+          creatorUserId: inv.createdBy,
+        });
+      } catch (err) {
+        if (!(err instanceof HttpServiceError)) throw err;
+        canApprove = false;
+        selfBlocked = err.details?.selfApproval === true;
+        blockedReasonFa = err.message;
+      }
       const requesterName = usersMap.get(inv.createdBy)?.name ?? inv.createdBy;
       list.push({
         id: `draft_invoice:${inv.id}`,
@@ -1154,7 +1179,7 @@ export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor, ctx?:
           inv.type === 'purchase'
             ? `خروج وجه / افزایش بدهی به مبلغ ${formatToman(inv.grandTotalRial)}`
             : `افزایش درآمد / مطالبات به مبلغ ${formatToman(inv.grandTotalRial)}`,
-        policyCompatible: evalRes.allowed && !selfBlocked,
+        policyCompatible: canApprove,
         policyNoteFa: blockedReasonFa ?? (withinShift ? 'سازگار با سیاست و شیفت فعال' : 'خارج از ساعت شیفت'),
         hasDiscrepancy: inv.grandTotalRial <= 0,
         onApproveEffectFa: 'سند از draft به confirmed منتقل و سند حسابداری + حرکت انبار به‌صورت اتمیک ثبت می‌شود.',
@@ -1162,12 +1187,12 @@ export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor, ctx?:
         canApprove,
         blockedReasonFa,
         isSelfApprovalBlocked: selfBlocked,
-        requiresSecondApprover: evalRes.requiresSecondApprover,
+        requiresSecondApprover: selfBlocked,
         documentStage: 'draft',
         scopeWarehouseId: inv.warehouseId,
         createdAtIso: inv.createdAt,
         dueDateIso: inv.dueDateIso,
-        priority: inv.grandTotalRial >= 50_000_000 || !evalRes.allowed ? 'high' : 'medium',
+        priority: inv.grandTotalRial >= 50_000_000 || !canApprove ? 'high' : 'medium',
       });
     }
   }
@@ -1180,6 +1205,7 @@ export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor, ctx?:
     for (const r of ocrRows) {
       const item = safeJsonParse<OcrReviewItem | null>(r.data_json, null);
       if (!item || item.status !== 'pending') continue;
+      if (!canSeeReviewItem(auth, item)) continue;
       const verified = safeJsonParse<string[]>(r.verified_fields_json, item.verifiedFields ?? []);
       const draft = buildOcrDocumentDraft(item, verified);
       const locked = draft.requiresManualLock;
@@ -1226,12 +1252,19 @@ export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor, ctx?:
   for (const r of handoffRows) {
     const h = mapHandoffRow(r, podsMap, usersMap);
     if (!canAccessHandoff(h, actor, roleId, podsMap)) continue;
-    const isSelf = h.createdByUserId === actor.userId;
-    const selfBlocked = isSelf && roleId !== 'admin' && (h.amountRial ?? 0) >= 50_000_000;
+    const selfBlocked = !evaluateSegregationOfDuties({
+      action: 'pod_handoff.complete',
+      creatorUserId: h.createdByUserId,
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      isOwner: auth.isOwnerOrAdmin,
+      amountRial: h.amountRial ?? 0,
+    }).allowed;
     const evalRes = policy
       ? evaluateUserPolicyAction({
           policy,
           amountRial: h.amountRial ?? 0,
+          warehouseId: null,
           action: 'approve_posting',
         })
       : { allowed: true, requiresSecondApprover: false };
@@ -1289,8 +1322,15 @@ export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor, ctx?:
     for (const r of prRows) {
       const lines = safeJsonParse<Array<{ netPayableRial: number }>>(r.lines_json, []);
       const totalNet = lines.reduce((sum, l) => sum + (l.netPayableRial || 0), 0);
-      const isSelf = r.created_by === actor.userId;
-      const selfBlocked = isSelf && roleId !== 'admin' && r.status === 'accountant_review';
+      const selfBlocked =
+        r.status === 'accountant_review' &&
+        !evaluateSegregationOfDuties({
+          action: 'payroll.approve',
+          creatorUserId: r.created_by,
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          isOwner: auth.isOwnerOrAdmin,
+        }).allowed;
       const canApprove = (roleId === 'admin' || roleId === 'accountant') && !selfBlocked;
       list.push({
         id: `payroll_run:${r.id}`,
@@ -1364,29 +1404,12 @@ export function decideApprovalTx(
       const inv = safeJsonParse<InvoiceRecord | null>(invRow.data_json, null);
       if (!inv) throw new HttpServiceError(500, 'داده فاکتور معتبر نیست.');
 
-      if (roleId === 'warehouse' || roleId === 'hr') {
-        throw new HttpServiceError(403, 'نقش شما مجاز به تأیید فاکتور مالی نیست.');
-      }
+      assertActorPermission(
+        db, actor, invoiceConfirmPermissions(inv.type), {}, 'نقش شما مجاز به تأیید یا رد این فاکتور نیست.'
+      );
 
       if (params.decision === 'approve') {
-        const evalRes = policy
-          ? evaluateUserPolicyAction({
-              policy,
-              amountRial: inv.grandTotalRial,
-              warehouseId: inv.warehouseId,
-              action: 'approve_posting',
-            })
-          : { allowed: isPrivilegedRole(roleId), requiresSecondApprover: false };
-        if (!evalRes.allowed) {
-          throw new HttpServiceError(403, evalRes.reasonFa || 'خارج از محدوده اختیار تأیید.');
-        }
-        if (
-          inv.createdBy === actor.userId &&
-          roleId !== 'admin' &&
-          (evalRes.requiresSecondApprover || inv.grandTotalRial >= 50_000_000)
-        ) {
-          throw new HttpServiceError(403, 'تفکیک وظایف: تأیید سند مبلغ بالا توسط خود ایجادکننده مجاز نیست.');
-        }
+        // Ceiling, shift and maker-checker are enforced inside the confirm step itself.
         confirmDraftInvoiceTx(db, { actor, invoiceId: params.entityId });
         return { ok: true, statusMessage: 'فاکتور با موفقیت تأیید و ثبت قطعی شد.', newStage: 'confirmed' };
       }
@@ -1462,9 +1485,6 @@ export function decideApprovalTx(
       if (!pr) throw new HttpServiceError(404, 'لیست حقوق یافت نشد.');
 
       if (params.decision === 'approve') {
-        if (pr.created_by === actor.userId && roleId !== 'admin' && pr.status === 'accountant_review') {
-          throw new HttpServiceError(403, 'تفکیک وظایف: ایجادکننده مجاز به تأیید نهایی حقوق نیست.');
-        }
         const nextStatus: PayrollRun['status'] =
           pr.status === 'draft'
             ? 'accountant_review'
@@ -1503,6 +1523,7 @@ export function decideApprovalTx(
       }
       if (params.decision === 'reject') {
         const item = safeJsonParse<OcrReviewItem | null>(rRow.data_json, null);
+        assertCanPrepareInvoice(db, actor, item?.invoiceType ?? 'sale');
         if (item) {
           item.status = 'rejected';
           db.prepare("UPDATE review_queue SET status = 'rejected', data_json = ? WHERE id = ? AND business_id = ?").run(
@@ -2043,10 +2064,12 @@ export function listWorkActivity(
   limit = 80,
   ctx?: InboxReadCtx
 ): WorkActivityEvent[] {
-  const { roleId } = ctx ?? getEffectiveRoleId(db, actor);
+  const { auth } = ctx ?? getEffectiveRoleId(db, actor);
+  const wanted = Math.min(200, Math.max(10, limit));
   const rows = db
     .prepare('SELECT * FROM audit_logs WHERE business_id = ? ORDER BY timestamp_iso DESC LIMIT ?')
-    .all(actor.businessId, Math.min(200, Math.max(10, limit))) as Array<{
+    // Everyone but the owner is filtered below, so read further back to still fill their list.
+    .all(actor.businessId, auth.isOwnerOrAdmin ? wanted : 1000) as Array<{
     id: string;
     user_id: string;
     user_name: string;
@@ -2060,17 +2083,10 @@ export function listWorkActivity(
   }>;
 
   return rows
-    .filter((r) => {
-      if (isPrivilegedRole(roleId)) return true;
-      if (roleId === 'warehouse') {
-        const combined = `${r.action} ${r.target_type} ${r.summary}`;
-        return !isSensitiveHrEvent(combined) && r.target_type !== 'invoice_payment';
-      }
-      if (roleId === 'sales' || roleId === 'buyer') {
-        return r.target_type !== 'payroll_run';
-      }
-      return true;
-    })
+    .filter((r) =>
+      canSeeAuditEntry(auth, { userId: r.user_id, targetType: r.target_type, action: r.action, summary: r.summary })
+    )
+    .slice(0, wanted)
     .map((r) => ({
       id: r.id,
       actorId: r.user_id,
@@ -2105,7 +2121,7 @@ export function getWorkCenterInbox(
     failSourceForTest?: InboxItemKind;
   } = {}
 ): WorkCenterInboxResponse {
-  const { roleId, policy } = getEffectiveRoleId(db, actor);
+  const { roleId, policy, auth } = getEffectiveRoleId(db, actor);
   const nowDate = new Date();
   const withinShift = policy ? isWithinShiftWindow(policy.shift, nowDate) : true;
   const shiftLabel = policy
@@ -2118,7 +2134,7 @@ export function getWorkCenterInbox(
   const usersMap = getUsersMap(db, actor.businessId);
   const warehousesMap = getWarehousesMap(db, actor.businessId);
   const podsMap = getPodsMap(db, actor.businessId);
-  const readCtx: InboxReadCtx = { roleId, policy, usersMap, podsMap };
+  const readCtx: InboxReadCtx = { roleId, policy, auth, usersMap, podsMap };
 
   let tasks: WorkTask[] = [];
   let approvals: WorkApprovalItem[] = [];

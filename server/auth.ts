@@ -370,18 +370,3 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
   next();
 }
 
-export function requireRole(allowedRoles: UserRole[]) {
-  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-    if (!req.session) {
-      res.status(401).json({ error: 'لطفاً ابتدا وارد شوید.' });
-      return;
-    }
-    if (!allowedRoles.includes(req.session.role)) {
-      res.status(403).json({
-        error: `نقش کاربری شما (${req.session.role}) مجوز انجام این عملیات را ندارد.`,
-      });
-      return;
-    }
-    next();
-  };
-}

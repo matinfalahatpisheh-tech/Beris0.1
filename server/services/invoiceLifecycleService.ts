@@ -27,8 +27,17 @@ import type {
   StockValuationLayer,
   UserRole,
 } from '../../src/engine/types.ts';
-import { buildOcrDocumentDraft, evaluateUserPolicyAction } from '../../src/engine/policies.ts';
-import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { buildOcrDocumentDraft } from '../../src/engine/policies.ts';
+import { insertAuditLogRow } from '../db.ts';
+import {
+  assertActorPermission,
+  assertActorPolicy,
+  assertCanPrepareInvoice,
+  authorizeInvoicePosting,
+  seesWholeBusiness,
+  sodAudit,
+  type SodException,
+} from './actorAuthorization.ts';
 import { runInTransaction } from './transaction.ts';
 
 export interface LifecycleActor {
@@ -91,6 +100,13 @@ function getDefaultWarehouseId(db: DatabaseSync, businessId: string): string {
     .prepare('SELECT id FROM warehouses WHERE business_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1')
     .get(businessId) as { id: string } | undefined;
   return row?.id ?? 'wh_default';
+}
+
+function loadCustomerGroup(db: DatabaseSync, businessId: string, partyId: string): string | undefined {
+  const row = db
+    .prepare('SELECT customer_group FROM parties WHERE id = ? AND business_id = ?')
+    .get(partyId, businessId) as { customer_group?: string | null } | undefined;
+  return row?.customer_group || undefined;
 }
 
 /** Builds ` AND <column> IN (?, ?, ...)` for an optional product filter. */
@@ -1123,6 +1139,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
         ? params.docKind
         : 'invoice';
     const type: InvoiceType = params.type ?? 'sale';
+    const actorAuth = assertCanPrepareInvoice(db, actor, type, cleanDocKind);
     const finalConfirmNow = cleanDocKind === 'invoice' ? Boolean(params.confirmNow) : false;
     const issueDateIso = String(params.issueDateIso || todayIsoDate());
     const dueDateIso = String(params.dueDateIso || issueDateIso);
@@ -1198,22 +1215,14 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
     const defaultWh = getDefaultWarehouseId(db, actor.businessId);
     const targetWhId = params.warehouseId ? String(params.warehouseId) : defaultWh;
 
-    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-    if (actorPolicy) {
-      const policyCheck = evaluateUserPolicyAction({
-        policy: actorPolicy,
-        amountRial: finalConfirmNow ? computed.grandTotalRial : undefined,
-        warehouseId: targetWhId,
-        customerGroupId: type === 'sale' && party.customer_group ? party.customer_group : undefined,
-        action: finalConfirmNow ? 'approve_posting' : 'create_draft',
+    const customerGroupId = type === 'sale' && party.customer_group ? party.customer_group : undefined;
+    let sodException: SodException | null = null;
+    if (finalConfirmNow) {
+      sodException = authorizeInvoicePosting(db, actor, {
+        type, amountRial: computed.grandTotalRial, warehouseId: targetWhId, customerGroupId, creatorUserId: actor.userId,
       });
-      if (!policyCheck.allowed) {
-        throw new HttpServiceError(
-          403,
-          policyCheck.reasonFa || 'دسترسی شما برای این عملیات مجاز نیست.',
-          policyCheck.requiresEscalation ? { requiresEscalation: true } : undefined
-        );
-      }
+    } else {
+      assertActorPolicy(db, actor, actorAuth, { warehouseId: targetWhId, customerGroupId, action: 'create_draft' });
     }
     const prefix =
       cleanDocKind === 'quote'
@@ -1306,6 +1315,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
         status: record.status,
         grandTotalRial: record.grandTotalRial,
         cogsTotalRial: record.cogsTotalRial ?? 0,
+        ...sodAudit(sodException),
       }),
     });
 
@@ -1323,10 +1333,8 @@ export function createSalesOrderInvoiceDraftTx(
     'SELECT assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?'
   ).get(source.order.party_id, actor.businessId) as { assigned_salesperson_id: string | null } | undefined;
   if (!party) throw new HttpServiceError(404, 'مشتری سفارش یافت نشد.');
-  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  if (policy && !policy.active) throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
-  const effectiveRole = policy?.role ?? actor.role;
-  if (effectiveRole === 'sales' && party.assigned_salesperson_id !== actor.userId) {
+  const auth = assertActorPermission(db, actor, ['sales.order.manage', 'finance.journal.create']);
+  if (!seesWholeBusiness(auth) && party.assigned_salesperson_id !== actor.userId) {
     throw new HttpServiceError(403, 'این سفارش به مشتری تخصیص‌یافته به شما تعلق ندارد.');
   }
 
@@ -1452,26 +1460,13 @@ export function confirmDraftInvoiceTx(
     assertPeriodNotLocked(inv.issueDateIso, biz.settings.lockedUntilIso);
     if (inv.salesOrderId) loadSalesOrderInvoiceSource(db, actor.businessId, inv.salesOrderId);
 
-    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-    if (actorPolicy) {
-      const partyRow = db
-        .prepare('SELECT customer_group FROM parties WHERE id = ? AND business_id = ?')
-        .get(inv.partyId, actor.businessId) as { customer_group?: string | null } | undefined;
-      const policyCheck = evaluateUserPolicyAction({
-        policy: actorPolicy,
-        amountRial: inv.grandTotalRial,
-        warehouseId: inv.warehouseId,
-        customerGroupId: inv.type === 'sale' && partyRow?.customer_group ? partyRow.customer_group : undefined,
-        action: 'approve_posting',
-      });
-      if (!policyCheck.allowed) {
-        throw new HttpServiceError(
-          403,
-          policyCheck.reasonFa || 'تأیید این سند طبق سیاست دسترسی مجاز نیست.',
-          policyCheck.requiresEscalation ? { requiresEscalation: true } : undefined
-        );
-      }
-    }
+    const sodException = authorizeInvoicePosting(db, actor, {
+      type: inv.type,
+      amountRial: inv.grandTotalRial,
+      warehouseId: inv.warehouseId,
+      customerGroupId: loadCustomerGroup(db, actor.businessId, inv.partyId),
+      creatorUserId: inv.createdBy,
+    });
 
     const nowIso = new Date().toISOString();
     // A draft gets a fresh number from the confirmed-document sequence: reusing the draft's numeric
@@ -1523,6 +1518,7 @@ export function confirmDraftInvoiceTx(
         status: updated.status,
         cogsTotalRial: updated.cogsTotalRial ?? 0,
         version: nextVersion,
+        ...sodAudit(sodException),
       }),
     });
 
@@ -1545,6 +1541,13 @@ export function convertDocumentToInvoiceTx(
     }
 
     const sourceDoc = JSON.parse(row.data_json) as InvoiceRecord;
+    const sodException = authorizeInvoicePosting(db, actor, {
+      type: sourceDoc.type,
+      amountRial: sourceDoc.grandTotalRial,
+      warehouseId: sourceDoc.warehouseId ?? getDefaultWarehouseId(db, actor.businessId),
+      customerGroupId: loadCustomerGroup(db, actor.businessId, sourceDoc.partyId),
+      creatorUserId: sourceDoc.createdBy,
+    });
     const nowIso = new Date().toISOString();
     const today = todayIsoDate();
     assertPeriodNotLocked(today, biz.settings.lockedUntilIso);
@@ -1628,7 +1631,7 @@ export function convertDocumentToInvoiceTx(
       targetId: newInv.id,
       summary: `تبدیل ${sourceDoc.number} به فاکتور ${newInv.number} (${formatToman(newInv.grandTotalRial)})`,
       beforeJson: JSON.stringify({ sourceId: sourceDoc.id, sourceNumber: sourceDoc.number }),
-      afterJson: JSON.stringify({ id: newInv.id, number: newInv.number, cogsTotalRial: newInv.cogsTotalRial ?? 0 }),
+      afterJson: JSON.stringify({ id: newInv.id, number: newInv.number, cogsTotalRial: newInv.cogsTotalRial ?? 0, ...sodAudit(sodException) }),
     });
 
     return { invoice: newInv, moduleEnabled: biz.settings.enabledModules ?? [] };
@@ -1650,6 +1653,15 @@ export function reverseConfirmedInvoiceTx(
       throw new HttpServiceError(404, 'فاکتور یافت نشد.');
     }
     const inv = JSON.parse(row.data_json) as InvoiceRecord;
+    const auth = assertActorPermission(
+      db, actor, 'finance.journal.reverse', {}, 'برگردان سند ثبت‌شده فقط با مالک یا حسابدار است.'
+    );
+    assertActorPolicy(db, actor, auth, {
+      amountRial: inv.grandTotalRial, warehouseId: inv.warehouseId, action: 'approve_posting',
+    });
+    if (reason !== undefined && String(reason).trim().length < 3) {
+      throw new HttpServiceError(400, 'ثبت دلیل برگردان فاکتور الزامی است.');
+    }
     if (inv.status !== 'confirmed') {
       throw new HttpServiceError(400, 'این فاکتور قابل برگردان نیست.');
     }
@@ -1996,6 +2008,18 @@ export function reverseConfirmedInvoiceTx(
   });
 }
 
+/** Who put the item in the queue. When that was never recorded, the approver counts as its maker. */
+function findReviewItemSubmitter(db: DatabaseSync, businessId: string, reviewId: string): string | undefined {
+  const row = db
+    .prepare(
+      `SELECT user_id FROM audit_logs
+       WHERE business_id = ? AND target_type = 'review_queue' AND target_id = ? AND action = 'ارسال تصویر به صف بررسی'
+       ORDER BY timestamp_iso ASC LIMIT 1`
+    )
+    .get(businessId, reviewId) as { user_id: string } | undefined;
+  return row?.user_id;
+}
+
 export function resolveReviewItemTx(
   db: DatabaseSync,
   params: {
@@ -2025,6 +2049,8 @@ export function resolveReviewItemTx(
     }
 
     const item = JSON.parse(row.data_json) as OcrReviewItem;
+    // Approving or rejecting is part of preparing this kind of document, so the role has to match it.
+    const actorAuth = assertCanPrepareInvoice(db, actor, item.invoiceType);
     if (decision === 'reject') {
       db.prepare("UPDATE review_queue SET status = 'rejected' WHERE id = ? AND business_id = ?").run(
         item.id,
@@ -2124,6 +2150,20 @@ export function resolveReviewItemTx(
       },
       invId
     );
+    const targetWhId = getDefaultWarehouseId(db, actor.businessId);
+    const customerGroupId = item.invoiceType === 'sale' ? loadCustomerGroup(db, actor.businessId, party.id) : undefined;
+    let sodException: SodException | null = null;
+    if (isOcrPurchaseDraft) {
+      assertActorPolicy(db, actor, actorAuth, { warehouseId: targetWhId, action: 'create_draft' });
+    } else {
+      sodException = authorizeInvoicePosting(db, actor, {
+        type: item.invoiceType,
+        amountRial: computed.grandTotalRial,
+        warehouseId: targetWhId,
+        customerGroupId,
+        creatorUserId: findReviewItemSubmitter(db, actor.businessId, item.id) ?? actor.userId,
+      });
+    }
     const nowIso = new Date().toISOString();
     const prefix = item.invoiceType === 'purchase' ? 'P' : 'F';
 
@@ -2196,9 +2236,49 @@ export function resolveReviewItemTx(
         ? `پیش‌نویس خرید ${inv.number} برای «${party.name}» ایجاد شد؛ موجودی تغییر نکرد.`
         : `تأیید «${item.title}» و صدور سند ${inv.number} به مبلغ ${formatToman(inv.grandTotalRial)}`,
       beforeJson: JSON.stringify({ reviewId: item.id, status: row.status }),
-      afterJson: JSON.stringify({ invoiceId: inv.id, number: inv.number, cogsTotalRial: inv.cogsTotalRial ?? 0 }),
+      afterJson: JSON.stringify({ invoiceId: inv.id, number: inv.number, cogsTotalRial: inv.cogsTotalRial ?? 0, ...sodAudit(sodException) }),
     });
 
     return { ok: true, status: isOcrPurchaseDraft ? 'draft' : 'confirmed', invoice: inv };
+  });
+}
+
+/** Drops a draft. Posted documents are never deleted; they are reversed. */
+export function discardDraftInvoiceTx(db: DatabaseSync, actor: LifecycleActor, invoiceId: string): { ok: true } {
+  return runInTransaction(db, () => {
+    const row = db
+      .prepare(
+        `SELECT i.status, i.number, i.type, i.created_by, p.assigned_salesperson_id AS seller
+         FROM invoices i LEFT JOIN parties p ON p.id = i.party_id AND p.business_id = i.business_id
+         WHERE i.id = ? AND i.business_id = ?`
+      )
+      .get(invoiceId, actor.businessId) as
+      | { status: string; number: string; type: InvoiceType; created_by: string; seller: string | null }
+      | undefined;
+    if (!row) throw new HttpServiceError(404, 'فاکتور یافت نشد.');
+    const auth = assertActorPermission(
+      db, actor, ['finance.journal.create', 'sales.invoice.create'], {}, 'نقش شما مجوز لغو پیش‌نویس را ندارد.'
+    );
+    const isOwnSale =
+      (row.type === 'sale' || row.type === 'sale_return') &&
+      (row.created_by === actor.userId || row.seller === actor.userId);
+    if (!auth.permissions.includes('finance.journal.create') && !isOwnSale) {
+      throw new HttpServiceError(403, 'فقط پیش‌نویس فروش خودتان یا مشتری تخصیص‌یافته به شما قابل لغو است.');
+    }
+    if (row.status !== 'draft') {
+      throw new HttpServiceError(400, 'اسناد ثبت‌قطعی را نمی‌توان حذف کرد؛ از گزینه «برگردان» استفاده کنید.');
+    }
+    db.prepare('DELETE FROM invoices WHERE id = ? AND business_id = ?').run(invoiceId, actor.businessId);
+    insertAuditLogRow(db, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'لغو پیش‌نویس',
+      targetType: 'invoice',
+      targetId: invoiceId,
+      summary: `لغو پیش‌نویس ${row.number}`,
+    });
+    return { ok: true };
   });
 }

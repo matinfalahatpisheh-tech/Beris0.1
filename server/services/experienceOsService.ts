@@ -8,6 +8,7 @@ import { findExpiringBatches } from '../../src/engine/inventory.ts';
 import { addDaysIso, jalaliDateLabel, todayIsoDate } from '../../src/engine/jalali.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { effectiveRoleOf, resolveActorAuth } from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 import {
@@ -152,7 +153,7 @@ export function getOnboardingProgress(
 ): OnboardingProgressDto {
   const snapshot = getUserScopedWorkspaceSnapshot(db, actor, { includeWorkTasks: false });
   const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
+  const roleId = effectiveRoleOf(resolveActorAuth(db, actor));
   const canEdit = roleId === 'admin' || roleId === 'accountant';
 
   const row = db
@@ -302,7 +303,7 @@ export function updateOnboardingProgressTx(
   if (policy && !policy.active) {
     throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
   }
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
+  const roleId = effectiveRoleOf(resolveActorAuth(db, actor));
   if (roleId !== 'admin' && roleId !== 'accountant') {
     throw new HttpServiceError(403, 'فقط مالک یا حسابدار مجاز به تغییر وضعیت راه‌اندازی اولیه است.');
   }
@@ -394,7 +395,7 @@ export function getDailyClosingBrief(
 
   const snapshot = getUserScopedWorkspaceSnapshot(db, actor, { includeWorkTasks: true });
   const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
+  const roleId = effectiveRoleOf(resolveActorAuth(db, actor));
   const isWarehouse = roleId === 'warehouse';
   const isSales = roleId === 'sales';
   const isBuyer = roleId === 'buyer';
@@ -744,7 +745,7 @@ export function performDailyClosingActionTx(
       if (!task) throw new HttpServiceError(404, 'وظیفه یافت نشد.');
 
       const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-      const roleId = policy?.role ?? userRoleToRoleId(actor.role);
+      const roleId = effectiveRoleOf(resolveActorAuth(db, actor));
       const canDefer =
         roleId === 'admin' ||
         roleId === 'accountant' ||
@@ -865,7 +866,7 @@ export function getPodSlaClearingMetrics(
   if (policy && !policy.active) {
     throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
   }
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
+  const roleId = effectiveRoleOf(resolveActorAuth(db, actor));
   const isPrivileged = roleId === 'admin' || roleId === 'accountant';
 
   const pods = db

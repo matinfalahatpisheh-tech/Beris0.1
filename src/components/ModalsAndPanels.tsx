@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { exitFast, materialise } from '../lib/motion.ts';
 import { AlertCircle, CheckCircle2, CreditCard, Info, Plus, Trash2, X } from 'lucide-react';
+import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
 import { computeInvoiceTotals, computePartyBalance, simulateInvoiceImpact, validateSayadId } from '../engine/accounting.ts';
+import { invoiceConfirmPermissions } from '../engine/authorization.ts';
 import { addDaysIso, diffDaysIso, jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
@@ -691,6 +693,12 @@ export function QuickActionModal({
     modalType === 'sale_return' ||
     modalType === 'purchase_return';
 
+  // The server decides; this only keeps people without the right from meeting a refusal at the last step.
+  const { authContext } = useWorkspaceContext();
+  const canPostInvoice =
+    !authContext ||
+    invoiceConfirmPermissions(modalType === 'purchase' ? 'purchase' : 'sale').some((p) => authContext.permissions.includes(p));
+
   const { invPreview, impactSim } = useMemo(() => {
     let preview: ComputedInvoice | null = null;
     let sim: ReturnType<typeof simulateInvoiceImpact> | null = null;
@@ -1021,7 +1029,7 @@ export function QuickActionModal({
                           paidCashRial: paymentMode === 'cash' ? totalRial : 0,
                           paidBankRial: paymentMode === 'bank' ? totalRial : 0,
                           paidCheckRial: paymentMode === 'check' ? totalRial : 0,
-                          confirmNow: true,
+                          confirmNow: canPostInvoice,
                         });
                         onClose();
                       } catch (err) {
@@ -1032,7 +1040,7 @@ export function QuickActionModal({
                     }}
                     className="flex-1 min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer"
                   >
-                    {busy ? 'در حال ثبت...' : 'تأیید و ثبت قطعی'}
+                    {busy ? 'در حال ثبت...' : canPostInvoice ? 'تأیید و ثبت قطعی' : 'ثبت پیش‌نویس برای تأیید'}
                   </button>
                 </div>
               </>
