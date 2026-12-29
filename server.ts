@@ -91,6 +91,7 @@ import { registerEnterpriseOpsRoutes } from './server/routes/enterpriseOps.ts';
 import { registerSearchRoutes } from './server/routes/search.ts';
 import { registerWorkbookIntelligenceRoutes } from './server/routes/workbookIntelligence.ts';
 import { postMissingRepresentationTx } from './server/services/checkLedgerService.ts';
+import { adjustStockTx, postStockValueJournalTx } from './server/services/inventoryAdjustmentService.ts';
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
@@ -1584,6 +1585,18 @@ app.post(
             unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
           ) VALUES (?, ?, ?, NULL, NULL, 'opening', ?, ?, ?, ?, ?, ?)`
         ).run(`svl_open_${id}`, s.businessId, id, id, costPrice, qty, qty, todayIsoDate(), nowIso);
+        postStockValueJournalTx(
+          db,
+          { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+          {
+            valueDeltaRial: qty * costPrice,
+            counterAccount: '3100',
+            referenceType: 'opening',
+            referenceId: id,
+            description: `موجودی اولیه کالای «${String(name).trim()}»`,
+            dateIso: todayIsoDate(),
+          }
+        );
       }
 
       insertAuditLogRow(db, {
@@ -1630,72 +1643,23 @@ app.post(
 
         const updatedStock =
           mode === 'set' ? q : mode === 'out' ? Math.max(0, product.stock_qty - q) : product.stock_qty + q;
-        const delta = updatedStock - product.stock_qty;
-        const nowIso = new Date().toISOString();
-
-        db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
-          updatedStock,
-          nowIso,
-          product.id,
-          s.businessId
-        );
-
-        if (delta > 0) {
-          db.prepare(
-            `INSERT INTO stock_valuation_layers (
-              id, business_id, product_id, warehouse_id, batch_id, source_type, source_id,
-              unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
-            ) VALUES (?, ?, ?, NULL, NULL, 'adjustment', ?, ?, ?, ?, ?, ?)`
-          ).run(
-            `svl_adj_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-            s.businessId,
-            product.id,
-            product.id,
-            Math.max(0, product.cost_price_rial),
-            delta,
-            delta,
-            todayIsoDate(),
-            nowIso
-          );
-        } else if (delta < 0) {
-          let toDeduct = Math.abs(delta);
-          const layers = db
-            .prepare(
-              'SELECT id, remaining_qty FROM stock_valuation_layers WHERE business_id = ? AND product_id = ? AND remaining_qty > 0 ORDER BY acquired_date_iso ASC, created_at ASC'
-            )
-            .all(s.businessId, product.id) as Array<{ id: string; remaining_qty: number }>;
-          for (const l of layers) {
-            if (toDeduct <= 0) break;
-            const take = Math.min(toDeduct, l.remaining_qty);
-            db.prepare('UPDATE stock_valuation_layers SET remaining_qty = remaining_qty - ? WHERE id = ?').run(
-              take,
-              l.id
-            );
-            toDeduct -= take;
-          }
-        }
-
         const defaultWh = db
-          .prepare('SELECT id FROM warehouses WHERE business_id = ? ORDER BY is_default DESC LIMIT 1')
+          .prepare('SELECT id FROM warehouses WHERE business_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1')
           .get(s.businessId) as { id: string } | undefined;
-
-        if (delta !== 0) {
-          db.prepare(
-            `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
-             VALUES (?, ?, ?, ?, NULL, 'adjustment', ?, ?, 'manual_adjust', ?, ?, ?, ?)`
-          ).run(
-            `mov_adj_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-            s.businessId,
-            product.id,
-            defaultWh?.id ?? 'wh_default',
-            delta,
-            product.cost_price_rial,
-            product.id,
-            String(reason).trim(),
-            s.userId,
-            nowIso
-          );
-        }
+        adjustStockTx(
+          db,
+          { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+          {
+            productId: product.id,
+            warehouseId: defaultWh?.id ?? 'wh_default',
+            delta: updatedStock - product.stock_qty,
+            movementType: 'adjustment',
+            referenceType: 'manual_adjust',
+            referenceId: product.id,
+            notes: String(reason).trim(),
+            allowOtherWarehouses: true,
+          }
+        );
 
         const modeLabel = mode === 'set' ? 'شمارش و تعدیل موجودی' : mode === 'out' ? 'خروج کالا از انبار' : 'ورود کالا به انبار';
         insertAuditLogRow(db, {

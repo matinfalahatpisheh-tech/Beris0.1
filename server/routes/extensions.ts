@@ -45,6 +45,12 @@ import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts'
 import { appendAuditLog, db, getBusinessById, insertAuditLogRow } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
 import { findChequePaymentsWithoutCheque, registerMissingChequeTx } from '../services/checkLedgerService.ts';
+import {
+  adjustStockTx,
+  computeInventoryLedgerPosition,
+  postInventoryLedgerCorrectionTx,
+  postStockValueJournalTx,
+} from '../services/inventoryAdjustmentService.ts';
 import { convertDocumentToInvoiceTx, HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import { executeIdempotentMutation, runInTransaction } from '../services/transaction.ts';
 import { recordAutomationMissionTx } from '../services/workCenterService.ts';
@@ -329,7 +335,6 @@ export function stocktakeTx(
       targetWhId = requestedId && warehouses.some((w) => w.id === requestedId) ? requestedId : defaultWhId;
     }
 
-    const nowIso = new Date().toISOString();
     const stocktakeId = `stk_${crypto.randomUUID()}`;
     const updatedItems: Array<{ productId: string; name: string; oldQty: number; countedQty: number; delta: number }> = [];
     for (const { productId, countedQty } of rows) {
@@ -346,32 +351,16 @@ export function stocktakeTx(
         : prod.stock_qty;
       const delta = countedQty - oldQty;
       if (delta !== 0) {
-        if (multiWarehouse) {
-          database
-            .prepare('UPDATE products SET stock_qty = stock_qty + ?, updated_at = ? WHERE id = ? AND business_id = ?')
-            .run(delta, nowIso, prod.id, actor.businessId);
-        } else {
-          database
-            .prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?')
-            .run(countedQty, nowIso, prod.id, actor.businessId);
-        }
-        database
-          .prepare(
-            `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
-             VALUES (?, ?, ?, ?, NULL, 'stocktake', ?, ?, 'stocktake', ?, ?, ?, ?)`
-          )
-          .run(
-            `mov_stk_${crypto.randomUUID()}`,
-            actor.businessId,
-            prod.id,
-            targetWhId,
-            delta,
-            prod.cost_price_rial,
-            stocktakeId,
-            `${input.notes.trim()} (از ${oldQty} به ${countedQty})`,
-            actor.userId,
-            nowIso
-          );
+        adjustStockTx(database, actor, {
+          productId: prod.id,
+          warehouseId: targetWhId,
+          delta,
+          movementType: 'stocktake',
+          referenceType: 'stocktake',
+          referenceId: stocktakeId,
+          notes: `${input.notes.trim()} (از ${oldQty} به ${countedQty})`,
+          allowOtherWarehouses: !multiWarehouse,
+        });
       }
       updatedItems.push({ productId: prod.id, name: prod.name, oldQty, countedQty, delta });
     }
@@ -1086,6 +1075,18 @@ export function registerExtensionRoutes(app: Express): void {
           db.prepare(
             'UPDATE products SET stock_qty = stock_qty + ?, cost_price_rial = ?, track_batches = 1, updated_at = ? WHERE id = ? AND business_id = ?'
           ).run(qtyInt, nextCostPrice, nowIso, prod.id, s.businessId);
+          postStockValueJournalTx(
+            db,
+            { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+            {
+              valueDeltaRial: qtyInt * unitCost,
+              counterAccount: '3100',
+              referenceType: 'opening',
+              referenceId: batchObj.id,
+              description: `ورود بچ ${batchObj.lotNumber} کالای «${prod.name}» بدون فاکتور خرید`,
+              dateIso: todayIsoDate(),
+            }
+          );
 
           db.prepare(
             `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
@@ -1354,6 +1355,45 @@ export function registerExtensionRoutes(app: Express): void {
       } catch (err) {
         const status = err instanceof HttpServiceError ? err.statusCode : 400;
         res.status(status).json({ error: err instanceof Error ? err.message : 'خطا در ثبت چک.' });
+      }
+    }
+  );
+
+  // Stock value against account 1200, and the owner-confirmed correction of what older versions left out
+  app.get('/api/accounting/inventory-position', requireAuth, requireRole(['owner', 'accountant']), (req: AuthenticatedRequest, res) => {
+    res.json(computeInventoryLedgerPosition(db, req.session!.businessId));
+  });
+
+  app.post(
+    '/api/accounting/inventory-correction',
+    requireAuth,
+    requireRole(['owner', 'accountant']),
+    (req: AuthenticatedRequest, res) => {
+      const s = req.session!;
+      const expectedGapRial = Number(req.body?.expectedGapRial);
+      if (!Number.isSafeInteger(expectedGapRial)) {
+        res.status(400).json({ error: 'مبلغ اختلافی را که تأیید می‌کنید ارسال کنید.' });
+        return;
+      }
+      try {
+        const result = executeIdempotentMutation(db, {
+          businessId: s.businessId,
+          idempotencyKey: req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined),
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 201,
+            body: postInventoryLedgerCorrectionTx(
+              db,
+              { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+              { expectedGapRial }
+            ),
+          }),
+        });
+        res.status(result.statusCode).json(result.body);
+      } catch (err) {
+        const status = err instanceof HttpServiceError ? err.statusCode : 400;
+        res.status(status).json({ error: err instanceof Error ? err.message : 'خطا در ثبت سند اصلاحی.' });
       }
     }
   );

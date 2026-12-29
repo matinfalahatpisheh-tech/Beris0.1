@@ -49,10 +49,12 @@ export const ACCOUNT_NAMES: Record<AccountCode, string> = {
   '2100': 'حساب‌های پرداختنی (بستانکاران)',
   '2120': 'اسناد پرداختنی (چک‌های صادرشده)',
   '2200': 'مالیات بر ارزش افزوده فروش',
+  '3100': 'سرمایه و مانده افتتاحیه',
   '4100': 'درآمد فروش',
   '4110': 'تخفیفات و برگشت از فروش',
   '5100': 'بهای خرید کالا',
   '5200': 'بهای تمام‌شده کالای فروش‌رفته',
+  '5300': 'کسری و اضافی انبار',
   '6100': 'هزینه‌های عملیاتی',
 };
 
@@ -1279,7 +1281,10 @@ export function computeProfitAndLoss(
   const expRow = byCode('6100');
   const expensesRial = expRow ? Math.max(0, expRow.debitTotalRial - expRow.creditTotalRial) : 0;
 
-  const operatingProfitRial = grossProfitRial - expensesRial;
+  const varianceRow = byCode('5300');
+  const inventoryVarianceRial = varianceRow ? varianceRow.debitTotalRial - varianceRow.creditTotalRial : 0;
+
+  const operatingProfitRial = grossProfitRial - expensesRial - inventoryVarianceRial;
 
   return {
     salesRevenueRial,
@@ -1289,10 +1294,13 @@ export function computeProfitAndLoss(
     purchasesRial,
     grossProfitRial,
     expensesRial,
+    ...(inventoryVarianceRial !== 0 ? { inventoryVarianceRial } : {}),
     operatingProfitRial,
     trace: {
       label: 'صورت سود و زیان عملیاتی',
-      formula: 'فروش خالص (۴۱۰۰ − ۴۱۱۰) − بهای تمام‌شده کالای فروش‌رفته (۵۲۰۰) − خرید دوره‌ای (۵۱۰۰) − هزینه‌های عملیاتی (۶۱۰۰)',
+      formula: `فروش خالص (۴۱۰۰ − ۴۱۱۰) − بهای تمام‌شده کالای فروش‌رفته (۵۲۰۰) − خرید دوره‌ای (۵۱۰۰) − هزینه‌های عملیاتی (۶۱۰۰)${
+        inventoryVarianceRial !== 0 ? ' − کسری خالص انبار (۵۳۰۰)' : ''
+      }`,
       documentIds: ledger.referenceIds.slice(),
       details: [
         `فروش ناخالص: ${formatToman(salesRevenueRial)}`,
@@ -1301,6 +1309,9 @@ export function computeProfitAndLoss(
         ...(purchasesRial > 0 ? [`خرید دوره‌ای ثبت‌شده: ${formatToman(purchasesRial)}`] : []),
         `سود ناخالص: ${formatToman(grossProfitRial)}`,
         `هزینه‌های عملیاتی: ${formatToman(expensesRial)}`,
+        ...(inventoryVarianceRial !== 0
+          ? [`${inventoryVarianceRial > 0 ? 'کسری' : 'اضافی'} انبار: ${formatToman(Math.abs(inventoryVarianceRial))}`]
+          : []),
         `سود (زیان) عملیاتی: ${formatToman(operatingProfitRial)}`,
       ],
     },
@@ -1486,9 +1497,10 @@ export function computeBalanceSheet(
 
   const pnl = computeProfitAndLoss(entries, ledger);
   const retainedOperatingEarningsRial = pnl.operatingProfitRial;
+  const openingEquityRial = netCredit('3100');
   const openingAndCapitalImbalanceRial =
-    totalAssetsRial - totalLiabilitiesRial - retainedOperatingEarningsRial;
-  const totalEquityRial = retainedOperatingEarningsRial + openingAndCapitalImbalanceRial;
+    totalAssetsRial - totalLiabilitiesRial - retainedOperatingEarningsRial - openingEquityRial;
+  const totalEquityRial = retainedOperatingEarningsRial + openingEquityRial + openingAndCapitalImbalanceRial;
 
   return {
     asOfDateIso,
@@ -1509,10 +1521,11 @@ export function computeBalanceSheet(
     },
     equity: {
       retainedOperatingEarningsRial,
+      ...(openingEquityRial !== 0 ? { openingEquityRial } : {}),
       openingAndCapitalImbalanceRial,
       totalEquityRial,
     },
-    balanced: totalAssetsRial === totalLiabilitiesRial + totalEquityRial,
+    balanced: openingAndCapitalImbalanceRial === 0,
     trace: {
       label: 'ترازنامه (Balance Sheet)',
       formula: 'دارایی‌ها = بدهی‌ها + حقوق صاحبان سرمایه (سود انباشته عملیاتی)',

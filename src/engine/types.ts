@@ -427,10 +427,12 @@ export type AccountCode =
   | '2100' // حساب‌های پرداختنی
   | '2120' // اسناد پرداختنی (چک‌های صادرشده)
   | '2200' // مالیات بر ارزش افزوده فروش
+  | '3100' // سرمایه و مانده افتتاحیه
   | '4100' // درآمد فروش
   | '4110' // تخفیفات و برگشت از فروش
   | '5100' // بهای خرید کالا (دوره‌ای/قدیمی)
   | '5200' // بهای تمام‌شده کالای فروش‌رفته (COGS)
+  | '5300' // کسری و اضافی انبار
   | '6100'; // هزینه‌های عملیاتی
 
 export interface JournalLine {
@@ -445,7 +447,7 @@ export interface JournalEntry {
   id: string;
   businessId: string;
   dateIso: string;
-  referenceType: 'invoice' | 'check' | 'expense' | 'reversal' | 'opening';
+  referenceType: 'invoice' | 'check' | 'expense' | 'reversal' | 'opening' | 'inventory';
   referenceId: string;
   description: string;
   lines: JournalLine[];
@@ -628,6 +630,8 @@ export interface ProfitAndLossSummary {
   purchasesRial: number;
   grossProfitRial?: number;
   expensesRial: number;
+  /** Stock shortage (positive) or surplus (negative) posted to 5300; absent when there is none. */
+  inventoryVarianceRial?: number;
   operatingProfitRial: number;
   trace: SourceTrace;
 }
@@ -651,6 +655,9 @@ export interface BalanceSheetSummary {
   };
   equity: {
     retainedOperatingEarningsRial: number;
+    /** Balance of 3100; absent when nothing was posted to it. */
+    openingEquityRial?: number;
+    /** What no account explains. Zero in a healthy ledger; `balanced` is false otherwise. */
     openingAndCapitalImbalanceRial: number;
     totalEquityRial: number;
   };

@@ -62,7 +62,7 @@ interface ProductRow {
   track_batches?: number;
 }
 
-function getBusinessRecord(db: DatabaseSync, businessId: string): Business {
+export function getBusinessRecord(db: DatabaseSync, businessId: string): Business {
   const row = db
     .prepare('SELECT id, name, trade_segment, owner_name, settings_json, created_at FROM businesses WHERE id = ?')
     .get(businessId) as
@@ -88,7 +88,7 @@ function getBusinessRecord(db: DatabaseSync, businessId: string): Business {
   };
 }
 
-function getDefaultWarehouseId(db: DatabaseSync, businessId: string): string {
+export function getDefaultWarehouseId(db: DatabaseSync, businessId: string): string {
   const row = db
     .prepare('SELECT id FROM warehouses WHERE business_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1')
     .get(businessId) as { id: string } | undefined;
@@ -105,7 +105,7 @@ function distinctProductIds(lines: Array<{ productId?: string }>): string[] {
   return [...new Set(lines.map((l) => l.productId).filter((id): id is string => Boolean(id)))];
 }
 
-function loadProductsMap(db: DatabaseSync, businessId: string, productIds?: string[]): Map<string, ProductRow> {
+export function loadProductsMap(db: DatabaseSync, businessId: string, productIds?: string[]): Map<string, ProductRow> {
   const rows = db
     .prepare(
       `SELECT id, business_id, name, unit, cost_price_rial, stock_qty, track_batches FROM products WHERE business_id = ?${productFilterSql('id', productIds)}`
@@ -152,7 +152,7 @@ function loadActiveBatches(db: DatabaseSync, businessId: string, productIds?: st
   }));
 }
 
-function loadValuationLayers(db: DatabaseSync, businessId: string, productIds?: string[]): StockValuationLayer[] {
+export function loadValuationLayers(db: DatabaseSync, businessId: string, productIds?: string[]): StockValuationLayer[] {
   const rows = db
     .prepare(
       `SELECT * FROM stock_valuation_layers WHERE business_id = ? AND remaining_qty > 0${productFilterSql('product_id', productIds)} ORDER BY acquired_date_iso ASC, created_at ASC, id ASC`
@@ -187,7 +187,7 @@ function loadValuationLayers(db: DatabaseSync, businessId: string, productIds?: 
   }));
 }
 
-function insertExactIntegerLayers(
+export function insertExactIntegerLayers(
   db: DatabaseSync,
   layersList: StockValuationLayer[],
   params: {
@@ -283,7 +283,7 @@ function insertExactIntegerLayers(
   return createdIds;
 }
 
-function getProductLayerTotals(
+export function getProductLayerTotals(
   layersList: StockValuationLayer[],
   productId: string
 ): { totalQty: number; totalValueRial: number; avgUnitCostRial: number } {
@@ -303,7 +303,7 @@ function getProductLayerTotals(
  * default warehouse. Weighted-average rebalancing must zero/rewrite only these layers, because the
  * engine's remainingTotalQty/Value are computed from this pool alone. Keep in sync with the engine.
  */
-function selectEngineValuationPool(
+export function selectEngineValuationPool(
   layersList: StockValuationLayer[],
   productId: string,
   warehouseId: string | undefined,
@@ -1076,7 +1076,7 @@ function applyConfirmedInventoryEffects(
   };
 }
 
-function insertJournalEntryRow(db: DatabaseSync, journal: ReturnType<typeof generateJournalForInvoice>): void {
+export function insertJournalEntryRow(db: DatabaseSync, journal: ReturnType<typeof generateJournalForInvoice>): void {
   db.prepare(
     `INSERT INTO journal_entries (
       id, business_id, date_iso, reference_type, reference_id, description,
