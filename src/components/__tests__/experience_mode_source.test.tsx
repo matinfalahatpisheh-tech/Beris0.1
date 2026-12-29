@@ -140,4 +140,29 @@ describe('UiModeSetting', () => {
     expect(onSetBusinessDefault).toHaveBeenCalledWith('simple');
     expect(screen.getByTestId('mode').textContent).toBe('pro');
   });
+
+  it('works from the keyboard like one radio group: one Tab stop, arrows move the choice', () => {
+    render(
+      <Providers businessUiMode="pro">
+        <UiModeSetting canSetBusinessDefault={false} businessDefault="pro" onSetBusinessDefault={vi.fn()} />
+        <ModeProbe />
+      </Providers>
+    );
+    const mine = screen.getByRole('radiogroup', { name: 'حالت من' });
+    const simple = within(mine).getByRole('radio', { name: 'ساده' });
+    const pro = within(mine).getByRole('radio', { name: 'حرفه‌ای' });
+    expect(pro.tabIndex).toBe(0);
+    expect(simple.tabIndex).toBe(-1);
+
+    pro.focus();
+    fireEvent.keyDown(pro, { key: 'ArrowRight' });
+
+    expect(screen.getByTestId('mode').textContent).toBe('simple');
+    expect(document.activeElement).toBe(simple);
+    expect(simple.tabIndex).toBe(0);
+
+    fireEvent.keyDown(simple, { key: 'ArrowLeft' });
+    expect(screen.getByTestId('mode').textContent).toBe('pro');
+    expect(document.activeElement).toBe(pro);
+  });
 });

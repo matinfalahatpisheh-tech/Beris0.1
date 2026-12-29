@@ -1,3 +1,4 @@
+import { useRef, type KeyboardEvent } from 'react';
 import { useWorkspaceContext } from '../../contexts/WorkspaceContext.tsx';
 import type { UiExperienceMode } from '../../engine/types.ts';
 import { useI18n } from '../../i18n/index.tsx';
@@ -14,10 +15,24 @@ function ModeSegment({ label, value, onChange }: ModeSegmentProps) {
     { id: 'simple', label: t('ساده', 'Simple') },
     { id: 'pro', label: t('حرفه‌ای', 'Pro') },
   ];
+  const group = useRef<HTMLDivElement>(null);
+  // With nothing chosen yet, the first option is the one Tab lands on.
+  const tabStop = value ?? options[0].id;
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    const current = options.findIndex((option) => option.id === tabStop);
+    const step = event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? 1 : -1;
+    const next = options[(current + step + options.length) % options.length];
+    onChange(next.id);
+    group.current?.querySelector<HTMLButtonElement>(`[data-mode="${next.id}"]`)?.focus();
+  };
   return (
     <div
+      ref={group}
       role="radiogroup"
       aria-label={label}
+      onKeyDown={onKeyDown}
       className="inline-flex rounded-full bg-[var(--bg-surface-muted)] p-1 text-xs shrink-0"
     >
       {options.map((option) => {
@@ -28,8 +43,10 @@ function ModeSegment({ label, value, onChange }: ModeSegmentProps) {
             type="button"
             role="radio"
             aria-checked={checked}
+            data-mode={option.id}
+            tabIndex={option.id === tabStop ? 0 : -1}
             onClick={() => onChange(option.id)}
-            className={`min-h-[32px] px-3.5 rounded-full cursor-pointer transition-colors ${
+            className={`min-h-[44px] md:min-h-[32px] px-3.5 rounded-full cursor-pointer transition-colors ${
               checked
                 ? 'bg-[var(--brand-primary)] text-white font-semibold'
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
