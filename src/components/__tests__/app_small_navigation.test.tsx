@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { appSnapshot, stubAppServer } from './appTestKit.tsx';
 
+vi.mock('../AuthGate.tsx', async () => ({ AuthGate: (await import('./appTestKit.tsx')).AuthGateStub }));
 vi.mock('../OsShellLayout.tsx', async () => {
   const { ShellStub } = await import('./appTestKit.tsx');
   return {

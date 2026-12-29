@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { vi } from 'vitest';
 
 /** Shared stand-ins for tests that drive the real App: a light shell, a snapshot and a fake server. */
@@ -28,6 +28,19 @@ export function ShellStub(props: {
       <main>{props.children}</main>
     </div>
   );
+}
+
+const OWNER = { id: 'usr_1', businessId: 'biz_1', name: 'مالک', role: 'owner' };
+
+/** Stands in for the sign-in screen: the owner is signed in as soon as it appears. */
+export function AuthGateStub(props: { onSignedIn: (token: string, user: typeof OWNER) => Promise<void> | void }) {
+  const { onSignedIn } = props;
+  useEffect(() => {
+    void onSignedIn('tok', OWNER);
+    // Once, when the gate opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return null;
 }
 
 export function appSnapshot(over: { users?: unknown[]; enabledModules?: string[]; [key: string]: unknown } = {}) {
@@ -83,9 +96,7 @@ export function stubAppServer(
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const special = extra?.(url, init);
     if (special !== undefined) return jsonResponse(special);
-    if (url === '/api/auth/demo-enter') {
-      return jsonResponse({ token: 'tok', user: { id: 'usr_1', businessId: 'biz_1', name: 'مالک', role: 'owner' } });
-    }
+    if (url === '/api/auth/businesses') return jsonResponse({ businesses: [{ id: 'biz_1', name: 'فروشگاه نمونه' }] });
     if (url === '/api/workspace') return jsonResponse(workspace);
     if (url === '/api/work-center/notifications') return jsonResponse({ notifications: [] });
     return jsonResponse({});

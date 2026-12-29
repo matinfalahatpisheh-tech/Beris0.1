@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { appSnapshot, stubAppServer } from './appTestKit.tsx';
 
+vi.mock('../AuthGate.tsx', async () => ({ AuthGate: (await import('./appTestKit.tsx')).AuthGateStub }));
 vi.mock('../OsShellLayout.tsx', async () => ({ OsShellLayout: (await import('./appTestKit.tsx')).ShellStub }));
 vi.mock('../TodayPulseView.tsx', () => ({ TodayPulseView: () => null }));
 vi.mock('../enterprise/EnterpriseOpsView.tsx', () => ({ EnterpriseOpsView: () => <p>صفحهٔ تدارکات</p> }));

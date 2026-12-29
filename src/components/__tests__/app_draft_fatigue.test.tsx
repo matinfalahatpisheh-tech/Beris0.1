@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { computeInvoiceTotals } from '../../engine/accounting.ts';
 import { appSnapshot, stubAppServer } from './appTestKit.tsx';
 
+vi.mock('../AuthGate.tsx', async () => ({ AuthGate: (await import('./appTestKit.tsx')).AuthGateStub }));
 vi.mock('../OsShellLayout.tsx', () => ({
   OsShellLayout: (props: { onRunQuickAiPrompt: (text: string) => void; children?: ReactNode }) => (
     <div>
