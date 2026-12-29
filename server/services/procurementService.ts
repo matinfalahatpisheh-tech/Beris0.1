@@ -13,6 +13,7 @@ import {
 } from './actorAuthorization.ts';
 import { addToBatchTx, requireLot } from './batchStockService.ts';
 import { refreshProductCostTx } from './inventoryAdjustmentService.ts';
+import { assertKeepsStock, BUY_BY_INVOICE_FA } from './catalogKindService.ts';
 import { HttpServiceError, insertExactIntegerLayers, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { listReceiptConflicts, loadUninvoicedReceipts } from './receiptLinkService.ts';
 import { runInTransaction } from './transaction.ts';
@@ -198,12 +199,13 @@ export function createPurchaseRequisitionTx(
   }
 
   return runInTransaction(db, () => {
-    const selectLineProduct = db.prepare('SELECT id, name, cost_price_rial FROM products WHERE id = ? AND business_id = ?');
+    const selectLineProduct = db.prepare('SELECT id, name, cost_price_rial, kind FROM products WHERE id = ? AND business_id = ?');
     const resolvedLines: ProcurementLineItem[] = params.lines.map((l) => {
       const prod = selectLineProduct.get(String(l.productId), actor.businessId) as
-        | { id: string; name: string; cost_price_rial: number }
+        | { id: string; name: string; cost_price_rial: number; kind: string }
         | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالای انتخاب‌شده یافت نشد.');
+      assertKeepsStock(prod, BUY_BY_INVOICE_FA);
       const qty = Math.trunc(Number(l.qty));
       const unitPriceRial = Number.isSafeInteger(Number(l.unitPriceRial)) && Number(l.unitPriceRial) >= 0
         ? Math.trunc(Number(l.unitPriceRial))
@@ -385,12 +387,13 @@ export function createPurchaseOrderTx(
       throw new HttpServiceError(400, 'حداقل یک قلم کالا برای سفارش خرید الزامی است.');
     }
 
-    const selectLineProduct = db.prepare('SELECT id, name FROM products WHERE id = ? AND business_id = ?');
+    const selectLineProduct = db.prepare('SELECT id, name, kind FROM products WHERE id = ? AND business_id = ?');
     const resolvedLines: ProcurementLineItem[] = params.lines.map((l) => {
       const prod = selectLineProduct.get(String(l.productId), actor.businessId) as
-        | { id: string; name: string }
+        | { id: string; name: string; kind: string }
         | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالای سفارش یافت نشد.');
+      assertKeepsStock(prod, BUY_BY_INVOICE_FA);
       const qty = Math.trunc(Number(l.qty));
       const unitPriceRial = Math.trunc(Number(l.unitPriceRial));
       if (!Number.isSafeInteger(qty) || qty <= 0 || !Number.isSafeInteger(unitPriceRial) || unitPriceRial < 0) {
@@ -614,7 +617,7 @@ export function postGoodsReceiptTx(
     let totalReceivedValueRial = 0;
 
     const selectGrnProduct = db.prepare(
-      'SELECT id, name, stock_qty, quarantined_qty, damaged_qty, cost_price_rial, track_batches FROM products WHERE id = ? AND business_id = ?'
+      'SELECT id, name, stock_qty, quarantined_qty, damaged_qty, cost_price_rial, track_batches, kind FROM products WHERE id = ? AND business_id = ?'
     );
     const updateGrnProductQty = db.prepare(
       `UPDATE products
@@ -646,9 +649,10 @@ export function postGoodsReceiptTx(
     for (const line of params.lines) {
       const productId = String(line.productId ?? '').trim();
       const prod = selectGrnProduct.get(productId, actor.businessId) as
-        | { id: string; name: string; stock_qty: number; quarantined_qty: number; damaged_qty: number; cost_price_rial: number; track_batches: number }
+        | { id: string; name: string; stock_qty: number; quarantined_qty: number; damaged_qty: number; cost_price_rial: number; track_batches: number; kind: string }
         | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
+      assertKeepsStock(prod, BUY_BY_INVOICE_FA);
 
       const acceptedQty = parseNonNegativeInteger(line.acceptedQty, 0, 'مقدار سالم', prod.name);
       const quarantinedQty = parseNonNegativeInteger(line.quarantinedQty, 0, 'مقدار قرنطینه', prod.name);

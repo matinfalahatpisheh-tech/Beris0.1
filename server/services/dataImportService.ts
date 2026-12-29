@@ -5,6 +5,7 @@ import { normalizePersianText, toAsciiDigits } from '../../src/engine/persian.ts
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import { effectiveRoleOf, resolveActorAuth } from './actorAuthorization.ts';
+import { parseProductKind } from './catalogKindService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -24,6 +25,8 @@ interface NormalizedProductRow {
   unit: string;
   unitPriceRial: number;
   costPriceRial: number | null;
+  /** Present only on services; rows staged before services existed are goods. */
+  kind?: 'service';
   openingStockQty: number;
 }
 
@@ -188,11 +191,15 @@ function normalizeImportRow(
   if (unitPrice.error) errors.push(unitPrice.error);
   if (stockQty.error) errors.push(stockQty.error);
   if (cost.error) errors.push(cost.error);
+  const isService = parseProductKind(raw.kind) === 'service';
+  if (isService && stockQty.value > 0) {
+    errors.push(`«${name}» خدمت است و موجودی اولیه نمی‌گیرد؛ ستون موجودی این ردیف را خالی کنید.`);
+  }
 
   const sku = cleanText(raw.sku, 80) || `IMP-${batchId.slice(-6).toUpperCase()}-${rowIndex.toString().padStart(4, '0')}`;
   if (!cleanText(raw.sku)) warnings.push('کد کالا به‌صورت خودکار از شناسه ورود ساخته شد.');
-  if (!costProvided) warnings.push('بهای تمام‌شده در منبع موجود نبود و صفر ثبت می‌شود؛ پیش از فروش باید بررسی شود.');
-  if (stockQty.value > 0) {
+  if (!costProvided && !isService) warnings.push('بهای تمام‌شده در منبع موجود نبود و صفر ثبت می‌شود؛ پیش از فروش باید بررسی شود.');
+  if (stockQty.value > 0 && !isService) {
     warnings.push('موجودی اولیه ثبت نشد؛ باید از فرآیند افتتاحیه انبار با انبار و بهای معتبر عبور کند.');
   }
 
@@ -201,8 +208,9 @@ function normalizeImportRow(
     sku,
     unit: cleanText(raw.unit, 40) || 'عدد',
     unitPriceRial: unitPrice.value,
-    costPriceRial: costProvided ? cost.value : null,
-    openingStockQty: stockQty.value,
+    ...(isService ? { kind: 'service' as const } : {}),
+    costPriceRial: isService ? 0 : costProvided ? cost.value : null,
+    openingStockQty: isService ? 0 : stockQty.value,
   };
   return { normalized: errors.length ? null : normalized, errors, warnings, displayName: name };
 }
@@ -652,8 +660,8 @@ export function commitOnboardingImportTx(
     );
     const insertProduct = db.prepare(
       `INSERT INTO products (
-        id, business_id, sku, name, unit, unit_price_rial, cost_price_rial, stock_qty, min_stock_threshold
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 5)`
+        id, business_id, sku, name, unit, unit_price_rial, cost_price_rial, stock_qty, min_stock_threshold, kind
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
     );
     const insertBankStatement = db.prepare(
       `INSERT INTO bank_statements (
@@ -737,7 +745,7 @@ export function commitOnboardingImportTx(
         targetId = genId('prd');
         insertProduct.run(
           targetId, actor.businessId, product.sku, product.name, product.unit,
-          product.unitPriceRial, product.costPriceRial ?? 0
+          product.unitPriceRial, product.costPriceRial ?? 0, product.kind === 'service' ? 0 : 5, product.kind ?? 'goods'
         );
         if (product.openingStockQty > 0 || product.costPriceRial === null) {
           rowStatus = 'imported_review_required';

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { isIsoDate, todayIsoDate } from '../../src/engine/jalali.ts';
 import { insertAuditLogRow } from '../db.ts';
+import { assertKeepsStock } from './catalogKindService.ts';
 import { getDefaultWarehouseId, HttpServiceError, loadProductsMap, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -165,6 +166,7 @@ export function assignExistingStockToBatchTx(
   return runInTransaction(db, () => {
     const product = loadProductsMap(db, actor.businessId, [p.productId]).get(p.productId);
     if (!product) throw new HttpServiceError(404, 'کالا یافت نشد.');
+    assertKeepsStock(product);
     const lot = requireLot(p, product.name);
     const available = unbatchedQty(db, actor.businessId, p.productId, p.warehouseId);
     if (!Number.isSafeInteger(p.qty) || p.qty <= 0 || p.qty > available) {

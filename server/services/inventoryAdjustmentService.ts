@@ -7,6 +7,7 @@ import { formatToman, roundHalfUp } from '../../src/engine/money.ts';
 import type { InvoiceRecord, JournalLine, StockValuationLayer } from '../../src/engine/types.ts';
 import { insertAuditLogRow } from '../db.ts';
 import { warehouseStockQty } from './batchStockService.ts';
+import { assertKeepsStock } from './catalogKindService.ts';
 import {
   getBusinessRecord,
   getDefaultWarehouseId,
@@ -240,6 +241,7 @@ export function adjustStockTx(
     assertPeriodNotLocked(dateIso, getBusinessRecord(db, actor.businessId).settings.lockedUntilIso);
     const product = loadProductsMap(db, actor.businessId, [p.productId]).get(p.productId);
     if (!product) throw new HttpServiceError(404, 'کالای انتخاب‌شده یافت نشد.');
+    assertKeepsStock(product);
     const nowIso = new Date().toISOString();
     if (p.delta < 0 && p.allowOtherWarehouses) {
       const inWarehouse = warehouseStockQty(

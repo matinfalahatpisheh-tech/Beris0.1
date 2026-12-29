@@ -63,6 +63,7 @@ import {
   postInventoryLedgerCorrectionTx,
   postStockValueJournalTx,
 } from '../services/inventoryAdjustmentService.ts';
+import { assertKeepsStock, parseProductKind } from '../services/catalogKindService.ts';
 import { convertDocumentToInvoiceTx, HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import { executeIdempotentMutation, runInTransaction } from '../services/transaction.ts';
 import { recordAutomationMissionTx } from '../services/workCenterService.ts';
@@ -182,11 +183,12 @@ export function transferStockTx(
   const notes = input.notes ?? '';
   return runInTransaction(database, () => {
     const prod = database
-      .prepare('SELECT id, name, stock_qty, cost_price_rial, track_batches FROM products WHERE id = ? AND business_id = ?')
+      .prepare('SELECT id, name, stock_qty, cost_price_rial, track_batches, kind FROM products WHERE id = ? AND business_id = ?')
       .get(productId, actor.businessId) as
-      | { id: string; name: string; stock_qty: number; cost_price_rial: number; track_batches: number }
+      | { id: string; name: string; stock_qty: number; cost_price_rial: number; track_batches: number; kind: string }
       | undefined;
     if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
+    assertKeepsStock(prod);
 
     const warehouses = listBusinessWarehouses(database, actor.businessId);
     if (!warehouses.some((w) => w.id === fromWarehouseId) || !warehouses.some((w) => w.id === toWarehouseId)) {
@@ -388,11 +390,14 @@ export function stocktakeTx(
     const updatedItems: Array<{ productId: string; name: string; oldQty: number; countedQty: number; delta: number }> = [];
     for (const { productId, countedQty } of rows) {
       const prod = database
-        .prepare('SELECT id, name, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
+        .prepare('SELECT id, name, stock_qty, cost_price_rial, kind FROM products WHERE id = ? AND business_id = ?')
         .get(productId, actor.businessId) as
-        | { id: string; name: string; stock_qty: number; cost_price_rial: number }
+        | { id: string; name: string; stock_qty: number; cost_price_rial: number; kind: string }
         | undefined;
       if (!prod) continue;
+      // Count sheets list the whole catalogue. A service has nothing to count; a figure for one is a mistake.
+      if (parseProductKind(prod.kind) === 'service' && countedQty === 0) continue;
+      assertKeepsStock(prod);
 
       // With several warehouses the count is compared with (and adjusts) that warehouse only.
       const oldQty = multiWarehouse
@@ -1081,13 +1086,14 @@ export function registerExtensionRoutes(app: Express): void {
           }
           assertActorPermission(db, s, 'inventory.movement.create', { warehouseId: String(warehouseId) });
           const prod = db
-            .prepare('SELECT id, name, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
+            .prepare('SELECT id, name, stock_qty, cost_price_rial, kind FROM products WHERE id = ? AND business_id = ?')
             .get(String(productId), s.businessId) as
-            | { id: string; name: string; stock_qty: number; cost_price_rial: number }
+            | { id: string; name: string; stock_qty: number; cost_price_rial: number; kind: string }
             | undefined;
           if (!prod) {
             throw new HttpServiceError(404, 'کالا یافت نشد.');
           }
+          assertKeepsStock(prod);
 
           const nowIso = new Date().toISOString();
           const unitCost =

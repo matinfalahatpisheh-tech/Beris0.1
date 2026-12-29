@@ -42,6 +42,7 @@ import {
   type SodException,
 } from './actorAuthorization.ts';
 import { addToBatchTx, requireLot, takeFromBatchesTx, warehouseStockQty } from './batchStockService.ts';
+import { assertKeepsStock, SELL_BY_INVOICE_FA } from './catalogKindService.ts';
 import { consumeLayersTx } from './inventoryAdjustmentService.ts';
 import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
 import { assertMatchesOwnReceipt, assertNoReceiptConflict } from './receiptLinkService.ts';
@@ -75,6 +76,7 @@ interface ProductRow {
   cost_price_rial: number;
   stock_qty: number;
   track_batches?: number;
+  kind: string;
 }
 
 export function getBusinessRecord(db: DatabaseSync, businessId: string): Business {
@@ -139,7 +141,7 @@ function assertProductsExist(db: DatabaseSync, businessId: string, lines: Invoic
 export function loadProductsMap(db: DatabaseSync, businessId: string, productIds?: string[]): Map<string, ProductRow> {
   const rows = db
     .prepare(
-      `SELECT id, business_id, name, unit, cost_price_rial, stock_qty, track_batches FROM products WHERE business_id = ?${productFilterSql('id', productIds)}`
+      `SELECT id, business_id, name, unit, cost_price_rial, stock_qty, track_batches, kind FROM products WHERE business_id = ?${productFilterSql('id', productIds)}`
     )
     .all(businessId, ...(productIds ?? [])) as unknown as ProductRow[];
   return new Map(rows.map((r) => [r.id, r]));
@@ -435,6 +437,7 @@ export function consumeDispatchedInventoryTx(
   const productScope = [params.productId];
   const product = loadProductsMap(db, actor.businessId, productScope).get(params.productId);
   if (!product) throw new HttpServiceError(404, 'کالای حواله در کسب‌وکار یافت نشد.');
+  assertKeepsStock(product, SELL_BY_INVOICE_FA);
 
   const issueDateIso = params.issueDateIso ?? todayIsoDate();
   const nowIso = new Date().toISOString();
