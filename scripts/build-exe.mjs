@@ -41,8 +41,11 @@ console.log('1/3 Building the client…');
 execSync('npm run build', { cwd: root, stdio: 'inherit' });
 
 console.log('2/3 Bundling the server…');
-fs.rmSync(outDir, { recursive: true, force: true });
+// The folder may hold a business's data from an earlier build ("data" beside the exe); a rebuild must not delete it.
 fs.mkdirSync(outDir, { recursive: true });
+for (const entry of fs.readdirSync(outDir)) {
+  if (entry !== 'data') fs.rmSync(path.join(outDir, entry), { recursive: true, force: true });
+}
 await build({
   entryPoints: [path.join(root, 'desktop', 'entry.ts')],
   outfile: bundlePath,
