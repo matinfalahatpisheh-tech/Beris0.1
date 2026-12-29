@@ -1999,6 +1999,18 @@ export function reverseConfirmedInvoiceTx(
   });
 }
 
+/** Who put the item in the queue. When that was never recorded, the approver counts as its maker. */
+function findReviewItemSubmitter(db: DatabaseSync, businessId: string, reviewId: string): string | undefined {
+  const row = db
+    .prepare(
+      `SELECT user_id FROM audit_logs
+       WHERE business_id = ? AND target_type = 'review_queue' AND target_id = ? AND action = 'ارسال تصویر به صف بررسی'
+       ORDER BY timestamp_iso ASC LIMIT 1`
+    )
+    .get(businessId, reviewId) as { user_id: string } | undefined;
+  return row?.user_id;
+}
+
 export function resolveReviewItemTx(
   db: DatabaseSync,
   params: {
@@ -2028,6 +2040,8 @@ export function resolveReviewItemTx(
     }
 
     const item = JSON.parse(row.data_json) as OcrReviewItem;
+    // Approving or rejecting is part of preparing this kind of document, so the role has to match it.
+    const actorAuth = assertCanPrepareInvoice(db, actor, item.invoiceType);
     if (decision === 'reject') {
       db.prepare("UPDATE review_queue SET status = 'rejected' WHERE id = ? AND business_id = ?").run(
         item.id,
@@ -2127,6 +2141,20 @@ export function resolveReviewItemTx(
       },
       invId
     );
+    const targetWhId = getDefaultWarehouseId(db, actor.businessId);
+    const customerGroupId = item.invoiceType === 'sale' ? loadCustomerGroup(db, actor.businessId, party.id) : undefined;
+    let sodException: SodException | null = null;
+    if (isOcrPurchaseDraft) {
+      assertActorPolicy(db, actor, actorAuth, { warehouseId: targetWhId, action: 'create_draft' });
+    } else {
+      sodException = authorizeInvoicePosting(db, actor, {
+        type: item.invoiceType,
+        amountRial: computed.grandTotalRial,
+        warehouseId: targetWhId,
+        customerGroupId,
+        creatorUserId: findReviewItemSubmitter(db, actor.businessId, item.id) ?? actor.userId,
+      });
+    }
     const nowIso = new Date().toISOString();
     const prefix = item.invoiceType === 'purchase' ? 'P' : 'F';
 
@@ -2199,7 +2227,7 @@ export function resolveReviewItemTx(
         ? `پیش‌نویس خرید ${inv.number} برای «${party.name}» ایجاد شد؛ موجودی تغییر نکرد.`
         : `تأیید «${item.title}» و صدور سند ${inv.number} به مبلغ ${formatToman(inv.grandTotalRial)}`,
       beforeJson: JSON.stringify({ reviewId: item.id, status: row.status }),
-      afterJson: JSON.stringify({ invoiceId: inv.id, number: inv.number, cogsTotalRial: inv.cogsTotalRial ?? 0 }),
+      afterJson: JSON.stringify({ invoiceId: inv.id, number: inv.number, cogsTotalRial: inv.cogsTotalRial ?? 0, ...sodAudit(sodException) }),
     });
 
     return { ok: true, status: isOcrPurchaseDraft ? 'draft' : 'confirmed', invoice: inv };
