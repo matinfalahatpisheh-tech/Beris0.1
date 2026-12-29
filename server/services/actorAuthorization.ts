@@ -6,6 +6,7 @@ import {
   type GranularPermission,
   type ScopeCheckTarget,
 } from '../../src/engine/authorization.ts';
+import type { RoleId } from '../../src/engine/osContracts.ts';
 import { evaluateUserPolicyAction } from '../../src/engine/policies.ts';
 import { evaluateSegregationOfDuties, type SoDActionKind } from '../../src/engine/segregationOfDuties.ts';
 import type { DocKind, InvoiceType, UserRole } from '../../src/engine/types.ts';
@@ -26,6 +27,15 @@ export function resolveActorAuth(db: DatabaseSync, actor: LifecycleActor): Effec
   return row
     ? resolveEffectiveAuthContext(db, actor)
     : resolveEffectiveAuthContext(db, actor, { userRole: actor.role, policy: null, enabledModules: [] });
+}
+
+/**
+ * The role whose view of the business applies. An owner or accountant delegation widens it; any other
+ * extra role adds permissions without replacing the person's own workspace.
+ */
+export function effectiveRoleOf(ctx: EffectivePermissionContext): RoleId {
+  if (ctx.isOwnerOrAdmin) return 'admin';
+  return ctx.activeRoles.includes('accountant') ? 'accountant' : ctx.effectiveRoleId;
 }
 
 /** Throws 403 unless at least one of the permissions is granted for the target. */
@@ -110,7 +120,7 @@ export function enforceSegregationOfDuties(
     authContext: ctx,
   });
   if (!result.allowed) {
-    throw new HttpServiceError(403, result.reasonFa ?? 'تفکیک وظایف: تأیید کار خود مجاز نیست.');
+    throw new HttpServiceError(403, result.reasonFa ?? 'تفکیک وظایف: تأیید کار خود مجاز نیست.', { selfApproval: true });
   }
   if (!result.usedException) return null;
   return {
@@ -214,6 +224,7 @@ export function authorizeInvoicePosting(
   if (requiresSecondApprover && !ctx.isOwnerOrAdmin && input.creatorUserId === actor.userId) {
     throw new HttpServiceError(403, 'این مبلغ طبق سیاست دسترسی شما به تأیید نفر دوم نیاز دارد.', {
       requiresEscalation: true,
+      selfApproval: true,
     });
   }
   return enforceSegregationOfDuties(db, actor, ctx, {

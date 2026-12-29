@@ -1540,7 +1540,7 @@ export function registerExtensionRoutes(app: Express): void {
         action: 'ثبت پرونده همکار',
         targetType: 'employee',
         targetId: emp.id,
-        summary: `افزودن ${emp.fullName} (${emp.roleTitle}) با حقوق پایه ${formatToman(emp.baseSalaryRial)}`,
+        summary: `افزودن ${emp.fullName} (${emp.roleTitle})`,
       });
 
       res.json({ employee: emp });

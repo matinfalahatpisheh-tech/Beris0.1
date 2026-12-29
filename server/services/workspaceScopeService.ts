@@ -18,14 +18,12 @@ import type { WorkspaceSnapshot } from '../../src/types/workspace.ts';
 import { getInternalBusinessSnapshot, loadUserPolicyRow, prepareCached } from '../db.ts';
 import { resolveEffectiveAuthContext } from './authorizationService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import { canSeeAuditEntry, canSeeReviewItem, isPayrollText } from './recordVisibility.ts';
 import { listWorkTasks } from './workCenterService.ts';
 
-const PAYROLL_TEXT_RE = /حقوق|دستمزد|payroll|فیش\s*حقوق|مساعده|بیمه\s*تامین/i;
-const SENSITIVE_AUDIT_RE =
-  /حقوق|دستمزد|payroll|فیش\s*حقوق|مالیات|tax|بکاپ|backup|پشتیبان|سیاست\s*دسترسی|user_policy|کد\s*ورود|رمز/i;
 
 function isPayrollJournalEntry(entry: JournalEntry): boolean {
-  if (PAYROLL_TEXT_RE.test(entry.description)) return true;
+  if (isPayrollText(entry.description)) return true;
   if (entry.referenceId && entry.referenceId.startsWith('pr_')) return true;
   if (entry.lines.some((l) => l.accountCode === '6100' && /حقوق|دستمزد/.test(l.accountName))) {
     return true;
@@ -347,58 +345,15 @@ export function getUserScopedWorkspaceSnapshot(
         : [];
 
   // 12. Review Queue (OCR)
-  const reviewQueue =
-    isAdmin || isAccountant
-      ? full.reviewQueue
-      : isBuyer || isWarehouse
-        ? full.reviewQueue.filter(
-            (r) =>
-              r.kind !== 'check_photo' &&
-              (r.invoiceType === 'purchase' || r.invoiceType === 'purchase_return')
-          )
-        : isSales
-          ? full.reviewQueue.filter(
-              (r) =>
-                r.kind === 'check_photo' ||
-                ((r.kind === 'command_draft' || r.kind === 'invoice_photo') &&
-                  (r.invoiceType === 'sale' || r.invoiceType === 'sale_return'))
-            )
-          : [];
+  const reviewQueue = full.reviewQueue.filter((r) => canSeeReviewItem(authContext, r));
 
   // 13. Audit Logs
   let auditLogs: AuditLogEntry[] = [];
   if (isAdmin) {
     auditLogs = full.auditLogs;
-  } else if (isAccountant) {
-    auditLogs = full.auditLogs
-      .filter((log) => {
-        if (log.targetType === 'user_policy') return false;
-        if (!payrollAllowed && (log.targetType === 'payroll_run' || PAYROLL_TEXT_RE.test(log.action + ' ' + log.summary))) {
-          return false;
-        }
-        return true;
-      })
-      .map((log) => sanitizeAuditLog(log, false));
-  } else if (isHr) {
-    auditLogs = full.auditLogs
-      .filter((log) => log.targetType === 'payroll_run' || log.userId === actor.userId)
-      .map((log) => sanitizeAuditLog(log, false));
-  } else if (isWarehouse) {
-    auditLogs = full.auditLogs
-      .filter(
-        (log) =>
-          (log.userId === actor.userId ||
-            ['product', 'batch', 'inventory', 'pod_handoff', 'work_task'].includes(log.targetType)) &&
-          !SENSITIVE_AUDIT_RE.test(log.action + ' ' + log.summary)
-      )
-      .map((log) => sanitizeAuditLog(log, false));
   } else {
     auditLogs = full.auditLogs
-      .filter(
-        (log) =>
-          log.userId === actor.userId &&
-          !SENSITIVE_AUDIT_RE.test(log.action + ' ' + log.summary)
-      )
+      .filter((log) => canSeeAuditEntry(authContext, log))
       .map((log) => sanitizeAuditLog(log, false));
   }
 
