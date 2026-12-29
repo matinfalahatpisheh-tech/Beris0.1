@@ -2,12 +2,14 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Bell,
   BookOpen,
   Briefcase,
   Camera,
   Check,
   ChevronDown,
   Clock,
+  Command,
   CreditCard,
   FileText,
   GitBranch,
@@ -22,6 +24,8 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Plus,
+  Search,
   Settings,
   ShoppingBag,
   Sparkles,
@@ -43,6 +47,7 @@ import {
   getPermissionsForRole,
   getPillarMeta,
   applyTeamShapeToNavGroups,
+  canUserCreateTasks,
   getVisibleNavigationGroupsForContext,
   resolveActiveNavItem,
   type ShellPillarId,
@@ -53,7 +58,9 @@ import {
   resolveEffectiveAccent,
 } from '../lib/workspaceTheme.ts';
 import { BerisIsland, type IslandAttentionQueue, type IslandNotification } from './island/BerisIsland.tsx';
+import { requestIslandOpen } from './island/islandModel.ts';
 import type { CommandIntent, GlobalSearchResultItem } from './island/searchTypes.ts';
+import { requestNewTask } from './workcenter/newTaskRequest.ts';
 import type { QuickCreateActionDef } from '../navigation/navigationRegistry.ts';
 import type { CapsuleEvent } from './os/capsuleTypes.ts';
 import { UniversalContextInspector } from './os/UniversalContextInspector.tsx';
@@ -523,6 +530,11 @@ export function OsShellLayout({
   );
 
   // Gate Quick Create strictly by real authorized permissions (never show blindly for restricted users)
+  // «تسک جدید» needs the work centre in this person's menu and the right to create a task there.
+  const canOpenNewTask =
+    !isSimpleShell &&
+    navGroups.some((group) => group.items.some((item) => item.pillar === 'work_center' && item.subTarget === 'inbox')) &&
+    canUserCreateTasks(activeRoleId, hasProvider ? ctx.authContext : null);
   const canCreateAny = useMemo(() => {
     if (!hasProvider) return activeRoleId !== 'restricted';
     return getAuthorizedQuickCreateActions(ctx.permissions).length > 0;
@@ -940,6 +952,22 @@ export function OsShellLayout({
                   </button>
                 )}
 
+                {/* New task: the work centre opens with its new-task sheet. */}
+                {canOpenNewTask && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      requestNewTask();
+                      handleNavClick('work_center', 'inbox');
+                    }}
+                    aria-label={tr('تسک جدید', 'New task')}
+                    className="hidden md:inline-flex h-10 ps-3 pe-4 rounded-full items-center gap-1.5 shrink-0 cursor-pointer text-[13px] font-semibold whitespace-nowrap header-new-task"
+                  >
+                    <Plus className="w-4 h-4" strokeWidth={2.25} aria-hidden="true" />
+                    <span className="hidden lg:inline">{tr('تسک جدید', 'New task')}</span>
+                  </button>
+                )}
+
                 {/* Refined iOS-style Segmented Simple / Pro Toggle */}
                 <button
                   type="button"
@@ -954,10 +982,10 @@ export function OsShellLayout({
                       ? tr('حالت ساده فعال است — کلیک برای حرفه‌ای', 'Simple mode active — click for Pro')
                       : tr('حالت حرفه‌ای فعال است — کلیک برای ساده', 'Pro mode active — click for Simple')
                   }
-                  className="hidden md:inline-flex h-9 p-1 rounded-full glass-pill items-center gap-0.5 text-[11px] font-medium shrink-0 cursor-pointer transition-colors"
+                  className="hidden md:inline-flex h-10 p-1 rounded-full glass-pill items-center gap-0.5 text-[12px] font-medium shrink-0 cursor-pointer transition-colors"
                 >
                   <span
-                    className={`px-2.5 py-1 rounded-full transition-all ${
+                    className={`px-3 py-1.5 rounded-full transition-colors ${
                       activeUiMode === 'simple'
                         ? 'bg-[var(--text-primary)] text-[var(--bg-surface-solid)] shadow-xs'
                         : 'text-[var(--text-secondary)]'
@@ -966,7 +994,7 @@ export function OsShellLayout({
                     {tr('ساده', 'Simple')}
                   </span>
                   <span
-                    className={`px-2.5 py-1 rounded-full transition-all ${
+                    className={`px-3 py-1.5 rounded-full transition-colors ${
                       activeUiMode === 'pro'
                         ? 'bg-[var(--text-primary)] text-[var(--bg-surface-solid)] shadow-xs'
                         : 'text-[var(--text-secondary)]'
@@ -977,28 +1005,56 @@ export function OsShellLayout({
                 </button>
               </div>
 
-              {/* CENTER: search, live status and the assistant moved to the bottom island; only the shift chip stays here. */}
+              {/* CENTER: the search pill. It is a way in, not a second field: it opens the island's search. */}
               <div className="flex-1 min-w-0 flex justify-center">
-                <div
+                <button
+                  type="button"
                   hidden={isSimpleShell}
+                  onClick={() => requestIslandOpen('open-search')}
+                  aria-keyshortcuts="/ Control+K"
                   title={`${isSolo ? '' : `${shiftLabelFa} · `}${isOffline ? tr('آفلاین', 'Offline') : tr('متصل و آنلاین', 'Connected online')}`}
-                  className="hidden md:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[10.5px] font-medium whitespace-nowrap shrink-0 tabular-nums bg-[var(--bg-surface-muted)]/85 text-[var(--text-secondary)]"
+                  className="hidden md:flex w-full max-w-[560px] h-11 ps-4 pe-1.5 rounded-full items-center gap-2.5 cursor-text text-start header-search-pill"
                 >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      (isSolo ? !isOffline : isInShift) ? 'bg-[var(--status-success)]' : 'bg-[var(--status-warning)]'
-                    }`}
-                  />
-                  <span className="hidden xl:inline">
-                    {isSolo ? (isOffline ? tr('آفلاین', 'Offline') : tr('آنلاین', 'Online')) : shiftLabelFa}
+                  <Search className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="flex-1 min-w-0 truncate text-[13px] text-[var(--text-secondary)]">
+                    {tr('جستجوی مشتری، فاکتور، کالا، چک یا وظیفه…', 'Search customers, invoices, items, cheques or tasks…')}
                   </span>
-                  <Wifi className="w-3 h-3 text-[var(--text-secondary)]/80 shrink-0 xl:hidden" />
-                </div>
+                  <kbd aria-hidden="true" className="hidden lg:inline-flex h-6 min-w-6 px-1.5 items-center justify-center rounded-md text-[11px] font-medium text-[var(--text-secondary)] bg-[var(--bg-surface-muted)]">
+                    /
+                  </kbd>
+                  <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 tabular-nums bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]">
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        (isSolo ? !isOffline : isInShift) ? 'bg-[var(--status-success)]' : 'bg-[var(--status-warning)]'
+                      }`}
+                    />
+                    <span className="hidden xl:inline">
+                      {isSolo ? (isOffline ? tr('آفلاین', 'Offline') : tr('آنلاین', 'Online')) : shiftLabelFa}
+                    </span>
+                    {isOffline ? (
+                      <WifiOff className="w-3 h-3 shrink-0 xl:hidden" aria-hidden="true" />
+                    ) : (
+                      <Wifi className="w-3 h-3 shrink-0 xl:hidden" aria-hidden="true" />
+                    )}
+                  </span>
+                </button>
               </div>
 
               {/* LEFT (RTL end): Quiet Utility Controls Pill + Notifications */}
               <div className="flex items-center gap-1.5 shrink-0 2xl:justify-self-end">
-                <div className="hidden md:flex items-center gap-0.5 glass-pill rounded-full h-9 px-1">
+                <div className="hidden md:flex items-center gap-0.5 glass-pill rounded-full h-10 px-1">
+                  {/* Commands and quick create (the island's create panel) */}
+                  <button
+                    type="button"
+                    onClick={() => requestIslandOpen('create')}
+                    aria-label={tr('فرمان‌ها و ایجاد سریع', 'Commands and quick create')}
+                    aria-keyshortcuts="Control+N"
+                    title={tr('فرمان‌ها و ایجاد سریع (Ctrl+N)', 'Commands and quick create (Ctrl+N)')}
+                    className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                  >
+                    <Command className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+
                   {/* Language Switch (FA/EN) */}
                   {onToggleLanguage && (
                     <button
@@ -1061,6 +1117,20 @@ export function OsShellLayout({
                     )}
                   </div>
                 </div>
+
+                {/* Bell: the same attention panel as the island's inbox button. */}
+                <button
+                  type="button"
+                  onClick={() => requestIslandOpen('attention')}
+                  aria-label={tr('اعلان‌ها', 'Notifications')}
+                  title={tr('اعلان‌ها و موارد نیازمند توجه', 'Notifications and items needing attention')}
+                  className="hidden md:flex relative w-10 h-10 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                >
+                  <Bell className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
+                  {effectiveWorkBadge + notificationCount > 0 && (
+                    <span aria-hidden="true" className="absolute top-2 end-2.5 w-2 h-2 rounded-full bg-[var(--brand-primary)] ring-2 ring-[var(--bg-surface-solid)]" />
+                  )}
+                </button>
 
                 {/* Mobile Profile & Context Sheet Trigger */}
                 <button

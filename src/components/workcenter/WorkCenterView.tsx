@@ -19,6 +19,7 @@ import { formatToman } from '../../engine/money.ts';
 import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
+import { NEW_TASK_EVENT, consumeNewTaskRequest } from './newTaskRequest.ts';
 import type {
   ApprovalDomainKind,
   InboxItemKind,
@@ -84,6 +85,16 @@ export function WorkCenterView({
   const [newTaskAssignee, setNewTaskAssignee] = useState('');
   const [newTaskPriority, setNewTaskPriority] = useState<WorkPriority>('medium');
   const [newTaskDue, setNewTaskDue] = useState('');
+
+  // The header's «تسک جدید» button asks for this sheet from anywhere in the app.
+  useEffect(() => {
+    const open = () => {
+      if (consumeNewTaskRequest()) setCreateTaskOpen(true);
+    };
+    open();
+    window.addEventListener(NEW_TASK_EVENT, open);
+    return () => window.removeEventListener(NEW_TASK_EVENT, open);
+  }, []);
 
   // Create Handoff sheet
   const [createHandoffOpen, setCreateHandoffOpen] = useState(false);

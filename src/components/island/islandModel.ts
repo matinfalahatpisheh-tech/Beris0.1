@@ -35,6 +35,14 @@ export type IslandAction =
   | { type: 'toggle'; mode: IslandOpenMode }
   | { type: 'close' };
 
+/** Other parts of the shell (the header search pill, the bell) ask the island to open through this. */
+export const ISLAND_OPEN_EVENT = 'beris-island:open';
+
+export function requestIslandOpen(mode: IslandOpenMode): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<{ mode: IslandOpenMode }>(ISLAND_OPEN_EVENT, { detail: { mode } }));
+}
+
 /** Pure transition function for the island mode. */
 export function islandReducer(mode: IslandMode, action: IslandAction): IslandMode {
   switch (action.type) {

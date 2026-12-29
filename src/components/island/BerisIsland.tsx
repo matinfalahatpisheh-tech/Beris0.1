@@ -15,10 +15,14 @@ import {
   AlertCircle,
   ArrowUp,
   Bell,
+  Camera,
   Check,
+  ChevronDown,
   Clock,
   FileText,
+  History,
   Inbox,
+  LayoutGrid,
   Loader2,
   MessageCircle,
   Mic,
@@ -27,6 +31,7 @@ import {
   Search,
   Sparkles,
   Square,
+  Upload,
   WifiOff,
   X,
   type LucideIcon,
@@ -48,6 +53,7 @@ import type { IslandAttentionQueue, IslandNotification } from './IslandAttention
 import { IslandEventCard } from './IslandEventCard.tsx';
 import {
   CAPTURE_ICONS,
+  ISLAND_OPEN_EVENT,
   attentionCount,
   deriveLiveActivity,
   getContextualPrompts,
@@ -186,6 +192,9 @@ function useSolidMaterial(): boolean {
 }
 
 const WAVE_DELAYS = ['0ms', '120ms', '240ms', '80ms', '300ms'];
+/** The short waveform sits in the collapsed pill; the long one fills the row while recording. */
+const WAVE_SHORT = 5;
+const WAVE_LONG = 22;
 
 /**
  * The Beris island: ONE bottom surface for search, ask-the-assistant, create, notifications and
@@ -261,6 +270,8 @@ export function BerisIsland(props: BerisIslandProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const invokerRef = useRef<HTMLElement | null>(null);
   const modeRef = useRef<IslandMode>('idle');
+  /** Collapsed with its own button: only a click brings it back, not the pointer or a scroll. */
+  const manualMiniRef = useRef(false);
   const focusAfterRenderRef = useRef<'input' | 'restore' | null>(null);
   const propsRef = useRef(props);
   useEffect(() => {
@@ -296,10 +307,21 @@ export function BerisIsland(props: BerisIslandProps) {
     focusAfterRenderRef.current = next === 'idle' ? 'restore' : 'input';
     setMode(next);
     setActiveIndex(0);
+    manualMiniRef.current = false;
     setMinimized(false);
   }, []);
 
   const close = useCallback(() => go({ type: 'close' }), [go]);
+
+  // The header's search pill, bell and command button open this same surface.
+  useEffect(() => {
+    const onRequest = (event: Event) => {
+      const requested = (event as CustomEvent<{ mode?: IslandOpenMode }>).detail?.mode;
+      if (requested) go({ type: 'open', mode: requested });
+    };
+    window.addEventListener(ISLAND_OPEN_EVENT, onRequest);
+    return () => window.removeEventListener(ISLAND_OPEN_EVENT, onRequest);
+  }, [go]);
 
   // Focus: move into the input on open; give focus back to the invoker on close.
   useEffect(() => {
@@ -407,12 +429,12 @@ export function BerisIsland(props: BerisIslandProps) {
         const y = window.scrollY;
         const delta = y - lastY;
         if (Math.abs(delta) < 8) return;
-        setMinimized(delta > 0 && y > 160);
+        if (!manualMiniRef.current) setMinimized(delta > 0 && y > 160);
         lastY = y;
       });
     };
     const onPointerMove = (event: PointerEvent) => {
-      if (event.clientY > window.innerHeight - 120) setMinimized(false);
+      if (event.clientY > window.innerHeight - 120 && !manualMiniRef.current) setMinimized(false);
     };
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -802,6 +824,9 @@ export function BerisIsland(props: BerisIslandProps) {
   const fadeIn = reduced ? reducedFade : { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const };
   const tabsShown = Boolean(mobileTabs) && (isMobile || tabsPersistent);
   const showStrip = Boolean(pageContext) && !isOpen && !minimized && !takeover && !capsuleEvent;
+  // With a tab bar in the surface (phones, Simple mode) the inbox sits in the row; otherwise it is its own round button.
+  const inboxInside = isMobile || tabsShown;
+  const canCollapse = !isMobile && !tabsPersistent;
   const layoutKey = [
     mode,
     minimized,
@@ -819,9 +844,7 @@ export function BerisIsland(props: BerisIslandProps) {
       ? 'island-size-open'
       : isMobile
         ? 'island-size-mobile'
-        : showStrip || tabsShown
-          ? 'island-size-idle island-size-idle-wide'
-          : 'island-size-idle';
+        : 'island-size-idle';
 
   const tabs: Array<{ mode: IslandOpenMode; label: string; count?: number }> = [
     { mode: 'open-search', label: tr('جست‌وجو', 'Search') },
@@ -1026,12 +1049,12 @@ export function BerisIsland(props: BerisIslandProps) {
           ? pageContext.placeholder
           : tr('جست‌وجو یا از بریس بپرس…', 'Search or ask Beris…');
 
-  const liveGlyph = (kind: string) => {
+  const liveGlyph = (kind: string, bars = WAVE_SHORT) => {
     if (kind === 'recording') {
       return (
-        <span data-testid="ai-voice-waveform" aria-hidden="true" className="flex items-center gap-[3px] h-4">
-          {WAVE_DELAYS.map((delay, i) => (
-            <span key={i} style={{ animationDelay: delay }} className="island-wave-bar" />
+        <span data-testid="ai-voice-waveform" aria-hidden="true" className="island-wave">
+          {Array.from({ length: bars }, (_, i) => (
+            <span key={i} style={{ animationDelay: WAVE_DELAYS[(i * 3) % WAVE_DELAYS.length] }} className="island-wave-bar" />
           ))}
         </span>
       );
@@ -1042,12 +1065,90 @@ export function BerisIsland(props: BerisIslandProps) {
     return <span className="w-1.5 h-1.5 rounded-full island-dot shrink-0" aria-hidden="true" />;
   };
 
+  const voiceButton = onToggleVoice ? (
+    <button
+      type="button"
+      onClick={onToggleVoice}
+      aria-label={isRecordingVoice ? tr('توقف ضبط صدا', 'Stop recording') : tr('دستور صوتی', 'Voice command')}
+      aria-pressed={isRecordingVoice}
+      className={`island-icon-btn island-press ${isRecordingVoice ? 'is-recording' : ''}`}
+    >
+      {isRecordingVoice ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-[18px] h-[18px]" strokeWidth={1.75} />}
+    </button>
+  ) : null;
+
+  // Always there, with or without a count. Kept mounted (hidden) while open so focus can return to it on close.
+  const inboxButton = (
+    <button
+      type="button"
+      hidden={isOpen || minimized}
+      onClick={(event) => go({ type: 'open', mode: 'attention' }, { invoker: event.currentTarget })}
+      aria-label={tr('اعلان‌ها و موارد نیازمند توجه', 'Notifications and items needing attention')}
+      className={inboxInside ? 'island-icon-btn island-press relative' : `island-orb island-press ${solid ? 'island-solid' : ''}`}
+    >
+      <Inbox className={inboxInside ? 'w-[18px] h-[18px]' : 'w-5 h-5'} strokeWidth={1.75} aria-hidden="true" />
+      {totalAttention > 0 && <span className="island-badge tabular-nums">{fmtNum(Math.min(totalAttention, 99))}</span>}
+    </button>
+  );
+
+  // This page's own figure and main action, inside the one row.
+  const pageStrip = showStrip && pageContext && (
+            <motion.div
+              key={`ctx-${pageContext.id}`}
+              data-testid="island-page-strip"
+              className="island-context"
+              initial={{ opacity: 0, y: reduced ? 0 : 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={fadeIn}
+            >
+              {pageContext.fact ? (
+                <p className="island-context-fact">
+                  <span className="island-context-label">{pageContext.fact.label}</span>
+                  <span
+                    className={`island-context-value tabular-nums ${
+                      pageContext.fact.tone === 'danger' ? 'is-danger' : pageContext.fact.tone === 'warning' ? 'is-warning' : ''
+                    }`}
+                  >
+                    {pageContext.fact.value}
+                  </span>
+                </p>
+              ) : pageContext.title ? (
+                <p className="island-context-fact">
+                  <span className="island-context-value">{pageContext.title}</span>
+                </p>
+              ) : null}
+              {pageContext.action && (
+                <button
+                  type="button"
+                  className="island-context-action island-press"
+                  aria-keyshortcuts="Alt+N"
+                  onClick={() => {
+                    const run = pageContext.action!.run;
+                    if (run.type === 'scan') onTriggerScanCamera?.();
+                    else onCreateAction?.(run.kind);
+                  }}
+                >
+                  <Plus className="w-4 h-4" strokeWidth={2.25} aria-hidden="true" />
+                  <span>{pageContext.action.label}</span>
+                  {showPageShortcut && (
+                    <kbd className="island-kbd island-context-kbd" aria-hidden="true">
+                      Alt N
+                    </kbd>
+                  )}
+                </button>
+              )}
+            </motion.div>
+          );
+
   const row = minimized ? (
     <button
       type="button"
       onClick={() => {
+        // Collapsed by hand: come back as it was. Collapsed by scrolling: the person reached for search.
+        const byHand = manualMiniRef.current;
+        manualMiniRef.current = false;
         setMinimized(false);
-        go({ type: 'open', mode: 'open-search' });
+        if (!byHand) go({ type: 'open', mode: 'open-search' });
       }}
       aria-label={tr('باز کردن نوار بریس', 'Open the island')}
       className="island-mini island-press"
@@ -1062,7 +1163,7 @@ export function BerisIsland(props: BerisIslandProps) {
           data-testid={takeover.kind === 'thinking' ? 'ai-processing-fx' : 'island-live-activity'}
           className="flex-1 min-w-0 flex items-center gap-2.5 ps-3"
         >
-          {liveGlyph(takeover.kind)}
+          {liveGlyph(takeover.kind, WAVE_LONG)}
           <button
             type="button"
             disabled={!takeover.target}
@@ -1096,7 +1197,57 @@ export function BerisIsland(props: BerisIslandProps) {
         </div>
       ) : (
         <>
-          <Search className="w-[18px] h-[18px] island-text-muted shrink-0 ms-3" strokeWidth={1.75} aria-hidden="true" />
+          {isOpen && (
+            <Search className="w-[18px] h-[18px] island-text-muted shrink-0 ms-3" strokeWidth={1.75} aria-hidden="true" />
+          )}
+          {/* Kept mounted (hidden) while open so focus can return to the button that opened the panel. */}
+          {
+            <div className="island-tools" hidden={isOpen}>
+              {!isOpen && voiceButton}
+              {onTriggerScanCamera && (
+                <button
+                  type="button"
+                  onClick={onTriggerScanCamera}
+                  aria-label={tr('اسکن با دوربین', 'Scan with the camera')}
+                  title={tr('عکس فاکتور یا رسید؛ نتیجه برای بازبینی شما می‌آید', 'Photo of an invoice or receipt, sent to your review')}
+                  className="island-icon-btn island-press"
+                >
+                  <Camera className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                </button>
+              )}
+              {onTriggerUploadFile && (
+                <button
+                  type="button"
+                  onClick={onTriggerUploadFile}
+                  aria-label={tr('بارگذاری فایل', 'Upload a file')}
+                  title={tr('تصویر، PDF یا فایل اکسل برای تحلیل', 'An image, PDF or spreadsheet to analyse')}
+                  className="island-icon-btn island-press island-roomy-only"
+                >
+                  <Upload className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(event) => go({ type: 'open', mode: 'conversation' }, { invoker: event.currentTarget })}
+                aria-label={tr('گفتگوهای قبلی با بریس', 'Earlier conversation with Beris')}
+                title={tr('گفتگوهای قبلی با بریس (Ctrl+J)', 'Earlier conversation with Beris (Ctrl+J)')}
+                className="island-icon-btn island-press island-roomy-only"
+              >
+                <History className="w-[18px] h-[18px]" strokeWidth={1.75} />
+              </button>
+              {hasCreateEntries && (
+                <button
+                  type="button"
+                  onClick={(event) => go({ type: 'open', mode: 'create' }, { invoker: event.currentTarget })}
+                  aria-label={tr('ایجاد سریع', 'Quick create')}
+                  title={tr('ایجاد سریع (Ctrl+N)', 'Quick create (Ctrl+N)')}
+                  className="island-icon-btn island-press"
+                >
+                  <LayoutGrid className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                </button>
+              )}
+            </div>
+          }
           <input
             ref={inputRef}
             type="text"
@@ -1118,11 +1269,6 @@ export function BerisIsland(props: BerisIslandProps) {
             onKeyDown={onInputKeyDown}
             className="island-input"
           />
-          {mode === 'conversation' && q && (
-            <button type="button" onClick={() => ask(query)} aria-label={tr('ارسال به بریس', 'Send to Beris')} className="island-send island-press">
-              <ArrowUp className="w-4 h-4" strokeWidth={2} />
-            </button>
-          )}
           {query && mode !== 'conversation' && (
             <button
               type="button"
@@ -1152,40 +1298,33 @@ export function BerisIsland(props: BerisIslandProps) {
           {live.count ? <span className="tabular-nums">{fmtNum(live.count)}</span> : null}
         </button>
       )}
-      {/* Kept mounted (hidden) while open so focus can return to the same element on close. */}
-      {totalAttention > 0 && (
+      {!takeover && pageStrip}
+      {inboxInside && inboxButton}
+      {(isOpen || takeover) && voiceButton}
+      {!takeover && mode !== 'create' && (
         <button
           type="button"
-          hidden={isOpen}
-          onClick={(event) => go({ type: 'open', mode: 'attention' }, { invoker: event.currentTarget })}
-          aria-label={tr('اعلان‌ها و موارد نیازمند توجه', 'Notifications and items needing attention')}
-          className="island-icon-btn island-press relative"
+          disabled={mode === 'conversation' && !q}
+          onClick={() => (q ? ask(query) : go({ type: 'open', mode: 'conversation' }))}
+          aria-label={tr('ارسال به بریس', 'Send to Beris')}
+          title={q ? tr('ارسال به بریس', 'Send to Beris') : tr('گفتگو با بریس (Ctrl+J)', 'Ask Beris (Ctrl+J)')}
+          className="island-send island-press"
         >
-          <Bell className="w-[18px] h-[18px]" strokeWidth={1.75} />
-          <span className="island-badge tabular-nums">{fmtNum(Math.min(totalAttention, 99))}</span>
+          <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2.25} />
         </button>
       )}
-      {onToggleVoice && (
+      {canCollapse && !isOpen && !takeover && (
         <button
           type="button"
-          onClick={onToggleVoice}
-          aria-label={isRecordingVoice ? tr('توقف ضبط صدا', 'Stop recording') : tr('دستور صوتی', 'Voice command')}
-          aria-pressed={isRecordingVoice}
-          className={`island-icon-btn island-press ${isRecordingVoice ? 'is-recording' : ''}`}
+          onClick={() => {
+            manualMiniRef.current = true;
+            setMinimized(true);
+          }}
+          aria-label={tr('جمع کردن نوار بریس', 'Collapse the island')}
+          title={tr('جمع کردن نوار', 'Collapse')}
+          className="island-icon-btn island-collapse island-press"
         >
-          {isRecordingVoice ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-[18px] h-[18px]" strokeWidth={1.75} />}
-        </button>
-      )}
-      {hasCreateEntries && (
-        <button
-          type="button"
-          hidden={isOpen}
-          onClick={(event) => go({ type: 'open', mode: 'create' }, { invoker: event.currentTarget })}
-          aria-label={tr('ایجاد سریع', 'Quick create')}
-          title={tr('ایجاد سریع (Ctrl+N)', 'Quick create (Ctrl+N)')}
-          className="island-plus island-press"
-        >
-          <Plus className="w-[18px] h-[18px]" strokeWidth={2} />
+          <ChevronDown className="w-4 h-4" strokeWidth={1.75} />
         </button>
       )}
       {mode === 'conversation' && (
@@ -1219,7 +1358,7 @@ export function BerisIsland(props: BerisIslandProps) {
           data-minimized={minimized ? 'true' : 'false'}
           data-live-activity={live?.kind ?? 'none'}
           onKeyDown={onContainerKeyDown}
-          style={{ borderRadius: isOpen || tabsShown || showStrip ? 28 : 26 }}
+          style={{ borderRadius: isOpen || tabsShown ? 28 : 25 }}
           className={`island-surface ${solid ? 'island-solid' : ''} ${sizeClass}`}
         >
           {panel}
@@ -1246,55 +1385,6 @@ export function BerisIsland(props: BerisIslandProps) {
               />
             </motion.div>
           )}
-          {showStrip && pageContext && (
-            <motion.div
-              key={`ctx-${pageContext.id}`}
-              data-testid="island-page-strip"
-              className="island-context"
-              initial={{ opacity: 0, y: reduced ? 0 : 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={fadeIn}
-            >
-              {pageContext.fact ? (
-                <p className="island-context-fact">
-                  <span className="island-context-label">{pageContext.fact.label}</span>
-                  <span
-                    className={`island-context-value tabular-nums ${
-                      pageContext.fact.tone === 'danger' ? 'is-danger' : pageContext.fact.tone === 'warning' ? 'is-warning' : ''
-                    }`}
-                  >
-                    {pageContext.fact.value}
-                  </span>
-                </p>
-              ) : pageContext.title ? (
-                <p className="island-context-fact">
-                  <span className="island-context-value">{pageContext.title}</span>
-                </p>
-              ) : (
-                <span className="flex-1" />
-              )}
-              {pageContext.action && (
-                <button
-                  type="button"
-                  className="island-context-action island-press"
-                  aria-keyshortcuts="Alt+N"
-                  onClick={() => {
-                    const run = pageContext.action!.run;
-                    if (run.type === 'scan') onTriggerScanCamera?.();
-                    else onCreateAction?.(run.kind);
-                  }}
-                >
-                  <Plus className="w-4 h-4" strokeWidth={2.25} aria-hidden="true" />
-                  <span>{pageContext.action.label}</span>
-                  {showPageShortcut && (
-                    <kbd className="island-kbd island-context-kbd" aria-hidden="true">
-                      Alt N
-                    </kbd>
-                  )}
-                </button>
-              )}
-            </motion.div>
-          )}
           {row}
           {mobileTabs && (
             <div
@@ -1305,6 +1395,7 @@ export function BerisIsland(props: BerisIslandProps) {
             </div>
           )}
         </motion.div>
+        {!inboxInside && inboxButton}
       </motion.div>
     </div>
   );

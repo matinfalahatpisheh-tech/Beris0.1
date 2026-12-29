@@ -429,6 +429,33 @@ body {
   -webkit-backdrop-filter: blur(18px) saturate(165%);
 }
 
+/* Header: the search pill (a way into the island's search) and the new-task button. */
+.header-search-pill {
+  background-color: var(--bg-surface-solid);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--edge-highlight), var(--shadow-floating);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.header-search-pill:hover {
+  border-color: color-mix(in srgb, var(--brand-primary) 40%, var(--border-hairline));
+}
+.header-search-pill:focus-visible,
+.header-new-task:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+.header-new-task {
+  background-color: var(--brand-primary);
+  color: var(--text-on-brand, #fff);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 8px 18px -10px var(--brand-primary);
+  transition: background-color 150ms ease, transform 100ms var(--ease-out-soft, ease-out);
+}
+.header-new-task:hover { background-color: var(--brand-primary-hover); }
+.header-new-task:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  .header-new-task:active { transform: none; }
+}
+
 .soft-card,
 .glass-card {
   background-color: var(--bg-surface);

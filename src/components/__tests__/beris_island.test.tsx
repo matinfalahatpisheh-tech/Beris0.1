@@ -333,19 +333,18 @@ describe('Shell with the island', () => {
     );
   }
 
-  it('has nothing duplicated: no search field, bell, palette button or create button in the top bar', () => {
+  it('has one place to type: the top bar holds ways into the island, not a second field', () => {
     renderShell();
     const header = screen.getByRole('banner');
     expect(within(header).queryByRole('combobox')).toBeNull();
     expect(within(header).queryByRole('textbox')).toBeNull();
-    expect(within(header).queryByRole('button', { name: /اعلان/ })).toBeNull();
-    expect(within(header).queryByRole('button', { name: 'پالت فرمان سریع' })).toBeNull();
-    expect(within(header).queryByRole('button', { name: /ایجاد سریع/ })).toBeNull();
 
     const island = screen.getByTestId('beris-island');
     expect(screen.getAllByRole('combobox', { name: INPUT_LABEL })).toHaveLength(1);
     expect(within(island).getByRole('combobox', { name: INPUT_LABEL })).toBeTruthy();
-    expect(within(island).getByRole('button', { name: 'اعلان‌ها و موارد نیازمند توجه' })).toBeTruthy();
+    expect(
+      within(screen.getByTestId('beris-island-anchor')).getByRole('button', { name: 'اعلان‌ها و موارد نیازمند توجه' })
+    ).toBeTruthy();
     // The main column pads its bottom by the island's resting height.
     expect(document.querySelector('main')?.className).toContain('pb-[var(--island-clearance');
   });

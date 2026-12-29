@@ -478,7 +478,7 @@ describe('Spatial Future OS UX Components', () => {
 
     expect(screen.queryByRole('button', { name: 'اعلان‌ها و هشدارها' })).toBeNull();
     const badgeBtn = screen.getByRole('button', { name: 'اعلان‌ها و موارد نیازمند توجه' });
-    expect(screen.getByTestId('beris-island').contains(badgeBtn)).toBe(true);
+    expect(screen.getByTestId('beris-island-anchor').contains(badgeBtn)).toBe(true);
     expect(badgeBtn.textContent).toContain('۴');
     fireEvent.click(badgeBtn);
     expect(onOpenNotifications).toHaveBeenCalledTimes(1);
