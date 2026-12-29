@@ -44,6 +44,7 @@ import { synthesizeBriefAudio } from '../ai/provider.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
 import { appendAuditLog, db, getBusinessById, insertAuditLogRow } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
+import { repairPlaceholderWarehousePolicies } from '../policyRepair.ts';
 import { convertDocumentToInvoiceTx, HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import { executeIdempotentMutation, runInTransaction } from '../services/transaction.ts';
 import { recordAutomationMissionTx } from '../services/workCenterService.ts';
@@ -990,6 +991,7 @@ export function registerExtensionRoutes(app: Express): void {
         `INSERT INTO warehouses (id, business_id, name, code, location, is_default, created_at)
          VALUES (?, ?, ?, ?, ?, 0, ?)`
       ).run(wh.id, wh.businessId, wh.name, wh.code, wh.location, wh.createdAt);
+      repairPlaceholderWarehousePolicies(db, s.businessId);
       res.json({ warehouse: wh });
     }
   );

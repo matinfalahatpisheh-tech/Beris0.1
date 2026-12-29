@@ -361,9 +361,9 @@ export function evaluateActionPolicy(params: {
     if (!warehouseId || !policy.allowedWarehouseIds.includes(warehouseId)) {
       return { allowed: false, reasonFa: 'این انبار نامشخص است یا در محدوده دسترسی فردی شما نیست.' };
     }
-  } else if (warehouseId && policy.allowedWarehouseIds.length > 0 && !policy.allowedWarehouseIds.includes(warehouseId)) {
-    return { allowed: false, reasonFa: 'این انبار در محدوده دسترسی فردی شما نیست.' };
   }
+  // Admin and accountant work across every warehouse (same rule as the effective permission scope),
+  // so a stale warehouse list in their policy never blocks them.
   if (action === 'approve_posting' && amountRial > policy.approvalLimitRial) {
     return {
       allowed: false,
