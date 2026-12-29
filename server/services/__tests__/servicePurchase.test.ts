@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { InvoiceType, JournalLine } from '../../../src/engine/types.ts';
 import { runMigrations } from '../../migrations.ts';
 import { computeInventoryLedgerPosition } from '../inventoryAdjustmentService.ts';
-import { confirmDraftInvoiceTx, createInvoiceTx, reverseConfirmedInvoiceTx } from '../invoiceLifecycleService.ts';
+import { confirmDraftInvoiceTx, convertDocumentToInvoiceTx, createInvoiceTx, reverseConfirmedInvoiceTx } from '../invoiceLifecycleService.ts';
 
 const actor = { userId: 'usr_owner', businessId: 'biz_ret', name: 'مدیر', role: 'owner' as const };
 const NOW = '2026-12-22T08:00:00.000Z';
@@ -65,6 +65,14 @@ describe('purchase lines without a product are an expense, not stock', () => {
     expect(() => post(db, type, [{ ...service(100), productId: 'prd_unknown' }])).toThrow(/کالا/);
     expect(() => post(db, type, [{ ...service(100), productId: 'prd_unknown' }], { confirmNow: false })).toThrow(/کالا/);
     expect(balance(db, '2100')).toBe(0);
+  });
+
+  it('refuses to convert a quote whose product no longer exists', () => {
+    const db = makeDb();
+    const quote = post(db, 'sale', [goods(100)], { docKind: 'quote', confirmNow: false });
+    db.prepare("DELETE FROM products WHERE id = 'prd'").run();
+    expect(() => convertDocumentToInvoiceTx(db, { actor, sourceInvoiceId: quote.id })).toThrow(/کالا/);
+    expect(balance(db, '4100')).toBe(0);
   });
 
   it('reports services that an older version booked as stock and leaves their entries alone', () => {

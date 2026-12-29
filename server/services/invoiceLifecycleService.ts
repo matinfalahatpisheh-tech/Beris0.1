@@ -760,6 +760,7 @@ function applyConfirmedInventoryEffects(
     };
   }
 
+  assertProductsExist(db, actor.businessId, inv.lines);
   const productScope = distinctProductIds(inv.lines);
   const productsMap = loadProductsMap(db, actor.businessId, productScope);
   const batches = loadActiveBatches(db, actor.businessId, productScope);
