@@ -7,9 +7,10 @@ import {
   dispatchDeliveryOrderTx,
   getSalesLogisticsOverview,
   reserveSalesOrderInventoryTx,
+  updateDeliveryStatusTx,
 } from '../salesLogisticsService.ts';
 import { createQuarantineReturnTx } from '../supportDocsService.ts';
-import { HttpServiceError } from '../invoiceLifecycleService.ts';
+import { confirmDraftInvoiceTx, createSalesOrderInvoiceDraftTx, HttpServiceError } from '../invoiceLifecycleService.ts';
 
 const owner = { userId: 'usr_owner', businessId: 'biz_test', name: 'مدیر', role: 'owner' as const };
 const seller = { userId: 'usr_sales', businessId: 'biz_test', name: 'فروشنده', role: 'salesperson' as const };
@@ -148,5 +149,57 @@ describe('NaN / unsafe quantity guards', () => {
       partyId: 'pty_mine', warehouseId: 'wh_main', reason: 'خراب', lines: [{ productId: 'prd_a', qty: Number.NaN }],
     })).toThrow(HttpServiceError);
     expect((db.prepare('SELECT COUNT(*) c FROM customer_returns').get() as { c: number }).c).toBe(0);
+  });
+});
+
+describe('partial and repeated deliveries', () => {
+  const order = (db: DatabaseSync) =>
+    createSalesOrderTx(db, owner, { partyId: 'pty_mine', warehouseId: 'wh_main', lines: [{ productId: 'prd_a', qty: 10 }] });
+  const ship = (db: DatabaseSync, salesOrderId: string, qty: number) =>
+    dispatchDeliveryOrderTx(db, owner, { salesOrderId, lines: [{ productId: 'prd_a', qty }] }).id;
+  const statusOf = (db: DatabaseSync, id: string) =>
+    (db.prepare('SELECT status FROM sales_orders WHERE id = ?').get(id) as { status: string }).status;
+
+  it('an order stays open after a partial delivery, takes the rest and can then be invoiced', () => {
+    const db = makeDb();
+    const so = order(db);
+    updateDeliveryStatusTx(db, owner, { deliveryId: ship(db, so.id, 4), status: 'delivered' });
+    expect(statusOf(db, so.id)).toBe('partially_delivered');
+    updateDeliveryStatusTx(db, owner, { deliveryId: ship(db, so.id, 6), status: 'delivered' });
+    expect(statusOf(db, so.id)).toBe('delivered');
+    const draft = createSalesOrderInvoiceDraftTx(db, owner, so.id).invoice;
+    expect(confirmDraftInvoiceTx(db, { actor: owner, invoiceId: draft.id }).invoice.cogsTotalRial).toBe(5000);
+  });
+
+  it('a returned delivery does not block the order once the goods are delivered again', () => {
+    const db = makeDb();
+    const so = order(db);
+    const first = ship(db, so.id, 10);
+    updateDeliveryStatusTx(db, owner, { deliveryId: first, status: 'failed', failureReason: 'نبود مشتری' });
+    updateDeliveryStatusTx(db, owner, { deliveryId: first, status: 'returned', failureReason: 'بازگشت به انبار' });
+    updateDeliveryStatusTx(db, owner, { deliveryId: ship(db, so.id, 10), status: 'delivered' });
+    expect(statusOf(db, so.id)).toBe('delivered');
+    const draft = createSalesOrderInvoiceDraftTx(db, owner, so.id).invoice;
+    expect(confirmDraftInvoiceTx(db, { actor: owner, invoiceId: draft.id }).invoice.cogsTotalRial).toBe(5000);
+  });
+
+  it('repairs the status of orders an older version locked', () => {
+    const db = makeDb();
+    const partial = order(db);
+    updateDeliveryStatusTx(db, owner, { deliveryId: ship(db, partial.id, 4), status: 'delivered' });
+    db.prepare("UPDATE sales_orders SET status = 'delivered' WHERE id = ?").run(partial.id);
+    const again = order(db);
+    const first = ship(db, again.id, 10);
+    updateDeliveryStatusTx(db, owner, { deliveryId: first, status: 'failed', failureReason: 'نبود مشتری' });
+    updateDeliveryStatusTx(db, owner, { deliveryId: first, status: 'returned', failureReason: 'بازگشت به انبار' });
+    updateDeliveryStatusTx(db, owner, { deliveryId: ship(db, again.id, 10), status: 'delivered' });
+    db.prepare("UPDATE sales_orders SET status = 'in_transit' WHERE id = ?").run(again.id);
+    const open = order(db);
+    ship(db, open.id, 2);
+
+    db.prepare("DELETE FROM schema_migrations WHERE name = '029_unlock_sales_orders'").run();
+    runMigrations(db);
+    expect([partial, again, open].map((o) => statusOf(db, o.id))).toEqual(['partially_delivered', 'delivered', 'partially_delivered']);
+    expect((db.prepare("SELECT COUNT(*) AS c FROM audit_logs WHERE id LIKE 'aud_mig029_%'").get() as { c: number }).c).toBe(2);
   });
 });

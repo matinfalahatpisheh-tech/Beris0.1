@@ -412,6 +412,7 @@ describe('Security guards and idempotent database migrations', () => {
       '026_housekeeping_indexes',
       '027_repair_shifted_converted_invoices',
       '028_checks_settlement_link',
+      '029_unlock_sales_orders',
     ]);
 
     const second = runMigrations(db);

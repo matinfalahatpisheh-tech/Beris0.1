@@ -578,8 +578,9 @@ function loadSalesOrderInvoiceSource(
     throw new HttpServiceError(409, 'مقدار تحویل‌شده با مقدار سفارش یکسان نیست.');
   }
 
+  // A returned delivery is back in the warehouse; its replacement is the one that counts.
   const deliveries = db.prepare(
-    'SELECT id, status, lines_json FROM delivery_orders WHERE business_id = ? AND sales_order_id = ? ORDER BY created_at_iso ASC, id ASC'
+    "SELECT id, status, lines_json FROM delivery_orders WHERE business_id = ? AND sales_order_id = ? AND status != 'returned' ORDER BY created_at_iso ASC, id ASC"
   ).all(businessId, salesOrderId) as SalesOrderInvoiceSource['deliveries'];
   if (deliveries.length === 0 || deliveries.some((delivery) => delivery.status !== 'delivered')) {
     throw new HttpServiceError(409, 'تمام حواله‌های سفارش باید دارای رسید تحویل قطعی باشند.');

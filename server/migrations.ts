@@ -1637,6 +1637,46 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    // Orders were marked delivered after a partial delivery, and were never marked delivered when an
+    // earlier delivery had been returned. Only the status is recomputed from the recorded quantities.
+    id: 29,
+    name: '029_unlock_sales_orders',
+    run: (db) => {
+      const orders = db
+        .prepare("SELECT id, business_id, number, status, lines_json FROM sales_orders WHERE status IN ('delivered', 'in_transit')")
+        .all() as Array<{ id: string; business_id: string; number: string; status: string; lines_json: string }>;
+      const now = new Date().toISOString();
+      for (const order of orders) {
+        let lines: Array<{ qty: number; deliveredQty?: number }>;
+        try {
+          lines = JSON.parse(order.lines_json);
+        } catch {
+          continue;
+        }
+        if (!Array.isArray(lines) || lines.length === 0) continue;
+        const full = lines.every((l) => (l.deliveredQty ?? 0) === l.qty);
+        const statuses = (
+          db
+            .prepare("SELECT status FROM delivery_orders WHERE business_id = ? AND sales_order_id = ? AND status != 'returned'")
+            .all(order.business_id, order.id) as Array<{ status: string }>
+        ).map((d) => d.status);
+        const arrived = statuses.length > 0 && statuses.every((s) => s === 'delivered');
+        const next =
+          order.status === 'delivered' && !full
+            ? 'partially_delivered'
+            : order.status === 'in_transit' && full && arrived
+              ? 'delivered'
+              : null;
+        if (!next) continue;
+        db.prepare('UPDATE sales_orders SET status = ?, updated_at_iso = ? WHERE id = ?').run(next, now, order.id);
+        db.prepare(
+          `INSERT INTO audit_logs (id, business_id, user_id, user_name, user_role, action, target_type, target_id, summary, timestamp_iso)
+           VALUES (?, ?, 'system', 'سیستم', 'system', 'اصلاح وضعیت سفارش فروش', 'sales_order', ?, ?, ?)`
+        ).run(`aud_mig029_${order.id}`, order.business_id, order.id, `وضعیت سفارش ${order.number} از ${order.status} به ${next} اصلاح شد.`, now);
+      }
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {

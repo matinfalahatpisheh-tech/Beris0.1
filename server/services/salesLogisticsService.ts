@@ -919,10 +919,19 @@ export function updateDeliveryStatusTx(
     );
 
     if (params.status === 'delivered' && dlv.sales_order_id) {
-      const deliveryStatuses = db
-        .prepare('SELECT status FROM delivery_orders WHERE business_id = ? AND sales_order_id = ?')
-        .all(actor.businessId, dlv.sales_order_id) as Array<{ status: string }>;
-      if (deliveryStatuses.length > 0 && deliveryStatuses.every((item) => item.status === 'delivered')) {
+      // Delivered means the whole ordered quantity arrived; a returned delivery carried nothing in the end.
+      const openDeliveries = db
+        .prepare(
+          `SELECT COUNT(*) AS count FROM delivery_orders
+           WHERE business_id = ? AND sales_order_id = ? AND status NOT IN ('delivered', 'returned')`
+        )
+        .get(actor.businessId, dlv.sales_order_id) as { count: number };
+      const orderRow = db
+        .prepare('SELECT lines_json FROM sales_orders WHERE id = ? AND business_id = ?')
+        .get(dlv.sales_order_id, actor.businessId) as { lines_json: string } | undefined;
+      const orderLines = safeParse<SalesOrderLine[]>(orderRow?.lines_json ?? '[]', []);
+      const fullyDispatched = orderLines.length > 0 && orderLines.every((line) => (line.deliveredQty ?? 0) === line.qty);
+      if (Number(openDeliveries.count) === 0 && fullyDispatched) {
         db.prepare(
           "UPDATE sales_orders SET status = 'delivered', updated_at_iso = ? WHERE id = ? AND business_id = ?"
         ).run(nowIso, dlv.sales_order_id, actor.businessId);
