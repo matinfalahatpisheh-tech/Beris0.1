@@ -245,10 +245,10 @@ export interface SmartPrompt {
 
 const CORE_PROMPTS: SmartPrompt[] = [
   { id: 'today_brief', labelFa: 'خلاصه امروز کسب‌وکار', labelEn: 'Today briefing', promptFa: 'خلاصه وضعیت امروز کسب‌وکار، چک‌ها و نقدینگی چطوره؟', promptEn: 'How is our business doing today? Summarize cash, checks, and alerts.' },
-  { id: 'sale_draft', labelFa: 'پیش‌نویس فروش نسیه', labelEn: 'Credit sale draft', promptFa: 'به آقای رضایی ۱۰ جعبه دستکش نسیه بفروش', promptEn: 'Sell 10 boxes of gloves on credit to Rezaei' },
-  { id: 'purchase_draft', labelFa: 'پیش‌نویس خرید کالا', labelEn: 'Purchase draft', promptFa: 'از شرکت پارس ۵ کارتن سرم خرید کن', promptEn: 'Purchase 5 cartons of saline from Pars Co' },
+  { id: 'sale_draft', labelFa: 'پیش‌نویس فروش نسیه', labelEn: 'Credit sale draft', promptFa: 'برای مشتری و کالایی که می‌گویم پیش‌نویس فروش نسیه آماده کن.', promptEn: 'Prepare a credit sale draft for the customer and items I specify.' },
+  { id: 'purchase_draft', labelFa: 'پیش‌نویس خرید کالا', labelEn: 'Purchase draft', promptFa: 'از تأمین‌کننده و برای کالایی که می‌گویم پیش‌نویس خرید آماده کن.', promptEn: 'Prepare a purchase draft for the supplier and items I specify.' },
   { id: 'checks_due', labelFa: 'تحلیل چک‌های سررسید', labelEn: 'Due checks summary', promptFa: 'چک‌های سررسید این هفته را بررسی کن', promptEn: 'Review checks due this week' },
-  { id: 'policy_rule', labelFa: 'تغییر سقف تأیید دسترسی', labelEn: 'Update approval policy', promptFa: 'سقف تایید حسابدار را ۲۰ میلیون کن', promptEn: 'Set accountant approval limit to 20M' },
+  { id: 'policy_rule', labelFa: 'تغییر سقف تأیید دسترسی', labelEn: 'Update approval policy', promptFa: 'سقف تأیید همکاری را که می‌گویم تغییر بده.', promptEn: 'Change the approval limit of the colleague I specify.' },
   { id: 'low_stock', labelFa: 'کالاهای رو به اتمام', labelEn: 'Low stock items', promptFa: 'کالاهای رو به اتمام انبار را نشان بده', promptEn: 'Show low stock warehouse items' },
 ];
 

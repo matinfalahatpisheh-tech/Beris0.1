@@ -3,7 +3,7 @@ import { PackageCheck, Plus, Truck } from 'lucide-react';
 import { formatToman, rialToToman, tomanToRial } from '../../engine/money.ts';
 import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
-import { createIdempotencyKey, mutateApiJson } from '../../lib/apiClient.ts';
+import { mutateApiJson } from '../../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../../types/workspace.ts';
 import { GlassCard, GlassSheet } from '../os/GlassPrimitives.tsx';
 import { useAsyncAction } from './useAsyncAction.ts';
@@ -185,21 +185,19 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
     setOrderSubmitting(true);
     setOrderFormError(null);
     try {
-      await mutateApiJson({
-        url: '/api/enterprise/sales-orders',
-        method: 'POST',
-        token: authToken,
-        idempotencyKey: createIdempotencyKey(),
-        body: {
-          partyId: resolvedParty,
-          warehouseId: resolvedWh,
-          lines: normalizedLines.map((line) => ({
-            productId: line.productId,
-            qty: line.qty,
-            unitPriceRial: line.unitPriceRial,
-          })),
-        },
-      });
+      const body = {
+        partyId: resolvedParty,
+        warehouseId: resolvedWh,
+        lines: normalizedLines.map((line) => ({
+          productId: line.productId,
+          qty: line.qty,
+          unitPriceRial: line.unitPriceRial,
+        })),
+      };
+      // The same order sent again after a lost connection keeps its key; a changed order gets a new one.
+      await run(`order:${JSON.stringify(body)}`, (idempotencyKey) =>
+        mutateApiJson({ url: '/api/enterprise/sales-orders', method: 'POST', token: authToken, idempotencyKey, body })
+      );
       await onSuccess(t('سفارش فروش ثبت شد. موجودی تا زمان ارسال تغییر نمی‌کند.', 'Sales order created. Stock changes only when goods are dispatched.'));
       setOrderLines([{ id: 1, productId: '', qty: '1', unitPriceDisplay: '' }]);
       setNextOrderLineId(2);
@@ -235,17 +233,14 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
     setDispatchSubmitting(true);
     setDispatchError(null);
     try {
-      await mutateApiJson({
-        url: '/api/enterprise/deliveries',
-        method: 'POST',
-        token: authToken,
-        idempotencyKey: createIdempotencyKey(),
-        body: {
-          salesOrderId: selectedDispatchOrder.id,
-          driverName: driverBySo[selectedDispatchOrder.id] ?? '',
-          lines: selectedLines.map(({ productId, qty }) => ({ productId, qty })),
-        },
-      });
+      const body = {
+        salesOrderId: selectedDispatchOrder.id,
+        driverName: driverBySo[selectedDispatchOrder.id] ?? '',
+        lines: selectedLines.map(({ productId, qty }) => ({ productId, qty })),
+      };
+      await run(`dispatch:${JSON.stringify(body)}`, (idempotencyKey) =>
+        mutateApiJson({ url: '/api/enterprise/deliveries', method: 'POST', token: authToken, idempotencyKey, body })
+      );
       await onSuccess(
         t(
           `حواله ${selectedDispatchOrder.number} با ${fmtNum(selectedLines.length)} قلم ثبت شد.`,

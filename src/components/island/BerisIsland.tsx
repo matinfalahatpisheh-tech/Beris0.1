@@ -37,10 +37,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { toPersianDigits, createPersianMatcher } from '../../engine/persian.ts';
+import type { TeamShape } from '../../engine/experience.ts';
 import type { RoleId } from '../../engine/osContracts.ts';
 import type { ShellFeature } from '../../engine/types.ts';
 import { motionFor, reducedFade, spring } from '../../lib/motion.ts';
 import {
+  applyTeamShapeToNavGroups,
   getAuthorizedQuickCreateActions,
   getVisibleNavigationGroupsForContext,
   type PermissionKey,
@@ -81,6 +83,9 @@ export interface BerisIslandProps {
   roleId: RoleId;
   navPermissions: Set<PermissionKey>;
   enabledModules?: readonly ShellFeature[];
+  /** The same workspace and team-shape lens the sidebar uses, so search never lists a page the menu hides. */
+  allowedPillars?: readonly ShellPillarId[];
+  teamShape?: TeamShape;
   activePillar?: string;
   activeSubTarget?: string;
 
@@ -208,6 +213,8 @@ export function BerisIsland(props: BerisIslandProps) {
     roleId,
     navPermissions,
     enabledModules = [],
+    allowedPillars,
+    teamShape = 'team',
     activePillar,
     activeSubTarget,
     authToken = null,
@@ -510,10 +517,13 @@ export function BerisIsland(props: BerisIslandProps) {
   // ---------------------------------------------------------------------------------------
   const visiblePages = useMemo(
     () =>
-      getVisibleNavigationGroupsForContext(roleId, navPermissions, enabledModules)
+      applyTeamShapeToNavGroups(
+        getVisibleNavigationGroupsForContext(roleId, navPermissions, enabledModules, allowedPillars),
+        teamShape
+      )
         .flatMap((group) => group.items)
         .sort((a, b) => a.order - b.order),
-    [roleId, navPermissions, enabledModules]
+    [roleId, navPermissions, enabledModules, allowedPillars, teamShape]
   );
 
   const actionOptions = useMemo<IslandOption[]>(() => {

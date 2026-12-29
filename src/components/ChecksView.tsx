@@ -6,6 +6,8 @@ import { formatToman } from '../engine/money.ts';
 import { createPersianMatcher, toPersianDigits } from '../engine/persian.ts';
 import type { CheckRecord, CheckStatus, Party } from '../engine/types.ts';
 import { prepareUploadImageDataUrl } from '../lib/imageUpload.ts';
+import { chequeClearedQuestion } from './chequeWords.ts';
+import { ConfirmAction } from './os/ConfirmAction.tsx';
 
 interface ChecksViewProps {
   checks: CheckRecord[];
@@ -366,16 +368,14 @@ export function ChecksView({
                         <span>ارسال یادآوری سررسید</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onChangeStatus(chk.id, 'cleared');
-                      }}
+                    <ConfirmAction
+                      question={chequeClearedQuestion(chk)}
+                      confirmLabel="بله، وصول شد"
+                      onConfirm={() => onChangeStatus(chk.id, 'cleared')}
                       className="min-h-[38px] px-3.5 rounded-full bg-[var(--brand-primary)] text-white text-xs font-medium cursor-pointer"
                     >
                       وصول شد
-                    </button>
+                    </ConfirmAction>
                   </>
                 )}
               </div>

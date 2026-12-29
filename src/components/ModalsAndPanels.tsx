@@ -20,6 +20,9 @@ import type {
 } from '../engine/types.ts';
 import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
+import { chequeClearedQuestion } from './chequeWords.ts';
+import { useAsyncAction } from './enterprise/useAsyncAction.ts';
+import { ConfirmAction } from './os/ConfirmAction.tsx';
 
 export type DetailPanelItem =
   | { kind: 'trace'; trace: SourceTrace }
@@ -49,6 +52,17 @@ export function DetailPanel({
   onReverseInvoice,
 }: DetailPanelProps) {
   const [endorsePartyId, setEndorsePartyId] = useState(parties.find((p) => p.type === 'supplier')?.id ?? parties[0]?.id ?? '');
+  const { run: runOnce, isBusy: isRunning } = useAsyncAction();
+  const [chequeError, setChequeError] = useState<{ checkId: string; message: string } | null>(null);
+  const chequeBusy = isRunning('cheque');
+  const changeCheque = async (checkId: string, nextStatus: CheckStatus, endorsedToPartyId?: string) => {
+    setChequeError(null);
+    try {
+      await runOnce('cheque', () => onChangeCheckStatus(checkId, nextStatus, endorsedToPartyId));
+    } catch (err) {
+      setChequeError({ checkId, message: err instanceof Error ? err.message : 'تغییر وضعیت چک انجام نشد.' });
+    }
+  };
   const today = todayIsoDate();
   const reduced = useReducedMotion();
   const surface = materialise(reduced);
@@ -190,24 +204,29 @@ export function DetailPanel({
                       {c.status === 'in_flow' && (
                         <button
                           type="button"
-                          onClick={() => onChangeCheckStatus(c.id, 'deposited')}
-                          className="w-full min-h-[40px] rounded-full bg-[var(--bg-surface-muted)] text-xs font-medium cursor-pointer"
+                          disabled={chequeBusy}
+                          onClick={() => void changeCheque(c.id, 'deposited')}
+                          className="w-full disabled:opacity-50 min-h-[40px] rounded-full bg-[var(--bg-surface-muted)] text-xs font-medium cursor-pointer"
                         >
                           خواباندن چک به بانک
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => onChangeCheckStatus(c.id, 'cleared')}
-                        className="w-full min-h-[42px] rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+                      <ConfirmAction
+                        key={`cleared:${c.id}`}
+                        disabled={chequeBusy}
+                        question={chequeClearedQuestion(c)}
+                        confirmLabel="بله، وصول شد"
+                        onConfirm={() => onChangeCheckStatus(c.id, 'cleared')}
+                        className="w-full min-h-[42px] rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                       >
                         تأیید وصول شدن چک ✓
-                      </button>
+                      </ConfirmAction>
                       {c.status !== 'bounced' && (
                         <button
                           type="button"
-                          onClick={() => onChangeCheckStatus(c.id, 'bounced')}
-                          className="w-full min-h-[40px] rounded-full border border-[var(--status-danger)] text-[var(--status-danger)] text-xs font-medium cursor-pointer"
+                          disabled={chequeBusy}
+                          onClick={() => void changeCheque(c.id, 'bounced')}
+                          className="w-full disabled:opacity-50 min-h-[40px] rounded-full border border-[var(--status-danger)] text-[var(--status-danger)] text-xs font-medium cursor-pointer"
                         >
                           ثبت برگشت خوردن چک
                         </button>
@@ -228,12 +247,18 @@ export function DetailPanel({
                           </select>
                           <button
                             type="button"
-                            onClick={() => onChangeCheckStatus(c.id, 'endorsed', endorsePartyId)}
-                            className="w-full min-h-[38px] rounded-full bg-[var(--brand-gold)] text-white text-xs font-medium cursor-pointer"
+                            disabled={chequeBusy}
+                            onClick={() => void changeCheque(c.id, 'endorsed', endorsePartyId)}
+                            className="w-full disabled:opacity-50 min-h-[38px] rounded-full bg-[var(--brand-gold)] text-white text-xs font-medium cursor-pointer"
                           >
                             ثبت واگذاری چک
                           </button>
                         </div>
+                      )}
+                      {chequeError?.checkId === c.id && (
+                        <p role="alert" className="text-xs text-[var(--status-danger)]">
+                          {chequeError.message}
+                        </p>
                       )}
                     </div>
                   )}
@@ -710,7 +735,7 @@ export function QuickActionModal({
   const goodsOptions = products.filter((p) => p.kind !== 'service');
   const canPostInvoice =
     !authContext ||
-    invoiceConfirmPermissions(modalType === 'purchase' ? 'purchase' : 'sale').some((p) => authContext.permissions.includes(p));
+    invoiceConfirmPermissions(isInvoiceModal ? modalType : 'sale').some((p) => authContext.permissions.includes(p));
 
   const { invPreview, impactSim } = useMemo(() => {
     let preview: ComputedInvoice | null = null;

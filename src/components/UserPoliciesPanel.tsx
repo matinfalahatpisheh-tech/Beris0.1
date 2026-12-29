@@ -77,6 +77,7 @@ export function UserPoliciesPanel({
   const [allowedWhIds, setAllowedWhIds] = useState<string[]>(activePolicy?.allowedWarehouseIds ?? []);
   const [allowedGroupIds, setAllowedGroupIds] = useState<string[]>(activePolicy?.allowedCustomerGroupIds ?? []);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // A refetch hands us a new object every time; only re-initialise when the selected user or the
   // policy's saved content actually changes, so unsaved edits are not overwritten.
@@ -108,6 +109,7 @@ export function UserPoliciesPanel({
     );
     setAllowedWhIds(activePolicy.allowedWarehouseIds);
     setAllowedGroupIds(activePolicy.allowedCustomerGroupIds);
+    setSaveError(null);
   }, [activeUserId, policySignature]);
 
   if (!activePolicy) return null;
@@ -121,6 +123,7 @@ export function UserPoliciesPanel({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setSaveError(null);
     try {
       const limitNum = Math.max(0, Number.parseInt(approvalLimitToman || '0', 10) || 0);
       const secondNum = Number.parseInt(secondApproverToman || '0', 10);
@@ -146,6 +149,8 @@ export function UserPoliciesPanel({
         allowedWarehouseIds: allowedWhIds,
         allowedCustomerGroupIds: allowedGroupIds,
       });
+    } catch (err) {
+      setSaveError(err instanceof Error && err.message ? err.message : 'سیاست دسترسی ذخیره نشد. دوباره تلاش کنید.');
     } finally {
       setSaving(false);
     }
@@ -372,6 +377,11 @@ export function UserPoliciesPanel({
             {saving ? 'در حال ذخیره...' : 'ذخیره سیاست کاربر'}
           </button>
         </div>
+        {saveError && (
+          <p role="alert" className="col-span-full text-xs text-[var(--status-danger)]">
+            {saveError}
+          </p>
+        )}
       </form>
 
       {onResetPassword && activePolicy.role !== 'admin' && (

@@ -203,6 +203,19 @@ export function HrAndAssetsView({
     }
   };
 
+  /** The record is already saved here, so a failed refresh must not hide that. */
+  const refreshAndSay = async (done: string) => {
+    try {
+      await onRefreshWorkspace();
+      onToast(done);
+    } catch {
+      onToast(`${done} ${t('فهرست تازه نشد؛ برنامه را دوباره باز کنید.', 'The list was not refreshed; please reopen the app.')}`);
+    }
+  };
+
+  const sayFailure = (err: unknown, failMessage: string) =>
+    onToast(err instanceof Error && err.message ? `${failMessage}: ${err.message}` : failMessage);
+
   const handleAddEmployee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!empName.trim()) return;
@@ -223,8 +236,7 @@ export function HrAndAssetsView({
     setEmpName('');
     setEmpPhone('');
     if (data.employee?.id) setPayslipEmpId(data.employee.id);
-    await onRefreshWorkspace();
-    onToast(t('پرونده همکار ثبت شد ✓', 'Employee added ✓'));
+    await refreshAndSay(t('پرونده همکار ثبت شد ✓', 'Employee added ✓'));
   };
 
   const handlePreviewPayslip = async () => {
@@ -263,8 +275,7 @@ export function HrAndAssetsView({
     );
     if (!data) return;
     setAssetName('');
-    await onRefreshWorkspace();
-    onToast(t('دارایی ثابت ثبت شد ✓', 'Fixed asset recorded ✓'));
+    await refreshAndSay(t('دارایی ثابت ثبت شد ✓', 'Fixed asset recorded ✓'));
   };
 
   const handleAddLoan = async (e: React.FormEvent) => {
@@ -284,8 +295,7 @@ export function HrAndAssetsView({
     );
     if (!data) return;
     setLenderName('');
-    await onRefreshWorkspace();
-    onToast(t('تعهد وام و اقساط ثبت شد ✓', 'Loan obligation saved ✓'));
+    await refreshAndSay(t('تعهد وام و اقساط ثبت شد ✓', 'Loan obligation saved ✓'));
   };
 
   const totalMonthlyInstallmentsRial = workspace.loans
@@ -335,6 +345,15 @@ export function HrAndAssetsView({
           )}
         </div>
       </div>
+
+      {!hrEnabled && !assetsEnabled && (
+        <div className="soft-card p-5 text-sm text-[var(--text-secondary)]">
+          {t(
+            '«حقوق و دستمزد» و «دارایی ثابت» برای این کسب‌وکار خاموش است. از بخش تنظیمات روشنشان کنید.',
+            'Payroll and fixed assets are switched off for this business. Turn them on in Settings.'
+          )}
+        </div>
+      )}
 
       {tab === 'hr' && hrEnabled && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -542,6 +561,8 @@ export function HrAndAssetsView({
                           };
                         }
                         await onCreatePayrollRun(payrollPeriod.trim(), adjustments);
+                      } catch (err) {
+                        sayFailure(err, t('خطا در ایجاد لیست حقوق', 'Payroll list could not be created'));
                       } finally {
                         setPayrollBusy(false);
                       }
@@ -653,6 +674,8 @@ export function HrAndAssetsView({
                                 setPayrollBusy(true);
                                 try {
                                   await onTransitionPayrollRun(run.id, nextTransition.next);
+                                } catch (err) {
+                                  sayFailure(err, t('خطا در تغییر وضعیت لیست حقوق', 'Payroll status could not be changed'));
                                 } finally {
                                   setPayrollBusy(false);
                                 }

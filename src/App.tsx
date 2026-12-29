@@ -43,6 +43,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { buildLedgerAggregate, computeLiquiditySummary, computePartyBalance } from './engine/accounting.ts';
+import { resolveTeamShape } from './engine/experience.ts';
 import { isLowStock } from './engine/inventory.ts';
 import { todayIsoDate } from './engine/jalali.ts';
 import { formatToman } from './engine/money.ts';
@@ -86,6 +87,8 @@ import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
 import type { CapsuleEvent } from './components/os/capsuleTypes.ts';
 import { WorkspaceProvider } from './contexts/WorkspaceContext.tsx';
 import { TodayPulseView } from './components/TodayPulseView.tsx';
+import { loadDarkMode, saveDarkMode } from './lib/darkMode.ts';
+import { menuOffersItem } from './navigation/navigationRegistry.ts';
 import type {
   ImportBatchHistoryItem,
   ImportCommitResult,
@@ -332,7 +335,11 @@ export default function App() {
     }
   }, [workspace?.business.id, currentUser?.id]);
   const [dailyClosingOpen, setDailyClosingOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState(false);
+  const [darkMode, setDarkMode] = useState(loadDarkMode);
+  const toggleDarkMode = () => {
+    saveDarkMode(!darkMode);
+    setDarkMode(!darkMode);
+  };
   const [activeRoleView, setActiveRoleView] = useState<RoleId | null>(null);
   const [fatigueConfirm, setFatigueConfirm] = useState<{
     messageFa: string;
@@ -760,7 +767,11 @@ export default function App() {
         if (subTab) nextAnalyticsSubTab = subTab as AnalyticsSubTab;
       } else if (next === 'settings') {
         nextCommandTab =
-          subTab === 'policies' ? 'policies' : subTab === 'modules' ? 'modules' : subTab === 'treasury' ? 'enterprise' : 'settings';
+          subTab === 'policies' || subTab === 'enterprise' || subTab === 'modules'
+            ? subTab
+            : subTab === 'treasury'
+              ? 'enterprise'
+              : 'settings';
         setEnterpriseTab(subTab === 'treasury' ? 'treasury' : 'procurement');
       }
 
@@ -852,6 +863,7 @@ export default function App() {
     return data;
   };
 
+  const draftSavingRef = useRef(false);
   const runWithFatigueGuard = async (isHighRisk: boolean, onProceed: () => Promise<void>) => {
     const check = checkApprovalFatigue({
       recentTimestampsMs: recentRiskyApprovalsRef.current,
@@ -1516,8 +1528,13 @@ export default function App() {
 
   const effectiveRoleId: RoleId =
     activeRoleView ?? workspace.activeUserPolicy?.role ?? userRoleToRoleId(currentUser.role);
+  // Same team-shape lens as the menu: one person has nobody to hand work to. Display only.
+  const isSolo = resolveTeamShape(workspace.users.length) === 'solo';
   const hrOrAssetsEnabled =
-    enabledModules.includes('hr_payroll') || enabledModules.includes('fixed_assets') || effectiveRoleId === 'hr';
+    enabledModules.includes('hr_payroll') ||
+    enabledModules.includes('fixed_assets') ||
+    effectiveRoleId === 'hr' ||
+    menuOffersItem('biz_hr_assets', effectiveRoleId, workspace.authContext, shellFeatures);
 
   const activePolicyForShift =
     workspace.activeUserPolicy ?? workspace.userPolicies?.find((p) => p.role === effectiveRoleId);
@@ -1556,7 +1573,9 @@ export default function App() {
           : workflowTab
         : activePillar === 'system_admin'
           ? commandTab
-          : undefined;
+          : activePillar === 'intelligence'
+            ? analyticsSubTab
+            : undefined;
 
   const handleSelectPillar = (pillar: OsPillarId, subTarget?: string) => {
     // Going somewhere by name opens that screen itself, also in Simple mode.
@@ -1762,7 +1781,7 @@ export default function App() {
         showToast(reminderToast);
       }}
       onMergeDuplicate={async (primaryId, duplicateId) => {
-        await apiMutate('/api/parties/merge', 'POST', { primaryId, duplicateId }, 'ادغام طرف‌حساب تکراری');
+        await apiMutate('/api/parties/merge', 'POST', { primaryPartyId: primaryId, duplicatePartyId: duplicateId }, 'ادغام طرف‌حساب تکراری');
         showToast(i18n.t('پرونده‌های تکراری ادغام شدند ✓', 'Duplicate party merged ✓'));
       }}
       onCreatePromise={async (payload) => {
@@ -1895,7 +1914,7 @@ export default function App() {
           onSelectSimpleTab={handleSelectSimpleTab}
           onRunQuickAiPrompt={(prompt) => void handleRunCommand(prompt)}
           darkMode={darkMode}
-          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onToggleDarkMode={toggleDarkMode}
           language={i18n.lang}
           onToggleLanguage={() => {
             if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
@@ -2045,6 +2064,7 @@ export default function App() {
                     onQuickAction={(kind) => {
                       if (kind === 'scan') fileInputRef.current?.click();
                       else if (kind === 'task') navigateTo('business', 'pods');
+                      else if (kind === 'product') handleCreateAction('product');
                       else setQuickModal(kind);
                     }}
                     onOpenPersonalWorkspace={() => navigateTo('business', 'my_desk')}
@@ -2058,11 +2078,11 @@ export default function App() {
                   <div className="space-y-5">
                     <div className="flex sm:inline-flex items-center gap-1 p-1.5 rounded-2xl glass-pill overflow-x-auto max-w-full">
                       {[
-                        { id: 'inbox' as const, label: i18n.t('صندوق یکپارچه', 'Unified Inbox'), icon: Inbox },
+                        { id: 'inbox' as const, label: isSolo ? i18n.t('کارهای من', 'My work') : i18n.t('صندوق یکپارچه', 'Unified Inbox'), icon: Inbox },
                         { id: 'my_desk' as const, label: i18n.t('میز کار من', 'My Desk'), icon: User },
                         {
                           id: 'approvals' as const,
-                          label: `${i18n.t('صف تأییدها', 'Approvals')}${approvalBadgeCount > 0 ? ` (${i18n.formatNum(approvalBadgeCount)})` : ''}`,
+                          label: `${isSolo ? i18n.t('منتظر تأیید شما', 'Waiting for you') : i18n.t('صف تأییدها', 'Approvals')}${approvalBadgeCount > 0 ? ` (${i18n.formatNum(approvalBadgeCount)})` : ''}`,
                           icon: ShieldCheck,
                         },
                         { id: 'pods' as const, label: i18n.t('غرفه‌های همکاری', 'Work Pods'), icon: Users },
@@ -2071,7 +2091,7 @@ export default function App() {
                           label: `${i18n.t('مرکز اسناد و OCR', 'Documents & OCR')}${pendingReviewsCount > 0 ? ` (${i18n.formatNum(pendingReviewsCount)})` : ''}`,
                           icon: Camera,
                         },
-                      ].map((tab) => {
+                      ].filter((tab) => !isSolo || (tab.id !== 'my_desk' && tab.id !== 'pods')).map((tab) => {
                         const Icon = tab.icon;
                         const active = workflowTab === tab.id;
                         return (
@@ -2145,6 +2165,7 @@ export default function App() {
                         onQuickAction={(kind) => {
                           if (kind === 'scan') fileInputRef.current?.click();
                           else if (kind === 'task') navigateTo('business', 'pods');
+                          else if (kind === 'product') handleCreateAction('product');
                           else setQuickModal(kind);
                         }}
                         onNavigatePillar={(pillar, subTarget) => {
@@ -2720,7 +2741,7 @@ export default function App() {
                         authToken={token}
                         darkMode={darkMode}
                         simulateOffline={simulateOffline}
-                        onToggleDarkMode={() => setDarkMode((d) => !d)}
+                        onToggleDarkMode={toggleDarkMode}
                         onChangeAiProvider={setAiProviderMode}
                         onToggleSimulateOffline={() => setSimulateOffline((s) => !s)}
                         onUpdateSettings={async (patch) => {
@@ -2917,32 +2938,44 @@ export default function App() {
             onInspectTrace={(trace: SourceTrace) => setDetailItem({ kind: 'trace', trace })}
             onConfirm={async (draft, asDraftOnly) => {
               const total = draft.computed.grandTotalRial;
-              const res = await apiMutate(
-                '/api/invoices',
-                'POST',
-                {
-                  type: draft.type,
-                  partyId: draft.partyId,
-                  issueDateIso: draft.issueDateIso,
-                  dueDateIso: draft.dueDateIso,
-                  lines: draft.computed.lines.map((l) => ({
-                    productId: l.productId,
-                    description: l.description,
-                    qty: l.qty,
-                    unit: l.unit,
-                    unitPriceRial: l.unitPriceRial,
-                  })),
-                  paidCashRial: draft.paymentMode === 'cash' ? total : 0,
-                  paidBankRial: draft.paymentMode === 'bank' ? total : 0,
-                  confirmNow: !asDraftOnly,
-                },
-                'ثبت پیش‌نویس دستیار'
-              );
-              setDraftSheetOpen(false);
-              showToast(
-                asDraftOnly ? 'به‌عنوان پیش‌نویس ذخیره شد ✓' : 'فاکتور با موفقیت ثبت قطعی شد ✓',
-                !asDraftOnly ? res?.invoice?.id : undefined
-              );
+              const save = async () => {
+                if (draftSavingRef.current) return;
+                draftSavingRef.current = true;
+                try {
+                  const res = await apiMutate(
+                    '/api/invoices',
+                    'POST',
+                    {
+                      type: draft.type,
+                      partyId: draft.partyId,
+                      issueDateIso: draft.issueDateIso,
+                      dueDateIso: draft.dueDateIso,
+                      lines: draft.computed.lines.map((l) => ({
+                        productId: l.productId,
+                        description: l.description,
+                        qty: l.qty,
+                        unit: l.unit,
+                        unitPriceRial: l.unitPriceRial,
+                      })),
+                      paidCashRial: draft.paymentMode === 'cash' ? total : 0,
+                      paidBankRial: draft.paymentMode === 'bank' ? total : 0,
+                      confirmNow: !asDraftOnly,
+                    },
+                    'ثبت پیش‌نویس دستیار'
+                  );
+                  setDraftSheetOpen(false);
+                  showToast(
+                    asDraftOnly ? 'به‌عنوان پیش‌نویس ذخیره شد ✓' : 'فاکتور با موفقیت ثبت قطعی شد ✓',
+                    !asDraftOnly ? res?.invoice?.id : undefined
+                  );
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'سند ثبت نشد. دوباره تلاش کنید.');
+                } finally {
+                  draftSavingRef.current = false;
+                }
+              };
+              // Posting from here counts toward the same pause as confirming a draft from its list.
+              await runWithFatigueGuard(!asDraftOnly && total >= 10_000_000, save);
             }}
           />
 

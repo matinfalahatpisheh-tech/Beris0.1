@@ -5,9 +5,11 @@ import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, tomanToRial } from '../engine/money.ts';
 import { toAsciiDigits, toPersianDigits } from '../engine/persian.ts';
 import type { AccountCode } from '../engine/types.ts';
-import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
+import { fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
+import { useAsyncAction } from './enterprise/useAsyncAction.ts';
 import { LedgerGapNotice } from './LedgerGapNotice.tsx';
+import { ConfirmAction } from './os/ConfirmAction.tsx';
 
 interface AccountantViewProps {
   workspace: WorkspaceSnapshot;
@@ -52,6 +54,8 @@ export function AccountantView({
   const [shareLabel, setShareLabel] = useState('لینک گزارش حسابدار رسمی');
   const [shareDays, setShareDays] = useState(30);
   const [shareBusy, setShareBusy] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const { run: runOnce } = useAsyncAction();
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -68,20 +72,24 @@ export function AccountantView({
   const handleCreateShare = async () => {
     if (!token || shareBusy) return;
     setShareBusy(true);
+    setShareError(null);
     try {
-      const d = await mutateApiJson<{ share?: ShareLinkRecord }>({
-        url: '/api/accountant/shares',
-        method: 'POST',
-        token,
-        body: { label: shareLabel, expiresInDays: shareDays },
-        idempotencyKey: createIdempotencyKey(),
-      });
-      if (d.share) {
+      const body = { label: shareLabel, expiresInDays: shareDays };
+      const d = await runOnce(`share:${JSON.stringify(body)}`, (idempotencyKey) =>
+        mutateApiJson<{ share?: ShareLinkRecord }>({
+          url: '/api/accountant/shares',
+          method: 'POST',
+          token,
+          body,
+          idempotencyKey,
+        })
+      );
+      if (d?.share) {
         const created = d.share;
         setShares((prev) => [created, ...prev]);
       }
-    } catch {
-      /* the list simply does not change; the user can retry */
+    } catch (err) {
+      setShareError(err instanceof Error && err.message ? err.message : 'لینک ساخته نشد. دوباره تلاش کنید.');
     } finally {
       setShareBusy(false);
     }
@@ -89,11 +97,13 @@ export function AccountantView({
 
   const handleRevokeShare = async (id: string) => {
     if (!token) return;
+    setShareError(null);
     try {
       await mutateApiJson({ url: `/api/accountant/shares/${id}`, method: 'DELETE', token });
       setShares((prev) => prev.map((s) => (s.id === id ? { ...s, revoked: true } : s)));
-    } catch {
-      /* revoke failed; link stays active in the list */
+    } catch (err) {
+      const reason = err instanceof Error && err.message ? err.message : 'دوباره تلاش کنید.';
+      setShareError(`دسترسی لغو نشد و لینک هنوز باز است. ${reason}`);
     }
   };
 
@@ -277,13 +287,15 @@ export function AccountantView({
               <span className="text-xs font-medium">
                 دوره تا {jalaliDateLabel(workspace.business.settings.lockedUntilIso)} قفل است
               </span>
-              <button
-                type="button"
-                onClick={() => onUpdatePeriodLock(null)}
+              <ConfirmAction
+                key="unlock"
+                question="سندهای این دوره دوباره قابل تغییر می‌شوند. قفل باز شود؟"
+                confirmLabel="بله، باز شود"
+                onConfirm={() => onUpdatePeriodLock(null)}
                 className="text-xs text-[var(--brand-primary)] hover:underline me-2 cursor-pointer"
               >
                 باز کردن قفل
-              </button>
+              </ConfirmAction>
             </>
           ) : (
             <>
@@ -294,13 +306,15 @@ export function AccountantView({
                 onChange={(e) => setLockInput(e.target.value)}
                 className="text-xs bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded-lg px-2 py-1"
               />
-              <button
-                type="button"
-                onClick={() => onUpdatePeriodLock(lockInput)}
+              <ConfirmAction
+                key="lock"
+                question={`تا ${lockInput ? jalaliDateLabel(lockInput) : 'این تاریخ'} دیگر سندی ثبت یا برگردان نمی‌شود. قفل شود؟`}
+                confirmLabel="بله، قفل شود"
+                onConfirm={() => onUpdatePeriodLock(lockInput)}
                 className="px-3 py-1 rounded-lg bg-[var(--brand-primary)] text-white text-xs font-medium cursor-pointer"
               >
                 قفل دوره تا این تاریخ
-              </button>
+              </ConfirmAction>
             </>
           )}
         </div>
@@ -556,7 +570,7 @@ export function AccountantView({
             <tfoot>
               <tr className="border-t-2 border-[var(--border-hairline)] font-bold">
                 <td colSpan={2} className="py-3">
-                  جمع کل تراز آزمایشی (تراز کامل ✓)
+                  جمع کل تراز آزمایشی ({sumDebit === sumCredit ? 'تراز کامل ✓' : 'تراز نیست'})
                 </td>
                 <td className="py-3 text-end text-[var(--brand-primary)]">{formatToman(sumDebit)}</td>
                 <td className="py-3 text-end text-[var(--brand-primary)]">{formatToman(sumCredit)}</td>
@@ -769,6 +783,12 @@ export function AccountantView({
               <span>{shareBusy ? 'در حال ساخت…' : 'ساخت لینک گزارش'}</span>
             </button>
           </div>
+
+          {shareError && (
+            <p role="alert" className="text-xs text-[var(--status-danger)]">
+              {shareError}
+            </p>
+          )}
 
           <div className="space-y-2 pt-2 border-t border-[var(--border-hairline)]">
             {shares.length === 0 ? (
