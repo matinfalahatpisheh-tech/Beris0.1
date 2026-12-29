@@ -43,6 +43,14 @@ import { isGeminiConfigured } from '../ai/config.ts';
 import { synthesizeBriefAudio } from '../ai/provider.ts';
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { requirePermission, requireRole } from '../services/authorizationService.ts';
+import {
+  assertActorHolds,
+  assertActorPermission,
+  enforceSegregationOfDuties,
+  sodAuditJson,
+  type SodException,
+} from '../services/actorAuthorization.ts';
+import type { EffectivePermissionContext } from '../../src/engine/authorization.ts';
 import { appendAuditLog, db, getBusinessById, insertAuditLogRow } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
 import { repairPlaceholderWarehousePolicies } from '../policyRepair.ts';
@@ -115,7 +123,7 @@ function listBusinessWarehouses(database: DatabaseSync, businessId: string): Arr
  * computeWarehouseStockMap). Stock that is not explained by any movement (legacy / opening stock
  * kept only in products.stock_qty) is attributed to the default warehouse.
  */
-function warehouseStockQty(
+export function warehouseStockQty(
   database: DatabaseSync,
   businessId: string,
   productId: string,
@@ -132,6 +140,49 @@ function warehouseStockQty(
     .get(warehouseId, businessId, productId) as { total: number; wh: number };
   const residual = warehouseId === defaultWarehouseId ? productStockQty - row.total : 0;
   return row.wh + residual;
+}
+
+/**
+ * The warehouse a manual stock correction applies to. A person limited to some warehouses must stay inside
+ * them; when the request names none, the only one in scope is meant. `perWarehouse` says the correction is
+ * measured against that warehouse's own stock instead of the whole business.
+ */
+export function resolveAdjustmentWarehouse(
+  database: DatabaseSync,
+  actor: Actor,
+  requestedId: string
+): { auth: EffectivePermissionContext; warehouseId: string; defaultWarehouseId: string; perWarehouse: boolean } {
+  const auth = assertActorHolds(database, actor, ['inventory.adjustment.create'], 'مجوز اصلاح موجودی انبار را ندارید.');
+  const warehouses = listBusinessWarehouses(database, actor.businessId);
+  const defaultWarehouseId = warehouses.find((w) => w.isDefault)?.id ?? warehouses[0]?.id ?? 'wh_default';
+  if (requestedId && !warehouses.some((w) => w.id === requestedId)) {
+    throw new HttpServiceError(404, 'انبار انتخاب‌شده در این کسب‌وکار یافت نشد.');
+  }
+  let warehouseId = requestedId;
+  if (!warehouseId && auth.scopes.warehouseScope !== 'all') {
+    const own = warehouses.filter((w) => auth.scopes.allowedWarehouseIds.includes(w.id));
+    if (own.length > 1) throw new HttpServiceError(400, 'انبار مورد نظر برای اصلاح موجودی را انتخاب کنید.');
+    warehouseId = own[0]?.id ?? '';
+  }
+  const perWarehouse = warehouses.length > 1 && warehouseId !== '';
+  if (!warehouseId && auth.scopes.warehouseScope === 'all') warehouseId = defaultWarehouseId;
+  assertActorPermission(database, actor, 'inventory.adjustment.create', { warehouseId });
+  return { auth, warehouseId, defaultWarehouseId, perWarehouse };
+}
+
+/** A correction is recorded and applied by one person, so above the rule's threshold only the owner may do it. */
+export function assertAdjustmentValue(
+  database: DatabaseSync,
+  actor: Actor,
+  auth: EffectivePermissionContext,
+  amountRial: number
+): SodException | null {
+  return enforceSegregationOfDuties(database, actor, auth, {
+    action: 'inventory.adjustment.approve',
+    creatorUserId: actor.userId,
+    amountRial,
+    refusalFa: 'ارزش این اصلاح موجودی از سقف مجاز برای ثبت یک‌نفره بیشتر است؛ ثبت آن با مالک کسب‌وکار است.',
+  });
 }
 
 export function transferStockTx(
@@ -153,6 +204,7 @@ export function transferStockTx(
     if (!warehouses.some((w) => w.id === fromWarehouseId) || !warehouses.some((w) => w.id === toWarehouseId)) {
       throw new HttpServiceError(404, 'انبار مبدأ یا مقصد در این کسب‌وکار یافت نشد.');
     }
+    assertActorPermission(database, actor, 'inventory.transfer.create', { warehouseId: fromWarehouseId });
     const defaultWhId = warehouses.find((w) => w.isDefault)?.id ?? warehouses[0].id;
     const available = warehouseStockQty(database, actor.businessId, prod.id, fromWarehouseId, defaultWhId, prod.stock_qty);
     if (available < input.qty) {
@@ -253,6 +305,7 @@ export function recallBatchTx(
         }
       | undefined;
     if (!row) throw new HttpServiceError(404, 'بچ یافت نشد.');
+    const auth = assertActorPermission(database, actor, 'inventory.quality.resolve', { warehouseId: row.warehouse_id });
 
     database
       .prepare('UPDATE product_batches SET recall_status = ?, recall_notes = ? WHERE id = ? AND business_id = ?')
@@ -267,7 +320,7 @@ export function recallBatchTx(
       mfgDateIso: row.mfg_date_iso,
       expiryDateIso: row.expiry_date_iso,
       qtyOnHand: row.qty_on_hand,
-      costPriceRial: row.cost_price_rial,
+      costPriceRial: auth.scopes.costPriceAllowed ? row.cost_price_rial : 0,
       supplierId: row.supplier_id ?? undefined,
       recallStatus: nextStatus,
       recallNotes: reason,
@@ -329,6 +382,8 @@ export function stocktakeTx(
     } else {
       targetWhId = requestedId && warehouses.some((w) => w.id === requestedId) ? requestedId : defaultWhId;
     }
+    const auth = assertActorPermission(database, actor, 'inventory.adjustment.create', { warehouseId: targetWhId });
+    let correctedValueRial = 0;
 
     const nowIso = new Date().toISOString();
     const stocktakeId = `stk_${crypto.randomUUID()}`;
@@ -346,6 +401,7 @@ export function stocktakeTx(
         ? warehouseStockQty(database, actor.businessId, prod.id, targetWhId, defaultWhId, prod.stock_qty)
         : prod.stock_qty;
       const delta = countedQty - oldQty;
+      correctedValueRial += Math.abs(delta) * prod.cost_price_rial;
       if (delta !== 0) {
         if (multiWarehouse) {
           database
@@ -377,6 +433,7 @@ export function stocktakeTx(
       updatedItems.push({ productId: prod.id, name: prod.name, oldQty, countedQty, delta });
     }
 
+    const sodException = assertAdjustmentValue(database, actor, auth, correctedValueRial);
     const changedCount = updatedItems.filter((i) => i.delta !== 0).length;
     insertAuditLogRow(database, {
       businessId: actor.businessId,
@@ -387,6 +444,7 @@ export function stocktakeTx(
       targetType: 'inventory',
       targetId: targetWhId,
       summary: `شمارش ${updatedItems.length} کالا (${changedCount} مورد مغایرت اصلاح شد)`,
+      afterJson: sodAuditJson(sodException),
     });
     return { updatedItems };
   });
@@ -1013,6 +1071,10 @@ export function registerExtensionRoutes(app: Express): void {
 
       try {
         const batch = runInTransaction(db, () => {
+          if (!listBusinessWarehouses(db, s.businessId).some((w) => w.id === String(warehouseId))) {
+            throw new HttpServiceError(404, 'انبار انتخاب‌شده در این کسب‌وکار یافت نشد.');
+          }
+          assertActorPermission(db, s, 'inventory.movement.create', { warehouseId: String(warehouseId) });
           const prod = db
             .prepare('SELECT id, name, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
             .get(String(productId), s.businessId) as

@@ -68,6 +68,7 @@ import {
 } from './server/db.ts';
 import { assertActorAmountLimit, resolveActorAuth } from './server/services/actorAuthorization.ts';
 import { requirePermission, requireRole } from './server/services/authorizationService.ts';
+import { sodAudit } from './server/services/actorAuthorization.ts';
 import { assertCanEditParty, canSetPartyTerms } from './server/services/partyAccess.ts';
 import { getUserScopedWorkspaceSnapshot } from './server/services/workspaceScopeService.ts';
 import {
@@ -83,7 +84,12 @@ import {
   validateBase64Image,
   VersionConflictError,
 } from './server/middleware/security.ts';
-import { registerExtensionRoutes } from './server/routes/extensions.ts';
+import {
+  assertAdjustmentValue,
+  registerExtensionRoutes,
+  resolveAdjustmentWarehouse,
+  warehouseStockQty,
+} from './server/routes/extensions.ts';
 import { registerMasterDataRoutes, validateOptionalImageDataUrl } from './server/routes/masterData.ts';
 import { registerOsCoreRoutes } from './server/routes/osCore.ts';
 import { registerAiCommandCenterRoutes } from './server/routes/aiCommandCenter.ts';
@@ -1605,10 +1611,9 @@ app.post(
 app.post(
   '/api/products/:id/adjust',
   requireAuth,
-  requireRole(['owner', 'accountant', 'warehouse']),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
-    const { mode = 'in', qty, reason = 'اصلاح دستی موجودی' } = req.body ?? {};
+    const { mode = 'in', qty, reason = 'اصلاح دستی موجودی', warehouseId: requestedWarehouseId } = req.body ?? {};
     const q = Number(qty);
     if (!Number.isSafeInteger(q) || q < 0) {
       res.status(400).json({ error: 'تعداد باید عدد صحیح نامنفی باشد.' });
@@ -1617,6 +1622,7 @@ app.post(
 
     try {
       const nextStock = runInTransaction(db, () => {
+        const target = resolveAdjustmentWarehouse(db, s, String(requestedWarehouseId ?? '').trim());
         const product = db
           .prepare('SELECT id, name, unit, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
           .get(String(req.params.id), s.businessId) as
@@ -1627,9 +1633,13 @@ app.post(
           throw new HttpServiceError(404, 'کالای انتخاب‌شده یافت نشد.');
         }
 
-        const updatedStock =
-          mode === 'set' ? q : mode === 'out' ? Math.max(0, product.stock_qty - q) : product.stock_qty + q;
-        const delta = updatedStock - product.stock_qty;
+        const heldQty = target.perWarehouse
+          ? warehouseStockQty(db, s.businessId, product.id, target.warehouseId, target.defaultWarehouseId, product.stock_qty)
+          : product.stock_qty;
+        const delta =
+          (mode === 'set' ? q : mode === 'out' ? Math.min(heldQty, Math.max(0, heldQty - q)) : heldQty + q) - heldQty;
+        const updatedStock = product.stock_qty + delta;
+        const sodException = assertAdjustmentValue(db, s, target.auth, Math.abs(delta) * product.cost_price_rial);
         const nowIso = new Date().toISOString();
 
         db.prepare('UPDATE products SET stock_qty = ?, updated_at = ? WHERE id = ? AND business_id = ?').run(
@@ -1674,10 +1684,6 @@ app.post(
           }
         }
 
-        const defaultWh = db
-          .prepare('SELECT id FROM warehouses WHERE business_id = ? ORDER BY is_default DESC LIMIT 1')
-          .get(s.businessId) as { id: string } | undefined;
-
         if (delta !== 0) {
           db.prepare(
             `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
@@ -1686,7 +1692,7 @@ app.post(
             `mov_adj_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
             s.businessId,
             product.id,
-            defaultWh?.id ?? 'wh_default',
+            target.warehouseId,
             delta,
             product.cost_price_rial,
             product.id,
@@ -1707,7 +1713,7 @@ app.post(
           targetId: product.id,
           summary: `${product.name}: از ${product.stock_qty} به ${updatedStock} ${product.unit} (${String(reason).trim()})`,
           beforeJson: JSON.stringify({ stockQty: product.stock_qty }),
-          afterJson: JSON.stringify({ stockQty: updatedStock }),
+          afterJson: JSON.stringify({ stockQty: updatedStock, ...sodAudit(sodException) }),
         });
 
         return updatedStock;
