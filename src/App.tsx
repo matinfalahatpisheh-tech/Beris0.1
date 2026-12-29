@@ -87,6 +87,7 @@ import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
 import type { CapsuleEvent } from './components/os/capsuleTypes.ts';
 import { WorkspaceProvider } from './contexts/WorkspaceContext.tsx';
 import { TodayPulseView } from './components/TodayPulseView.tsx';
+import { loadDarkMode, saveDarkMode } from './lib/darkMode.ts';
 import { menuOffersItem } from './navigation/navigationRegistry.ts';
 import type {
   ImportBatchHistoryItem,
@@ -333,7 +334,11 @@ export default function App() {
     }
   }, [workspace?.business.id, currentUser?.id]);
   const [dailyClosingOpen, setDailyClosingOpen] = useState(false);
-  const [darkMode, setDarkMode] = useState(false);
+  const [darkMode, setDarkMode] = useState(loadDarkMode);
+  const toggleDarkMode = () => {
+    saveDarkMode(!darkMode);
+    setDarkMode(!darkMode);
+  };
   const [activeRoleView, setActiveRoleView] = useState<RoleId | null>(null);
   const [fatigueConfirm, setFatigueConfirm] = useState<{
     messageFa: string;
@@ -1944,7 +1949,7 @@ export default function App() {
           onSelectSimpleTab={handleSelectSimpleTab}
           onRunQuickAiPrompt={(prompt) => void handleRunCommand(prompt)}
           darkMode={darkMode}
-          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onToggleDarkMode={toggleDarkMode}
           language={i18n.lang}
           onToggleLanguage={() => {
             if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
@@ -2766,7 +2771,7 @@ export default function App() {
                         authToken={token}
                         darkMode={darkMode}
                         simulateOffline={simulateOffline}
-                        onToggleDarkMode={() => setDarkMode((d) => !d)}
+                        onToggleDarkMode={toggleDarkMode}
                         onChangeAiProvider={setAiProviderMode}
                         onToggleSimulateOffline={() => setSimulateOffline((s) => !s)}
                         onUpdateSettings={async (patch) => {
