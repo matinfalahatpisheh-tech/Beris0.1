@@ -25,7 +25,7 @@
 ## نقشه پوشه‌های پروژه
 - `src/engine/` — موتور قطعی حسابداری دوطرفه، موجودی و FEFO، تبدیل تاریخ شمسی، تبدیل ریال/تومان، نرمال‌سازی فارسی و تست‌های خودکار.
 - `src/components/` — صفحات رابط کاربری (`TodayView`, `PhotoReviewView`, `ChecksView`, `PartiesView`, `AccountantView`, `SharedAccountantView`, `AnalyticsCenterView`, `AssistantWorkspaceView`, `WarehouseAndMedicalView`, `HrAndAssetsView`, `SettingsView`).
-- `server/` — پایگاه داده SQLite (`node:sqlite` + مهاجرت‌های خودکار)، لایه امنیت و نقش‌ها (`RBAC`)، ارتباط با Gemini برای هوش مصنوعی و صوت (`server/ai/`), و آداپتور پیام‌رسانی بومی (`server/messaging/providers.ts`).
+- `server/` — پایگاه داده SQLite (`node:sqlite` + مهاجرت‌های خودکار)، لایه امنیت و نقش‌ها (`RBAC`)، ارتباط با مدل هوش مصنوعی و صدای همین رایانه (`server/ai/`، راهنما: `docs/ai-providers.md`), و آداپتور پیام‌رسانی بومی (`server/messaging/providers.ts`).
 - `server.ts` — سرور اصلی برنامه (اجرای هم‌زمان رابط وب و مسیرهای API روی پورت `3000`).
 
 ---
