@@ -65,6 +65,7 @@ interface ProcurementOverview {
     supplierName: string;
     status: string;
     totalReceivedValueRial: number;
+    uninvoiced?: boolean;
     receivedDateIso: string;
     lines: Array<{
       productId: string;
@@ -92,6 +93,13 @@ interface ProcurementOverview {
     status: string;
     summary: { poNumber?: string; grnNumber?: string; invoiceNumber?: string; discrepancyCount?: number; orderRemainingQty?: number };
     discrepancies: Array<{ kind?: string; detailFa: string; poVal?: number; grnVal?: number; invVal?: number }>;
+  }>;
+  receiptConflicts?: Array<{
+    invoiceId: string;
+    invoiceNumber: string;
+    supplierName: string;
+    grandTotalRial: number;
+    receipts: Array<{ id: string; number: string }>;
   }>;
   permissions: { canApprove: boolean; canReceive: boolean; canMatch: boolean };
 }
@@ -935,11 +943,73 @@ export function EnterpriseOpsView({
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--border-hairline)] text-xs">
-                  {procurement?.grns.slice(0, 5).map((g) => (
-                    <div key={g.id} className="py-2">
-                      <span className="font-bold">{g.number}</span> · {g.supplierName} · {formatToman(g.totalReceivedValueRial)} ({g.status})
+                  {(procurement?.receiptConflicts ?? []).map((c) => (
+                    <div key={c.invoiceId} className="py-2 space-y-1.5">
+                      <p className="leading-relaxed">
+                        {t(
+                          `پیش‌نویس ${c.invoiceNumber} (${c.supplierName}، ${formatToman(c.grandTotalRial)}) کالاهایی دارد که با رسید ${c.receipts.map((r) => r.number).join('، ')} وارد انبار شده‌اند. اگر فاکتور همان رسید است، با تطبیق سه‌طرفه وصلش کنید یا از خود رسید فاکتور بسازید.`,
+                          `Draft ${c.invoiceNumber} (${c.supplierName}, ${formatToman(c.grandTotalRial)}) lists goods already received with ${c.receipts.map((r) => r.number).join(', ')}. If it is the bill for that receipt, link them with the three-way match or create the invoice from the receipt.`
+                        )}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={isBusy(`invoice:separate:${c.invoiceId}`)}
+                        onClick={async () => {
+                          try {
+                            await runAction(`invoice:separate:${c.invoiceId}`, async (idempotencyKey) => {
+                              await mutateApiJson({
+                                url: `/api/invoices/${c.invoiceId}/confirm`,
+                                method: 'POST',
+                                token: authToken,
+                                idempotencyKey,
+                                body: { separateFromReceipts: true },
+                              });
+                              await notifyOk(t('خرید جداگانه ثبت قطعی شد ✓', 'Separate purchase posted ✓'), 'procurement');
+                            });
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : t('خطا در ثبت فاکتور.', 'Failed to post the invoice.'));
+                          }
+                        }}
+                        className="min-h-[30px] px-2.5 rounded-lg border border-[var(--border-hairline)] font-semibold cursor-pointer disabled:opacity-50"
+                      >
+                        {t('خرید جداگانه است؛ ثبت قطعی', 'It is a separate purchase, post it')}
+                      </button>
                     </div>
                   ))}
+                  {procurement?.grns
+                    .filter((g, index) => index < 5 || g.uninvoiced)
+                    .map((g) => (
+                      <div key={g.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          <span className="font-bold">{g.number}</span> · {g.supplierName} · {formatToman(g.totalReceivedValueRial)} ({g.status})
+                        </span>
+                        {g.uninvoiced && g.status !== 'qc_pending' && procurement.permissions.canMatch && (
+                          <button
+                            type="button"
+                            disabled={isBusy(`grn:invoice:${g.id}`)}
+                            onClick={async () => {
+                              try {
+                                await runAction(`grn:invoice:${g.id}`, async (idempotencyKey) => {
+                                  await mutateApiJson({
+                                    url: `/api/enterprise/procurement/grns/${g.id}/invoice-draft`,
+                                    method: 'POST',
+                                    token: authToken,
+                                    idempotencyKey,
+                                    body: {},
+                                  });
+                                  await notifyOk(t('پیش‌نویس فاکتور از رسید ساخته شد ✓', 'Invoice draft created from the receipt ✓'), 'procurement');
+                                });
+                              } catch (err) {
+                                setErrorMsg(err instanceof Error ? err.message : t('خطا در ساخت پیش‌نویس فاکتور.', 'Failed to create the invoice draft.'));
+                              }
+                            }}
+                            className="min-h-[30px] px-2.5 rounded-lg border border-[var(--border-hairline)] font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {t('ساخت پیش‌نویس فاکتور', 'Create invoice draft')}
+                          </button>
+                        )}
+                      </div>
+                    ))}
                   {procurement?.inspections
                     .filter((qc) => qc.status === 'pending')
                     .map((qc) => (

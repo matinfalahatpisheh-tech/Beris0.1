@@ -31,6 +31,7 @@ import type {
 import { buildOcrDocumentDraft, evaluateUserPolicyAction } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
+import { assertMatchesOwnReceipt, assertNoReceiptConflict } from './receiptLinkService.ts';
 import { runInTransaction } from './transaction.ts';
 
 export interface LifecycleActor {
@@ -1135,6 +1136,10 @@ export interface CreateInvoiceTxParams {
   docKind?: DocKind;
   warehouseId?: string;
   salesOrderId?: string;
+  /** Draft of an existing goods receipt: stock stays with the receipt. */
+  goodsReceiptId?: string;
+  /** A person confirmed that these goods are not the ones on an uninvoiced receipt. */
+  separateFromReceipts?: boolean;
 }
 
 export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams): { invoice: InvoiceRecord } {
@@ -1275,6 +1280,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       version: 1,
       updatedAt: nowIso,
       salesOrderId: params.salesOrderId,
+      ...(params.goodsReceiptId ? { goodsReceiptId: params.goodsReceiptId, inventoryReceiptManaged: true } : {}),
       cheque: computed.paidCheckRial > 0 && params.cheque ? requireChequeDetails(params.cheque) : undefined,
       moadianStatus: biz.settings.enableMoadianPrep
         ? validateMoadianReadiness(
@@ -1286,6 +1292,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
     };
 
     if (finalConfirmNow) {
+      assertNoReceiptConflict(db, actor.businessId, record, params.separateFromReceipts);
       record = applyConfirmedInventoryEffects(db, actor, biz, record, nowIso);
       const journal = generateJournalForInvoice(record, nowIso, { trackInventoryInLedger: true });
       insertJournalEntryRow(db, journal);
@@ -1405,7 +1412,7 @@ function buildPurchaseMatchFingerprint(invoice: Pick<InvoiceRecord, 'lines'>): s
 
 export function confirmDraftInvoiceTx(
   db: DatabaseSync,
-  params: { actor: LifecycleActor; invoiceId: string }
+  params: { actor: LifecycleActor; invoiceId: string; separateFromReceipts?: boolean }
 ): { invoice: InvoiceRecord } {
   return runInTransaction(db, () => {
     const { actor, invoiceId } = params;
@@ -1428,7 +1435,17 @@ export function confirmDraftInvoiceTx(
       );
     }
 
-    if (inv.type === 'purchase' && inv.inventoryReceiptManaged) {
+    // A draft someone matched with a receipt gets its goods from that receipt, however it was typed in.
+    if (
+      inv.type === 'purchase' &&
+      !inv.inventoryReceiptManaged &&
+      db.prepare('SELECT 1 FROM three_way_match_records WHERE business_id = ? AND invoice_id = ?').get(actor.businessId, inv.id)
+    ) {
+      inv.inventoryReceiptManaged = true;
+    }
+    assertNoReceiptConflict(db, actor.businessId, inv, params.separateFromReceipts);
+
+    if (inv.type === 'purchase' && inv.inventoryReceiptManaged && !assertMatchesOwnReceipt(db, actor.businessId, inv)) {
       const match = db
         .prepare(
           `SELECT m.status, m.discrepancy_json, m.summary_json,
@@ -1667,6 +1684,7 @@ export function convertDocumentToInvoiceTx(
       ...computed,
     };
 
+    assertNoReceiptConflict(db, actor.businessId, newInv);
     newInv = applyConfirmedInventoryEffects(db, actor, biz, newInv, nowIso);
     const journal = generateJournalForInvoice(newInv, nowIso, { trackInventoryInLedger: true });
     insertJournalEntryRow(db, journal);

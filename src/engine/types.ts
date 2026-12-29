@@ -355,6 +355,8 @@ export interface InvoiceRecord extends ComputedInvoice {
   cheque?: ChequeDetails;
   /** OCR purchase bill: GRN owns stock quantity and valuation layers. */
   inventoryReceiptManaged?: boolean;
+  /** The goods receipt this purchase invoice was made from. */
+  goodsReceiptId?: string;
   status: InvoiceStatus;
   partyId: string;
   partyName: string;

@@ -18,6 +18,7 @@ import {
   selectEngineValuationPool,
   type LifecycleActor,
 } from './invoiceLifecycleService.ts';
+import { loadUninvoicedReceipts } from './receiptLinkService.ts';
 import { runInTransaction } from './transaction.ts';
 
 /** 3100: opening balance or capital. 5300: stock shortage or surplus. */
@@ -315,14 +316,7 @@ export function computeInventoryLedgerPosition(db: DatabaseSync, businessId: str
   }
 
   let pendingReceiptsRial = 0;
-  const uninvoicedReceipts = db
-    .prepare(
-      `SELECT g.id, g.lines_json FROM goods_receipt_notes g
-       WHERE g.business_id = ? AND NOT EXISTS (
-         SELECT 1 FROM three_way_match_records m JOIN invoices i ON i.id = m.invoice_id AND i.business_id = m.business_id
-         WHERE m.business_id = g.business_id AND m.grn_id = g.id AND i.status = 'confirmed')`
-    )
-    .all(businessId) as Array<{ id: string; lines_json: string }>;
+  const uninvoicedReceipts = loadUninvoicedReceipts(db, businessId);
   const released = db.prepare(
     `SELECT product_id, SUM(accepted_qty) AS qty FROM quality_inspections
      WHERE business_id = ? AND source_type = 'grn' AND source_id = ? GROUP BY product_id`
@@ -331,7 +325,7 @@ export function computeInventoryLedgerPosition(db: DatabaseSync, businessId: str
     const releasedQty = new Map(
       (released.all(businessId, grn.id) as Array<{ product_id: string; qty: number }>).map((r) => [r.product_id, Number(r.qty)])
     );
-    for (const l of JSON.parse(grn.lines_json) as Array<{ productId: string; acceptedQty: number; unitCostRial: number }>) {
+    for (const l of grn.lines) {
       pendingReceiptsRial += (Number(l.acceptedQty) + (releasedQty.get(l.productId) ?? 0)) * Number(l.unitCostRial);
     }
   }

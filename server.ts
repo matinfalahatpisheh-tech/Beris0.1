@@ -726,6 +726,7 @@ app.post(
       confirmNow = false,
       docKind = 'invoice',
       warehouseId,
+      separateFromReceipts,
     } = req.body ?? {};
 
     if (s.role === 'salesperson' && (type === 'purchase' || type === 'purchase_return')) {
@@ -766,6 +767,7 @@ app.post(
             confirmNow,
             docKind,
             warehouseId: warehouseId ? String(warehouseId) : undefined,
+            separateFromReceipts: separateFromReceipts === true,
           }),
         }),
       });
@@ -799,6 +801,7 @@ app.post(
           body: confirmDraftInvoiceTx(db, {
             actor: { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
             invoiceId: String(req.params.id),
+            separateFromReceipts: req.body?.separateFromReceipts === true,
           }),
         }),
       });

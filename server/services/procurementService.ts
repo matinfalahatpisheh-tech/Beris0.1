@@ -6,6 +6,7 @@ import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { evaluateSegregationOfDuties } from '../../src/engine/segregationOfDuties.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import { listReceiptConflicts, loadUninvoicedReceipts } from './receiptLinkService.ts';
 import { runInTransaction } from './transaction.ts';
 
 export interface ProcurementLineItem {
@@ -121,6 +122,7 @@ export function getProcurementOverview(db: DatabaseSync, actor: LifecycleActor) 
     createdAtIso: String(r.created_at_iso),
   }));
 
+  const uninvoicedReceiptIds = new Set(loadUninvoicedReceipts(db, actor.businessId).map((r) => r.id));
   const grns = (
     db
       .prepare('SELECT * FROM goods_receipt_notes WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
@@ -137,6 +139,7 @@ export function getProcurementOverview(db: DatabaseSync, actor: LifecycleActor) 
     lines: safeParse<GrnLineItem[]>(r.lines_json as string, []),
     totalReceivedValueRial: Number(r.total_received_value_rial ?? 0),
     notes: String(r.notes ?? ''),
+    uninvoiced: uninvoicedReceiptIds.has(String(r.id)),
     createdAtIso: String(r.created_at_iso),
   }));
 
@@ -181,6 +184,7 @@ export function getProcurementOverview(db: DatabaseSync, actor: LifecycleActor) 
     grns,
     inspections,
     matches,
+    receiptConflicts: listReceiptConflicts(db, actor.businessId),
     permissions: { canApprove, canReceive, canMatch },
   };
 }
