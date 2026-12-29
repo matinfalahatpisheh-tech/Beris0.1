@@ -1611,7 +1611,9 @@ export default function App() {
           : workflowTab
         : activePillar === 'system_admin'
           ? commandTab
-          : undefined;
+          : activePillar === 'intelligence'
+            ? analyticsSubTab
+            : undefined;
 
   const handleSelectPillar = (pillar: OsPillarId, subTarget?: string) => {
     // Going somewhere by name opens that screen itself, also in Simple mode.
@@ -2100,6 +2102,7 @@ export default function App() {
                     onQuickAction={(kind) => {
                       if (kind === 'scan') fileInputRef.current?.click();
                       else if (kind === 'task') navigateTo('business', 'pods');
+                      else if (kind === 'product') handleCreateAction('product');
                       else setQuickModal(kind);
                     }}
                     onOpenPersonalWorkspace={() => navigateTo('business', 'my_desk')}
@@ -2200,6 +2203,7 @@ export default function App() {
                         onQuickAction={(kind) => {
                           if (kind === 'scan') fileInputRef.current?.click();
                           else if (kind === 'task') navigateTo('business', 'pods');
+                          else if (kind === 'product') handleCreateAction('product');
                           else setQuickModal(kind);
                         }}
                         onNavigatePillar={(pillar, subTarget) => {
