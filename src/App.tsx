@@ -65,6 +65,7 @@ import type {
   UserRole,
 } from './engine/types.ts';
 import { shellFeaturesFor } from './engine/trades.ts';
+import { AuthGate, type GateBusiness } from './components/AuthGate.tsx';
 import { ServicesView } from './components/catalogue/ServicesView.tsx';
 import type { WorkNotification } from './types/workCenter.ts';
 import { buildI18nValue, I18nContext } from './i18n/index.tsx';
@@ -278,11 +279,8 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceSnapshot | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [loginRequiredBiz, setLoginRequiredBiz] = useState<{ id: string; name: string } | null>(null);
-  const [loginPhone, setLoginPhone] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  // Set once the server says the password is temporary (428).
-  const [loginNewPassword, setLoginNewPassword] = useState<string | null>(null);
+  // The sign-in or registration screen: before the first session, and when switching to another business.
+  const [authGate, setAuthGate] = useState<{ businesses: GateBusiness[]; selectedId?: string } | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // Unified 5-Destination Navigation + Contextual Sub-Tabs
@@ -636,8 +634,30 @@ export default function App() {
     };
   }, [notifOpen, token, currentUser?.id, fetchUserNotifications]);
 
+  const openAuthGate = useCallback(
+    async (selectedId?: string) => {
+      const inSession = sessionRef.current !== null;
+      if (!inSession) setLoading(true);
+      setLoginError(null);
+      try {
+        const res = await fetch('/api/auth/businesses');
+        const data = await safeReadJson<{ businesses: GateBusiness[] }>(res, 'خطا در اتصال به سرور');
+        setAuthGate({ businesses: data.businesses, selectedId });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'خطا در اتصال';
+        // With a business already open, a failed switch leaves it as it is.
+        if (inSession) showToast(message);
+        else setLoginError(message);
+      } finally {
+        if (!inSession) setLoading(false);
+      }
+    },
+    [showToast]
+  );
+
+  /** Another role of a test-fixture business; the server refuses this for every real one. */
   const enterDemoSession = useCallback(
-    async (businessId = 'biz_bahar', role: UserRole = 'owner') => {
+    async (businessId: string, role: UserRole) => {
       setLoading(true);
       setLoginError(null);
       try {
@@ -646,13 +666,8 @@ export default function App() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ businessId, role }),
         });
-        if (res.status === 403) {
-          setLoginRequiredBiz({ id: businessId, name: businessId });
-          return;
-        }
         const data = await safeReadJson<{ token: string; user: UserAccount }>(res, 'ورود ناموفق');
         applySession(data.token, data.user);
-        setLoginRequiredBiz(null);
         await fetchWorkspace(data.token);
       } catch (err) {
         const message = err instanceof Error ? err.message : 'خطا در اتصال';
@@ -682,9 +697,9 @@ export default function App() {
 
   useEffect(() => {
     if (shareToken) return;
-    // A colleague opens their own business with ?business=<id>; a locked business answers with the login form.
-    enterDemoSession(new URLSearchParams(window.location.search).get('business') || 'biz_bahar', 'owner');
-  }, [enterDemoSession, shareToken]);
+    // A colleague opens their own business with ?business=<id>.
+    void openAuthGate(new URLSearchParams(window.location.search).get('business') ?? undefined);
+  }, [openAuthGate, shareToken]);
 
   useEffect(() => {
     if (!token) return;
@@ -1439,77 +1454,40 @@ export default function App() {
     );
   }
 
-  // Password login gate
-  if (loginRequiredBiz) {
+  if (authGate) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-[var(--bg-canvas)]">
-        <div className="soft-card w-full max-w-md p-6 space-y-4">
-          <h1 className="text-xl font-bold">{i18n.t('ورود به', 'Sign in to')} {loginRequiredBiz.name}</h1>
-          {loginError && <div className="text-xs text-[var(--status-danger)]">{loginError}</div>}
-          <input
-            type="text"
-            value={loginPhone}
-            onChange={(e) => setLoginPhone(e.target.value)}
-            placeholder={i18n.t('شماره موبایل یا ایمیل', 'Phone or email')}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-          />
-          <input
-            type="password"
-            value={loginPassword}
-            onChange={(e) => setLoginPassword(e.target.value)}
-            placeholder={i18n.t('رمز عبور', 'Password')}
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-          />
-          {loginNewPassword !== null && (
-            <input
-              type="password"
-              autoComplete="new-password"
-              value={loginNewPassword}
-              onChange={(e) => setLoginNewPassword(e.target.value)}
-              placeholder={i18n.t('رمز تازه خودتان (حداقل ۶ کاراکتر)', 'Your own new password (6+ characters)')}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-            />
-          )}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={async () => {
-                setLoginError(null);
-                try {
-                  const res = await fetch('/api/auth/login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      businessId: loginRequiredBiz.id,
-                      phoneOrEmail: loginPhone,
-                      password: loginPassword,
-                      newPassword: loginNewPassword || undefined,
-                    }),
-                  });
-                  if (res.status === 428) setLoginNewPassword((v) => v ?? '');
-                  const d = await safeReadJson<{ token: string; user: UserAccount }>(res, 'ورود ناموفق');
-                  applySession(d.token, d.user);
-                  setLoginNewPassword(null);
-                  setLoginRequiredBiz(null);
-                  await fetchWorkspace(d.token);
-                } catch (err) {
-                  setLoginError(err instanceof Error ? err.message : 'ورود ناموفق');
+      <I18nContext.Provider value={i18n}>
+        <AuthGate
+          key={authGate.selectedId ?? ''}
+          businesses={authGate.businesses}
+          selectedId={authGate.selectedId}
+          onBack={
+            workspace && token
+              ? {
+                  label: `${i18n.t('بازگشت به', 'Back to')} ${workspace.business.name}`,
+                  run: () => setAuthGate(null),
                 }
-              }}
-              className="flex-1 min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer"
-            >
-              {i18n.t('ورود', 'Sign In')}
-            </button>
-            <button
-              type="button"
-              onClick={() => enterDemoSession('biz_bahar', 'owner')}
-              className="min-h-[44px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-xs font-medium cursor-pointer"
-            >
-              {i18n.t('بازگشت به نمونه', 'Back to Demo')}
-            </button>
-          </div>
-        </div>
-      </div>
+              : undefined
+          }
+          onSignedIn={async (nextToken, nextUser) => {
+            applySession(nextToken, nextUser);
+            // From here on the session belongs to this business, so another one's data must not stay on screen.
+            setWorkspace((current) => (current?.business.id === nextUser.businessId ? current : null));
+            try {
+              await fetchWorkspace(nextToken);
+            } catch (err) {
+              const cached = loadWorkspaceCache<WorkspaceSnapshot>({
+                businessId: nextUser.businessId,
+                userId: nextUser.id,
+              });
+              if (!cached) throw err;
+              setWorkspace(cached);
+              showToast(err instanceof Error ? err.message : 'خطا در اتصال');
+            }
+            setAuthGate(null);
+          }}
+        />
+      </I18nContext.Provider>
     );
   }
 
@@ -1524,11 +1502,7 @@ export default function App() {
           <p className="text-sm text-[var(--text-secondary)]">{loginError}</p>
           <button
             type="button"
-            onClick={() =>
-              currentUser
-                ? enterDemoSession(currentUser.businessId, currentUser.role)
-                : enterDemoSession('biz_bahar', 'owner')
-            }
+            onClick={() => void openAuthGate(currentUser?.businessId)}
             className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer"
           >
             {i18n.t('تلاش دوباره', 'Try again')}
@@ -1845,7 +1819,7 @@ export default function App() {
           businessName={workspace.business.name}
           businesses={workspace.businesses}
           activeBusinessId={workspace.business.id}
-          onSwitchBusiness={(bizId) => enterDemoSession(bizId, 'owner')}
+          onSwitchBusiness={(bizId) => void openAuthGate(bizId)}
           userName={currentUser.name}
           activeRoleId={effectiveRoleId}
           onSwitchRole={handleSwitchWorkspaceRole}

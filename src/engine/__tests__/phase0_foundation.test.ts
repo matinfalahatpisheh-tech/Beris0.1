@@ -152,9 +152,10 @@ describe('Phase 0 Foundation: Inventory Valuation, Ledger, Atomicity, Idempotenc
   });
 
   it('never seeds demo fixtures or authenticates demo tenants in production', () => {
-    expect(shouldSeedDemoFixtures('development')).toBe(true);
-    expect(shouldSeedDemoFixtures('test')).toBe(true);
-    expect(shouldSeedDemoFixtures('production')).toBe(false);
+    expect(shouldSeedDemoFixtures({})).toBe(false);
+    expect(shouldSeedDemoFixtures({ NODE_ENV: 'development' })).toBe(false);
+    expect(shouldSeedDemoFixtures({ NODE_ENV: 'test', BERIS_DEMO_FIXTURES: '1' })).toBe(true);
+    expect(shouldSeedDemoFixtures({ NODE_ENV: 'production', BERIS_DEMO_FIXTURES: '1' })).toBe(false);
 
     expect(
       isPasswordLoginAllowedForBusiness({ isProduction: false, demoUnlocked: 1 })

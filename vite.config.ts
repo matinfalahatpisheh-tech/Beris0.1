@@ -43,6 +43,8 @@ export default defineConfig(() => {
     test: {
       // HTTP-security suites seed a shared SQLite database; serialize files to avoid lock races.
       fileParallelism: false,
+      // The app starts with an empty database; the suites that work on the demo businesses need them seeded.
+      env: { BERIS_DEMO_FIXTURES: '1' },
     },
     build: {
       rolldownOptions: {

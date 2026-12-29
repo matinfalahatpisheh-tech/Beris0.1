@@ -28,7 +28,6 @@ import type {
   CheckRecord,
   CheckStatus,
   ExpenseRecord,
-  InventoryValuationMethod,
   OcrReviewItem,
   UserRole,
 } from './src/engine/types.ts';
@@ -73,6 +72,7 @@ import {
 import { assertActorAmountLimit, resolveActorAuth } from './server/services/actorAuthorization.ts';
 import { requirePermission, requireRole } from './server/services/authorizationService.ts';
 import { sodAudit } from './server/services/actorAuthorization.ts';
+import { registerBusinessTx } from './server/services/businessRegistrationService.ts';
 import { completeFirstSignInTx, normalizeLoginName } from './server/services/userManagementService.ts';
 import { assertCanEditParty, canSetPartyTerms } from './server/services/partyAccess.ts';
 import { getUserScopedWorkspaceSnapshot } from './server/services/workspaceScopeService.ts';
@@ -191,7 +191,7 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, unit: 'RIAL' });
 });
 
-// Public list of businesses for login/demo switcher (no sensitive data)
+// Public list of businesses for the sign-in screen (no sensitive data)
 app.get('/api/auth/businesses', (_req, res) => {
   const list = listAllBusinesses().map((b) => ({
     id: b.id,
@@ -202,7 +202,7 @@ app.get('/api/auth/businesses', (_req, res) => {
   res.json({ businesses: list });
 });
 
-// Demo-mode instant entry (blocked in production and only works if business.demo_unlocked === 1)
+// Demo-mode instant entry for the test fixtures (blocked in production and only works if business.demo_unlocked === 1)
 app.post('/api/auth/demo-enter', authLimiter, (req, res) => {
   if (isProductionRuntime()) {
     res.status(403).json({
@@ -373,58 +373,12 @@ app.post('/api/auth/register-business', authLimiter, (req, res) => {
     return;
   }
 
-  const nowIso = new Date().toISOString();
-  const bizId = `biz_${Date.now()}`;
-  const userId = `usr_${Date.now()}`;
-  const settings = {
-    enableMoadianPrep: false,
-    defaultTaxRateBps: 0,
-    lockedUntilIso: null,
-    currencyDisplay: 'toman',
-    inventoryValuationMethod: 'weighted_avg' as InventoryValuationMethod,
-  };
-
-  runInTransaction(db, () => {
-    db.prepare(
-      `INSERT INTO businesses (id, name, trade_segment, owner_name, settings_json, demo_unlocked, created_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?)`
-    ).run(
-      bizId,
-      String(businessName).trim(),
-      String(tradeSegment || 'کسب‌وکار کوچک').trim(),
-      String(ownerName).trim(),
-      JSON.stringify(settings),
-      nowIso
-    );
-
-    db.prepare(
-      `INSERT INTO users (id, business_id, name, phone_or_email, password_hash, role, created_at)
-       VALUES (?, ?, ?, ?, ?, 'owner', ?)`
-    ).run(userId, bizId, String(ownerName).trim(), String(phoneOrEmail).trim(), hashPassword(String(password)), nowIso);
-
-    insertAuditLogRow(db, {
-      businessId: bizId,
-      userId,
-      userName: String(ownerName).trim(),
-      userRole: 'owner',
-      action: 'ایجاد کسب‌وکار جدید',
-      targetType: 'business',
-      targetId: bizId,
-      summary: `کسب‌وکار «${String(businessName).trim()}» ایجاد شد`,
-    });
-
-    ensureDefaultPoliciesAndPods(db, bizId);
-  });
+  const owner = registerBusinessTx(db, { businessName, tradeSegment, ownerName, phoneOrEmail, password });
 
   const ctx = getRequestContext();
   const { token } = createPersistedSessionToken(
     db,
-    {
-      userId,
-      businessId: bizId,
-      role: 'owner',
-      name: String(ownerName).trim(),
-    },
+    { userId: owner.userId, businessId: owner.businessId, role: owner.role, name: owner.name },
     {
       deviceLabel: req.header('user-agent'),
       ipAddress: ctx?.ipAddress || req.ip,
@@ -434,11 +388,11 @@ app.post('/api/auth/register-business', authLimiter, (req, res) => {
   res.json({
     token,
     user: {
-      id: userId,
-      businessId: bizId,
-      name: String(ownerName).trim(),
-      phoneOrEmail: String(phoneOrEmail).trim(),
-      role: 'owner' as UserRole,
+      id: owner.userId,
+      businessId: owner.businessId,
+      name: owner.name,
+      phoneOrEmail: owner.phoneOrEmail,
+      role: owner.role,
     },
   });
 });
@@ -2873,7 +2827,7 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
   // Only this computer can reach the server when HOST is 127.0.0.1; the default accepts the whole network.
   const HOST = process.env.HOST || '0.0.0.0';
-  // The Windows test build serves the built client without being a production deployment (the demo stays open).
+  // The Windows test build serves the built client without being a production deployment.
   const serveBuiltClient = process.env.NODE_ENV === 'production' || process.env.BERIS_SERVE_BUILT_CLIENT === '1';
   const httpServer = http.createServer(app);
 
