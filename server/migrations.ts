@@ -1825,6 +1825,19 @@ const MIGRATIONS: Migration[] = [
       db.exec("ALTER TABLE products ADD COLUMN kind TEXT NOT NULL DEFAULT 'goods'");
     },
   },
+  {
+    id: 43,
+    name: '043_stock_by_product_indexes',
+    run: (db) => {
+      // Asked once per line of every posted document: the stock and the open cost layers of one product.
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_inventory_movements_biz_product
+          ON inventory_movements(business_id, product_id, warehouse_id, qty_delta);
+        CREATE INDEX IF NOT EXISTS idx_svl_biz_open
+          ON stock_valuation_layers(business_id, product_id, acquired_date_iso, created_at, id) WHERE remaining_qty > 0;
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {
