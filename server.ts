@@ -2871,10 +2871,13 @@ app.use(apiNotFoundHandler);
 
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
-  const isProd = process.env.NODE_ENV === 'production';
+  // Only this computer can reach the server when HOST is 127.0.0.1; the default accepts the whole network.
+  const HOST = process.env.HOST || '0.0.0.0';
+  // The Windows test build serves the built client without being a production deployment (the demo stays open).
+  const serveBuiltClient = process.env.NODE_ENV === 'production' || process.env.BERIS_SERVE_BUILT_CLIENT === '1';
   const httpServer = http.createServer(app);
 
-  if (!isProd) {
+  if (!serveBuiltClient) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
@@ -2913,8 +2916,8 @@ async function startServer() {
 
   app.use(apiErrorHandler);
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server running on http://0.0.0.0:${PORT}`);
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`Server running on http://${HOST}:${PORT}`);
   });
 }
 
