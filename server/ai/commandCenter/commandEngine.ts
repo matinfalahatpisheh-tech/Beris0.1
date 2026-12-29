@@ -1,3 +1,5 @@
+import type { AiMode } from '../config.ts';
+import type { LocalAi } from '../sources.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { addDaysIso, jalaliDateLabel, todayIsoDate } from '../../../src/engine/jalali.ts';
 import { formatToman } from '../../../src/engine/money.ts';
@@ -159,7 +161,8 @@ export async function planAiCommand(
   input: {
     commandText: string;
     uiContext?: ActiveUiContext;
-    providerMode?: 'gemini' | 'local';
+    providerMode?: AiMode;
+    ai?: LocalAi | null;
   }
 ): Promise<CommandCenterPlanResponse> {
   const startedAt = Date.now();
@@ -170,7 +173,7 @@ export async function planAiCommand(
 
   const registry = new ToolRegistry(database);
   const { ctx, policy } = resolveBusinessContext(database, actor, input.uiContext, { commandText: rawText });
-  const parsed = await parseCommandIntent(rawText, ctx, { providerMode: input.providerMode });
+  const parsed = await parseCommandIntent(rawText, ctx, { providerMode: input.providerMode, ai: input.ai });
   const { intent, providerMode, modelId, fallbackUsed } = parsed;
   const warnings: string[] = [];
 

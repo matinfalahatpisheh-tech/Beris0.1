@@ -1825,6 +1825,14 @@ const MIGRATIONS: Migration[] = [
       db.exec("ALTER TABLE products ADD COLUMN kind TEXT NOT NULL DEFAULT 'goods'");
     },
   },
+  {
+    id: 43,
+    name: '043_drop_personal_ai_keys',
+    run: (db) => {
+      // People no longer connect their own AI accounts, so the keys they saved are not kept.
+      db.exec('DROP TABLE IF EXISTS user_ai_credentials');
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {

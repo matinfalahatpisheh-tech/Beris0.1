@@ -115,7 +115,7 @@ export interface ParsedCommandIntent {
   clarifyingQuestion?: string;
   injectionDetected: boolean;
   injectionReason?: string;
-  parserSource: 'deterministic_persian' | 'gemini_with_deterministic_validation';
+  parserSource: 'deterministic_persian' | 'model_with_deterministic_validation';
   modelId?: string;
 }
 

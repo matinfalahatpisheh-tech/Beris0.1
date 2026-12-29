@@ -1,95 +1,30 @@
-import { GoogleGenAI } from '@google/genai';
-
-// Default models verified live against @google/genai 3.9.0 Interactions API:
-// - gemini-3.5-flash-lite: ~600-800ms ultra-fast intent parsing & routing
-// - gemini-helium: reliable multimodal OCR, PDF extraction, reasoning & tool-calling agent
-// (Avoid defaulting to gemini-4-hydrogen when it experiences 503 capacity spikes.)
-export const AI_MODELS = {
-  instant: process.env.GEMINI_INSTANT_MODEL?.trim() || 'gemini-3.5-flash-lite',
-  fastMultimodal: process.env.GEMINI_FAST_MODEL?.trim() || 'gemini-helium',
-  agent: process.env.GEMINI_AGENT_MODEL?.trim() || 'gemini-helium',
-  transcribe: process.env.GEMINI_TRANSCRIBE_MODEL?.trim() || 'gemini-3.5-transcribe',
-  tts: process.env.GEMINI_TTS_MODEL?.trim() || 'gemini-3.8-flash-lite-tts',
-} as const;
-
 export interface AiRuntimeStatus {
+  /** `online`: a model answered. `local`: the built-in Persian rules did. */
   mode: 'online' | 'local';
   model: string;
   attemptedModel?: string;
   fallbackUsed: boolean;
   reason?: string;
-  /** What answered: the person's own account, the business's own model, or the server's shared service. */
-  source?: 'user' | 'server_local' | 'server';
+  source?: 'server_local';
 }
 
-interface RuntimeTelemetryState {
-  status: AiRuntimeStatus;
-  cooldownUntilMs: number;
-}
+export const RULES_MODEL_ID = 'local-persian-rules';
 
-let runtimeTelemetry: RuntimeTelemetryState | null = null;
+/** `local` here means the built-in rules, the choice a person makes in Settings to leave the model out. */
+export type AiMode = 'beris' | 'local';
 
-export function getConfiguredGeminiApiKey(): string | null {
-  const key = process.env.GEMINI_API_KEY?.trim();
-  if (!key || key === 'MY_GEMINI_API_KEY') {
-    return null;
-  }
-  return key;
-}
-
-export function isGeminiConfigured(): boolean {
-  return getConfiguredGeminiApiKey() !== null;
-}
-
-const geminiClientCache = new Map<string, GoogleGenAI>();
-
-/** Returns one shared client per API key instead of constructing a new SDK client on every call. */
-export function createGeminiClient(apiKey?: string): GoogleGenAI {
-  const resolvedKey = apiKey ?? getConfiguredGeminiApiKey() ?? '';
-  const cached = geminiClientCache.get(resolvedKey);
-  if (cached) return cached;
-  const client = new GoogleGenAI({
-    apiKey: resolvedKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-  // Keys are rarely rotated; keep the cache from growing if they are.
-  if (geminiClientCache.size >= 4) geminiClientCache.clear();
-  geminiClientCache.set(resolvedKey, client);
-  return client;
-}
-
-/** True for errors where trying a second model cannot help (bad key, permissions, quota). */
-export function isNonRetryableAiError(err: unknown): boolean {
-  const raw = err instanceof Error ? err.message : String(err ?? '');
-  const status = (err as { status?: unknown } | null)?.status;
-  if (status === 401 || status === 403 || status === 429) return true;
-  return (
-    /\b(401|403|429)\b/.test(raw) ||
-    /rate\s*limit|quota|resource_exhausted|unauthorized|api[_\s]?key|permission/i.test(raw)
-  );
-}
-
-// Audio transcription (gemini-3.5-transcribe) and TTS (gemini-3.8-flash-lite-tts)
-// require apiVersion: 'v1beta' on @google/genai >= 3.0.0.
-export function createGeminiAudioClient(apiKey?: string): GoogleGenAI {
-  const resolvedKey = apiKey ?? getConfiguredGeminiApiKey() ?? '';
-  return new GoogleGenAI({
-    apiKey: resolvedKey,
-    apiVersion: 'v1beta',
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+export function rulesStatus(options: { chosen?: boolean; reason?: string; attemptedModel?: string } = {}): AiRuntimeStatus {
+  return {
+    mode: 'local',
+    model: RULES_MODEL_ID,
+    fallbackUsed: !options.chosen,
+    reason: options.reason ?? (options.chosen ? 'قواعد داخلی انتخاب شده است.' : 'هوش مصنوعی بریس وصل نیست.'),
+    ...(options.attemptedModel ? { attemptedModel: options.attemptedModel } : {}),
+  };
 }
 
 /**
- * Safely parses JSON returned by Gemini models even when wrapped in markdown
+ * Safely parses JSON returned by a model even when wrapped in markdown
  * code fences (```json ... ```) or accompanied by brief prose.
  */
 export function safeParseAiJson<T>(rawText: string | undefined | null, fallback?: T): T {
@@ -130,130 +65,3 @@ export function safeParseAiJson<T>(rawText: string | undefined | null, fallback?
   }
 }
 
-export async function runWithAiTimeout<T>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  label = 'AI_TIMEOUT'
-): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(label)), timeoutMs);
-  });
-  try {
-    return await Promise.race([promise, timeoutPromise]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-
-export function formatGeminiErrorSummary(err: unknown, modelId: string): {
-  persianReason: string;
-  isRateLimit: boolean;
-} {
-  const raw = err instanceof Error ? err.message : String(err ?? '');
-  if (raw.includes('429') || /rate\s*limit|quota|resource_exhausted/i.test(raw)) {
-    return {
-      isRateLimit: true,
-      persianReason: `سقف مصرف رایگان مدل ${modelId} موقتاً پر شده است (بازگشت خودکار به موتور محلی)`,
-    };
-  }
-  if (raw.includes('401') || raw.includes('403') || /api[_\s]?key|permission|unauthorized/i.test(raw)) {
-    return {
-      isRateLimit: false,
-      persianReason: `کلید یا دسترسی مدل ${modelId} معتبر نیست (بازگشت به موتور محلی)`,
-    };
-  }
-  if (raw.includes('404') || /not\s*found|unsupported/i.test(raw)) {
-    return {
-      isRateLimit: false,
-      persianReason: `مدل ${modelId} در این حساب در دسترس نیست (بازگشت به موتور محلی)`,
-    };
-  }
-  if (raw.includes('TIMEOUT') || raw.includes('503') || /high demand|unavailable/i.test(raw)) {
-    return {
-      isRateLimit: false,
-      persianReason: `سرویس ${modelId} موقتاً شلوغ یا کند بود (بازگشت خودکار به مسیر پشتیبان)`,
-    };
-  }
-  return {
-    isRateLimit: false,
-    persianReason: `خطای موقت سرویس آنلاین ${modelId} (بازگشت به موتور محلی)`,
-  };
-}
-
-export function recordAiOnlineSuccess(modelId: string): AiRuntimeStatus {
-  const status: AiRuntimeStatus = {
-    mode: 'online',
-    model: modelId,
-    fallbackUsed: false,
-  };
-  runtimeTelemetry = {
-    status,
-    cooldownUntilMs: 0,
-  };
-  return status;
-}
-
-export function recordAiFallback(
-  attemptedModel: string,
-  err: unknown,
-  cooldownMs = 45_000
-): AiRuntimeStatus {
-  const { persianReason, isRateLimit } = formatGeminiErrorSummary(err, attemptedModel);
-  const status: AiRuntimeStatus = {
-    mode: 'local',
-    model: 'local-persian-rules',
-    attemptedModel,
-    fallbackUsed: true,
-    reason: persianReason,
-  };
-  runtimeTelemetry = {
-    status,
-    cooldownUntilMs: isRateLimit ? Date.now() + cooldownMs : Date.now() + 8_000,
-  };
-  return status;
-}
-
-export function getActiveFallbackCooldown(): AiRuntimeStatus | null {
-  if (!runtimeTelemetry) return null;
-  if (Date.now() < runtimeTelemetry.cooldownUntilMs && runtimeTelemetry.status.fallbackUsed) {
-    return runtimeTelemetry.status;
-  }
-  return null;
-}
-
-export function clearAiRuntimeCooldown(): void {
-  runtimeTelemetry = null;
-}
-
-export function getDefaultAiStatus(preferredMode?: 'gemini' | 'local'): AiRuntimeStatus {
-  const envMode = (preferredMode ?? process.env.AI_PROVIDER ?? 'gemini').toLowerCase();
-  if (envMode === 'local') {
-    return {
-      mode: 'local',
-      model: 'local-persian-rules',
-      fallbackUsed: false,
-      reason: 'انتخاب کاربر (حالت محلی)',
-    };
-  }
-  if (!isGeminiConfigured()) {
-    return {
-      mode: 'local',
-      model: 'local-persian-rules',
-      fallbackUsed: true,
-      reason: 'کلید Gemini تنظیم نشده است',
-    };
-  }
-  const activeFallback = getActiveFallbackCooldown();
-  if (activeFallback) {
-    return activeFallback;
-  }
-  if (runtimeTelemetry && Date.now() - Math.max(0, runtimeTelemetry.cooldownUntilMs) < 300_000) {
-    return runtimeTelemetry.status;
-  }
-  return {
-    mode: 'online',
-    model: AI_MODELS.fastMultimodal,
-    fallbackUsed: false,
-  };
-}

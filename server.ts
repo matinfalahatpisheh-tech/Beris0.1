@@ -32,22 +32,11 @@ import type {
   OcrReviewItem,
   UserRole,
 } from './src/engine/types.ts';
-import {
-  AI_MODELS,
-  clearAiRuntimeCooldown,
-  getActiveFallbackCooldown,
-  getDefaultAiStatus,
-  isGeminiConfigured,
-  recordAiFallback,
-  recordAiOnlineSuccess,
-} from './server/ai/config.ts';
-import {
-  type AiProvider,
-  computeDueIsoFromDays,
-  getActiveAiProvider,
-} from './server/ai/provider.ts';
-import { aiSourcesFor, canHear, runAiTaskForOwner, tryAiSources, transcribeForOwner } from './server/ai/sources.ts';
-import { registerAiAccountRoutes } from './server/routes/aiAccount.ts';
+import { rulesStatus } from './server/ai/config.ts';
+import { discoverLocalAi } from './server/ai/localModels.ts';
+import { computeDueIsoFromDays } from './server/ai/provider.ts';
+import { describeAiFailure, localAiFor, modelStatus, NO_MODEL_FA, noteAiFailure, readWithAi, runAiTask } from './server/ai/sources.ts';
+import { registerLocalAiRoutes } from './server/routes/localAi.ts';
 import { runBusinessAgent } from './server/ai/agent.ts';
 import {
   type AuthenticatedRequest,
@@ -1710,21 +1699,20 @@ app.post(
   }
 );
 
-// Current AI Runtime Status (explicit online vs local fallback telemetry)
-app.get('/api/ai/status', requireAuth, (req: AuthenticatedRequest, res) => {
-  if (req.query.refresh === '1') {
-    clearAiRuntimeCooldown();
-  }
-  const modeParam = req.query.providerMode === 'local' ? 'local' : undefined;
-  const s = req.session!;
-  const [personal] = modeParam === 'local' ? [] : aiSourcesFor(db, { businessId: s.businessId, userId: s.userId });
-  if (personal) {
-    res.json({
-      aiStatus: { mode: 'online', model: `${personal.label} · ${personal.model}`, fallbackUsed: false, source: personal.kind },
-    });
+// What answers right now: the business's own model or the built-in rules.
+app.get('/api/ai/status', requireAuth, async (req: AuthenticatedRequest, res) => {
+  if (req.query.providerMode === 'local') {
+    res.json({ aiStatus: rulesStatus({ chosen: true }) });
     return;
   }
-  res.json({ aiStatus: getDefaultAiStatus(modeParam) });
+  try {
+    if (req.query.refresh === '1') await discoverLocalAi({ force: true });
+    const ai = await localAiFor(db, req.session!.businessId);
+    res.json({ aiStatus: ai?.has.chat ? modelStatus(ai) : rulesStatus() });
+  } catch (err) {
+    noteAiFailure(err);
+    res.json({ aiStatus: rulesStatus() });
+  }
 });
 
 // AI Command Parser (never computes numbers; understands full scoped business context!)
@@ -1831,16 +1819,15 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
   }
 
   try {
-    const preferred = providerMode === 'local' ? 'local' : 'gemini';
-    const { result: parsed, aiStatus } = await runAiTaskForOwner(
-      preferred,
+    const { result: parsed, aiStatus } = await runAiTask(
+      providerMode === 'local' ? 'local' : undefined,
       (provider) =>
       provider.parseCommand(String(text), {
         parties: scopedParties,
         products: scopedProducts,
         businessSummary,
       }),
-      aiSourcesFor(db, { businessId: s.businessId, userId: s.userId })
+      await localAiFor(db, s.businessId)
     );
 
     // If AI returned a sale or purchase draft with valid party and lines, run deterministic engine for ALL numbers!
@@ -1890,7 +1877,7 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
   }
 });
 
-// AI Voice -> Transcribe (Gemini 3.5 Transcribe) -> Structured Draft Preview (deterministic numbers only)
+// AI Voice -> Transcribe (local speech model) -> Structured Draft Preview (deterministic numbers only)
 app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { audioDataUrl, transcript: providedTranscript, providerMode, lang } = req.body ?? {};
@@ -1921,30 +1908,22 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
       return;
     }
 
-    if (providerMode === 'local' || (!isGeminiConfigured() && !aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }).some(canHear))) {
-      res.status(503).json({
-        error: 'تبدیل گفتار سرور نیازمند اتصال آنلاین هوش مصنوعی است؛ می‌توانید از تشخیص گفتار مرورگر یا تایپ دستور استفاده کنید.',
-        aiStatus: getDefaultAiStatus('local'),
-      });
-      return;
-    }
-
     try {
-      transcript = await transcribeForOwner(base64Data, mimeType, cleanLang, aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('صدایی در فایل ارسالی تشخیص داده نشد')) {
-        res.status(400).json({ error: msg });
+      const ai = await localAiFor(db, s.businessId);
+      if (!ai?.transport.transcribe) {
+        res.status(503).json({
+          error: 'مدل تبدیل گفتار روی این رایانه نصب نیست؛ دستور را تایپ کنید. راه نصب آن در تنظیمات، بخش هوش مصنوعی، آمده است.',
+        });
         return;
       }
-      // Only a failure of the shared service starts its cool-down.
-      const aiStatus = isGeminiConfigured()
-        ? recordAiFallback(AI_MODELS.transcribe, err, 30_000)
-        : getDefaultAiStatus('local');
-      res.status(503).json({
-        error: aiStatus.reason || 'تبدیل صدا موقتاً در دسترس نیست. لطفاً دستور را تایپ کنید.',
-        aiStatus,
-      });
+      transcript = await ai.transport.transcribe(base64Data, mimeType, cleanLang);
+    } catch (err) {
+      noteAiFailure(err);
+      res.status(503).json({ error: `${describeAiFailure(err)} لطفاً دستور را تایپ کنید.` });
+      return;
+    }
+    if (!transcript) {
+      res.status(400).json({ error: 'صدایی در فایل ارسالی تشخیص داده نشد. نزدیک‌تر به میکروفون صحبت کنید.' });
       return;
     }
   }
@@ -1964,9 +1943,8 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
     .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number; sku?: string | null }>;
 
   try {
-    const preferred = providerMode === 'local' ? 'local' : 'gemini';
-    const { result: parsed, aiStatus } = await runAiTaskForOwner(
-      preferred,
+    const { result: parsed, aiStatus } = await runAiTask(
+      providerMode === 'local' ? 'local' : undefined,
       (provider) =>
       provider.parseCommand(transcript, {
         parties,
@@ -1977,7 +1955,7 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
           unitPriceRial: p.unit_price_rial,
         })),
       }),
-      aiSourcesFor(db, { businessId: s.businessId, userId: s.userId })
+      await localAiFor(db, s.businessId)
     );
 
     if (
@@ -2036,11 +2014,9 @@ app.post(
   async (req: AuthenticatedRequest, res) => {
     const session = req.session!;
     const { fileDataUrl, sourceName, providerMode } = req.body ?? {};
-    if (providerMode === 'local' || !isGeminiConfigured()) {
-      res.status(503).json({
-        error: 'تشخیص اسناد قدیمی به مدل چندرسانه‌ای آنلاین نیاز دارد. کلید Gemini سرور را تنظیم کنید.',
-        aiStatus: getDefaultAiStatus('local'),
-      });
+    const ai = providerMode === 'local' ? null : await localAiFor(db, session.businessId);
+    if (!ai) {
+      res.status(503).json({ error: NO_MODEL_FA, aiStatus: rulesStatus({ chosen: providerMode === 'local' }) });
       return;
     }
     if (typeof fileDataUrl !== 'string') {
@@ -2083,24 +2059,12 @@ app.post(
       typeof sourceName === 'string' && sourceName.trim().length > 0
         ? sourceName.replace(/[\\/\u0000-\u001f]/g, '_').trim().slice(0, 180)
         : 'historical-document';
-    const readDocument = (provider: AiProvider) => provider.analyzeHistoricalDocument(base64Data, mimeType, cleanSourceName);
-    const personal = await tryAiSources(
-      undefined,
-      aiSourcesFor(db, { businessId: session.businessId, userId: session.userId }),
-      readDocument
-    );
-    const cooldown = personal.answered ? null : getActiveFallbackCooldown();
-    if (cooldown) {
-      res.status(503).json({
-        error: `${cooldown.reason}. تحلیل سند آرشیوی فعلاً در دسترس نیست؛ فایل اصلی شما ذخیره نشده است.`,
-        aiStatus: cooldown,
-      });
-      return;
-    }
-
     try {
-      const analysis = personal.answered ? personal.result : await readDocument(getActiveAiProvider('gemini'));
-      const aiStatus = personal.answered ? personal.aiStatus : recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
+      const { result: analysis, aiStatus } = await readWithAi(
+        undefined,
+        (provider) => provider.analyzeHistoricalDocument(base64Data, mimeType, cleanSourceName),
+        ai
+      );
       const intakeId = `hdi_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const sourceHash = createHash('sha256').update(Buffer.from(base64Data, 'base64')).digest('hex');
       const createdAtIso = new Date().toISOString();
@@ -2136,11 +2100,7 @@ app.post(
 
       res.status(201).json({ intakeId, sourceName: cleanSourceName, createdAtIso, analysis, aiStatus });
     } catch (err) {
-      const aiStatus = recordAiFallback(AI_MODELS.fastMultimodal, err);
-      res.status(503).json({
-        error: err instanceof Error ? err.message : 'تحلیل سند آرشیوی ناموفق بود.',
-        aiStatus,
-      });
+      res.status(503).json({ error: err instanceof Error ? err.message : 'تحلیل سند آرشیوی ناموفق بود.', aiStatus: rulesStatus() });
     }
   }
 );
@@ -2203,14 +2163,6 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
       res.status(400).json({ error: 'حجم فایل PDF باید کمتر از ۶ مگابایت باشد.' });
       return;
     }
-    if (providerMode === 'local') {
-      res.status(503).json({
-        error:
-          'استخراج خودکار فایل PDF نیازمند سرویس آنلاین هوش مصنوعی (پیکربندی کلید API سرور) است و در حالت آفلاین انجام نمی‌شود.',
-        aiStatus: getDefaultAiStatus('local'),
-      });
-      return;
-    }
     mimeType = 'application/pdf';
     base64Data = cleanPdfBase64;
   } else {
@@ -2236,9 +2188,10 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
     .prepare('SELECT id, name, unit, unit_price_rial, sku FROM products WHERE business_id = ?')
     .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number; sku?: string | null }>;
 
-  let personalFailures: string[] = [];
   try {
-    const readInvoice = (provider: AiProvider) => provider.extractInvoiceFromImage(base64Data, mimeType, {
+    const { result: extracted, aiStatus } = await readWithAi(
+      providerMode === 'local' ? 'local' : undefined,
+      (provider) => provider.extractInvoiceFromImage(base64Data, mimeType, {
       parties,
       products: products.map((p) => ({
         id: p.id,
@@ -2246,21 +2199,9 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
         unit: p.unit,
         unitPriceRial: p.unit_price_rial,
       })),
-    });
-    const personal = await tryAiSources(providerMode === 'local' ? 'local' : undefined, aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }), readInvoice);
-    personalFailures = personal.failures;
-    const cooldown = personal.answered || providerMode === 'local' ? null : getActiveFallbackCooldown();
-    if (cooldown) {
-      res.status(503).json({
-        error: `${cooldown.reason}. تصویر در این حالت بدون هوش مصنوعی آنلاین قابل استخراج خودکار نیست؛ چند لحظه دیگر دوباره امتحان کنید یا فاکتور را دستی ثبت کنید.`,
-        aiStatus: cooldown,
-      });
-      return;
-    }
-    const extracted = personal.answered
-      ? personal.result
-      : await readInvoice(getActiveAiProvider(providerMode === 'local' ? 'local' : undefined));
-    const onlineStatus = personal.answered ? personal.aiStatus : recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
+      }),
+      await localAiFor(db, s.businessId)
+    );
 
     const expectedPartyType =
       extracted.invoiceType === 'purchase' || extracted.invoiceType === 'purchase_return'
@@ -2347,20 +2288,9 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
       summary: `استخراج تصویر «${reviewItem.title}» در صف تأیید قرار گرفت`,
     });
 
-    res.json({ reviewItem, aiStatus: onlineStatus });
+    res.json({ reviewItem, aiStatus });
   } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : '';
-    const aiStatus =
-      providerMode === 'local' || rawMsg.includes('آفلاین')
-        ? getDefaultAiStatus('local')
-        : recordAiFallback(AI_MODELS.fastMultimodal, err);
-    const friendly = rawMsg.includes('آفلاین')
-      ? rawMsg
-      : aiStatus.reason || 'سرویس آنلاین استخراج تصویر موقتاً در دسترس نیست. چند ثانیه دیگر دوباره امتحان کنید یا فاکتور را دستی ثبت کنید.';
-    res.status(503).json({
-      error: [personalFailures.join(' '), friendly].filter(Boolean).join(' '),
-      aiStatus,
-    });
+    res.status(503).json({ error: err instanceof Error ? err.message : 'خواندن تصویر انجام نشد.', aiStatus: rulesStatus({ chosen: providerMode === 'local' }) });
   }
 });
 
@@ -2395,9 +2325,10 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
     .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
     .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
 
-  let personalFailures: string[] = [];
   try {
-    const readCheck = (provider: AiProvider) => provider.extractCheckFromImage(base64Data, mimeType, {
+    const { result: extracted, aiStatus } = await readWithAi(
+      providerMode === 'local' ? 'local' : undefined,
+      (provider) => provider.extractCheckFromImage(base64Data, mimeType, {
       parties,
       products: products.map((p) => ({
         id: p.id,
@@ -2405,21 +2336,9 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
         unit: p.unit,
         unitPriceRial: p.unit_price_rial,
       })),
-    });
-    const personal = await tryAiSources(providerMode === 'local' ? 'local' : undefined, aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }), readCheck);
-    personalFailures = personal.failures;
-    const cooldown = personal.answered || providerMode === 'local' ? null : getActiveFallbackCooldown();
-    if (cooldown) {
-      res.status(503).json({
-        error: `${cooldown.reason}. لطفاً چند لحظه دیگر تلاش کنید یا مشخصات چک را دستی وارد کنید.`,
-        aiStatus: cooldown,
-      });
-      return;
-    }
-    const extracted = personal.answered
-      ? personal.result
-      : await readCheck(getActiveAiProvider(providerMode === 'local' ? 'local' : undefined));
-    const onlineStatus = personal.answered ? personal.aiStatus : recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
+      }),
+      await localAiFor(db, s.businessId)
+    );
 
     const matchedParty =
       parties.find((p) => persianMatch(p.name, extracted.partyName)) ??
@@ -2431,21 +2350,10 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
         ...extracted,
         partyId: matchedParty?.id ?? '',
       },
-      aiStatus: onlineStatus,
-    });
-  } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : '';
-    const aiStatus =
-      providerMode === 'local' || rawMsg.includes('آفلاین')
-        ? getDefaultAiStatus('local')
-        : recordAiFallback(AI_MODELS.fastMultimodal, err);
-    const friendly = rawMsg.includes('آفلاین')
-      ? rawMsg
-      : aiStatus.reason || 'خواندن آنلاین تصویر چک موقتاً در دسترس نیست. لطفاً چند لحظه دیگر تلاش کنید یا مشخصات چک را دستی وارد کنید.';
-    res.status(503).json({
-      error: [personalFailures.join(' '), friendly].filter(Boolean).join(' '),
       aiStatus,
     });
+  } catch (err) {
+    res.status(503).json({ error: err instanceof Error ? err.message : 'خواندن تصویر انجام نشد.', aiStatus: rulesStatus({ chosen: providerMode === 'local' }) });
   }
 });
 
@@ -2606,8 +2514,8 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       history,
       snapshot,
       session: { userId: s.userId, role: s.role, name: s.name },
-      providerMode: providerMode === 'local' ? 'local' : 'gemini',
-      aiSources: aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }),
+      providerMode: providerMode === 'local' ? 'local' : undefined,
+      ai: providerMode === 'local' ? null : await localAiFor(db, s.businessId),
       lang: lang === 'en' ? 'en' : snapshot.business.settings.language ?? 'fa',
       uiContext: {
         activeWorkspace: typeof rawUi.activeWorkspace === 'string' ? rawUi.activeWorkspace.slice(0, 60) : undefined,
@@ -2862,7 +2770,7 @@ registerMasterDataRoutes(app);
 registerOsCoreRoutes(app);
 registerWorkCenterRoutes(app);
 registerAiCommandCenterRoutes(app);
-registerAiAccountRoutes(app);
+registerLocalAiRoutes(app);
 registerExperienceOsRoutes(app);
 registerEnterpriseOpsRoutes(app);
 registerSearchRoutes(app);
@@ -2918,6 +2826,8 @@ async function startServer() {
 
   httpServer.listen(PORT, HOST, () => {
     console.log(`Server running on http://${HOST}:${PORT}`);
+    // Look for the model now, so the first question does not wait for the search.
+    void discoverLocalAi();
   });
 }
 

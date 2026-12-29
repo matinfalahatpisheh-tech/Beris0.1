@@ -35,6 +35,8 @@ export interface BusinessSettings {
   trade?: { id: string; withoutGoods: boolean };
   uiMode?: UiExperienceMode;
   inventoryValuationMethod?: InventoryValuationMethod;
+  /** The local models the owner chose, by server id and name; never an address. */
+  localAi?: Partial<Record<'chat' | 'vision' | 'hear' | 'speak', { server: string; model: string }>>;
 }
 
 export interface StockValuationLayer {

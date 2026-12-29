@@ -4,7 +4,7 @@ import { appendAuditLog, db } from '../db.ts';
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { requireRole } from '../services/authorizationService.ts';
 import { createRateLimiter } from '../middleware/security.ts';
-import { aiSourcesFor } from '../ai/sources.ts';
+import { localAiFor } from '../ai/sources.ts';
 import { analyzeWorkbookWithAi } from '../ai/workbookIntelligence.ts';
 
 const XLSX_DATA_URL_PREFIX = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,';
@@ -29,11 +29,7 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
     limiter,
     async (req: AuthenticatedRequest, res) => {
       const session = req.session!;
-      const { workbookDataUrl, sourceName, confirmExternalAnalysis } = req.body ?? {};
-      if (confirmExternalAnalysis !== true) {
-        res.status(400).json({ error: 'برای ارسال نمونه‌های ماسک‌شده ساختار فایل به سرویس هوش مصنوعی، تأیید صریح لازم است.' });
-        return;
-      }
+      const { workbookDataUrl, sourceName } = req.body ?? {};
       if (typeof workbookDataUrl !== 'string' || workbookDataUrl.length > 13_000_000) {
         res.status(413).json({ error: 'فایل Excel معتبر نیست یا از سقف حجم مجاز بیشتر است.' });
         return;
@@ -91,7 +87,7 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
         const analyzed = await analyzeWorkbookWithAi(
           buffer,
           cleanName,
-          aiSourcesFor(db, { businessId: session.businessId, userId: session.userId })
+          await localAiFor(db, session.businessId)
         );
         const analysisId = 'wba_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
         const createdAtIso = new Date().toISOString();
