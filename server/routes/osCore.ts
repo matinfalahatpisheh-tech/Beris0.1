@@ -2,6 +2,7 @@ import type { Express } from 'express';
 import { ROLE_WORKSPACE_CONFIGS, userRoleToRoleId } from '../../src/engine/policies.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
 import { db, loadUserPolicyRow } from '../db.ts';
+import { requireAnyPermission, requirePermission } from '../services/authorizationService.ts';
 import { HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import {
   addPodPinnedNoteTx,
@@ -207,7 +208,7 @@ export function registerOsCoreRoutes(app: Express): void {
   app.post(
     '/api/hr/payroll-runs',
     requireAuth,
-    requireRole(['owner', 'accountant']),
+    requirePermission('hr.payroll.prepare'),
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
       const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
@@ -238,7 +239,7 @@ export function registerOsCoreRoutes(app: Express): void {
   app.post(
     '/api/hr/payroll-runs/:id/transition',
     requireAuth,
-    requireRole(['owner', 'accountant']),
+    requireAnyPermission(['hr.payroll.prepare', 'finance.payroll.approve']),
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
       const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);

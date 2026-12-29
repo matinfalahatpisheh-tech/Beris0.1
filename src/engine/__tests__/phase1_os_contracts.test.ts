@@ -327,9 +327,11 @@ describe('Phase 1 OS Contracts: Policies, ShiftWindow, OCR Lock, WorkPods & Payr
 
     // Server PayrollRun lifecycle with V2.0 maker-checker & full double-entry journal
     const ownerActor = { userId: 'usr_owner', businessId: 'biz_test', name: 'مدیر تست', role: 'owner' as const };
-    const { payrollRun } = createPayrollRunTx(db, accActor, { periodJalali: '۱۴۰۵/۱۰' });
+    const { payrollRun } = createPayrollRunTx(db, ownerActor, { periodJalali: '۱۴۰۵/۱۰' });
     expect(payrollRun.status).toBe('draft');
     transitionPayrollRunTx(db, accActor, { runId: payrollRun.id, nextStatus: 'accountant_review' });
+    // Lists prepared by an accountant before payroll preparation moved to HR still exist
+    db.prepare('UPDATE payroll_runs SET created_by = ? WHERE id = ?').run(accActor.userId, payrollRun.id);
     // Maker-checker: preparer accountant cannot self-approve their own payroll run
     expect(() =>
       transitionPayrollRunTx(db, accActor, { runId: payrollRun.id, nextStatus: 'approved' })

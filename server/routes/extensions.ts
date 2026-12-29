@@ -42,6 +42,7 @@ import {
 import { isGeminiConfigured } from '../ai/config.ts';
 import { synthesizeBriefAudio } from '../ai/provider.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
+import { requirePermission } from '../services/authorizationService.ts';
 import { appendAuditLog, db, getBusinessById, insertAuditLogRow } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
 import { repairPlaceholderWarehousePolicies } from '../policyRepair.ts';
@@ -1488,7 +1489,7 @@ export function registerExtensionRoutes(app: Express): void {
   app.post(
     '/api/hr/employees',
     requireAuth,
-    requireRole(['owner', 'accountant']),
+    requirePermission('hr.employee.manage'),
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
       const { fullName, roleTitle = 'کارمند', phone = '', baseSalaryRial, advancesRial = 0, hireDateIso = todayIsoDate() } =

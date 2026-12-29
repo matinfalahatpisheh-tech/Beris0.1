@@ -21,7 +21,7 @@ import {
   deriveDefaultHandoffStateFromStage,
   deriveStageFromHandoffState,
   evaluateActionPolicy,
-  hasPayrollAccess,
+
   isWithinShiftWindow,
   roleIdToUserRole,
   userRoleToRoleId,
@@ -35,7 +35,7 @@ import type {
 } from '../../src/engine/types.ts';
 import { revokeAllUserSessions } from '../auth.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
-import { enforceSegregationOfDuties, resolveActorAuth, sodAudit } from './actorAuthorization.ts';
+import { assertActorPermission, enforceSegregationOfDuties, sodAudit } from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -854,11 +854,7 @@ export function createPayrollRunTx(
   }
 ): { payrollRun: PayrollRun } {
   return runInTransaction(db, () => {
-    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-    const actorRoleId = actorPolicy?.role ?? userRoleToRoleId(actor.role);
-    if (!hasPayrollAccess(actorRoleId, actorPolicy)) {
-      throw new HttpServiceError(403, 'دسترسی به ایجاد لیست حقوق و دستمزد مجاز نیست.');
-    }
+    assertActorPermission(db, actor, 'hr.payroll.prepare', {}, 'دسترسی به ایجاد لیست حقوق و دستمزد مجاز نیست.');
 
     const periodJalali = String(params.periodJalali || '').trim();
     if (periodJalali.length < 4) {
@@ -973,20 +969,25 @@ export function transitionPayrollRunTx(
       );
     }
 
-    const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
-    const actorRoleId = actorPolicy?.role ?? userRoleToRoleId(actor.role);
-    if (!hasPayrollAccess(actorRoleId, actorPolicy)) {
-      throw new HttpServiceError(403, 'دسترسی به عملیات حقوق و دستمزد مجاز نیست.');
-    }
-
-    if ((params.nextStatus === 'approved' || params.nextStatus === 'posted') && actor.role !== 'owner' && actor.role !== 'accountant') {
-      throw new HttpServiceError(403, 'تأیید و ثبت حسابداری حقوق فقط برای مدیر یا حسابدار مجاز است.');
-    }
+    const preparing = params.nextStatus === 'draft' || params.nextStatus === 'accountant_review';
+    const auth = assertActorPermission(
+      db,
+      actor,
+      preparing
+        ? ['hr.payroll.prepare', 'finance.payroll.approve']
+        : params.nextStatus === 'posted'
+          ? 'finance.payroll.post'
+          : 'finance.payroll.approve',
+      {},
+      preparing
+        ? 'دسترسی به عملیات حقوق و دستمزد مجاز نیست.'
+        : 'تأیید، پرداخت و ثبت حسابداری حقوق فقط برای مدیر یا حسابدارِ دارای دسترسی حقوق مجاز است.'
+    );
 
     // Maker-checker control via canonical Segregation of Duties engine
     const sodException =
       params.nextStatus === 'approved'
-        ? enforceSegregationOfDuties(db, actor, resolveActorAuth(db, actor), {
+        ? enforceSegregationOfDuties(db, actor, auth, {
             action: 'payroll.approve',
             creatorUserId: row.created_by,
           })
