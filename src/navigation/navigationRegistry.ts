@@ -708,6 +708,21 @@ function namedForFeatures(item: NavigationItem, features: readonly ShellFeature[
   return item.needsGoods && features.includes('without_goods') ? { ...item, ...SERVICES_ONLY_CATALOGUE } : item;
 }
 
+/** Whether the menu lists this item for the person, so a page can follow the same rule as the menu. */
+export function menuOffersItem(
+  itemId: string,
+  role: RoleId,
+  authContext: EffectivePermissionContext | null | undefined,
+  enabledModules: readonly ShellFeature[] = []
+): boolean {
+  const item = NAVIGATION_REGISTRY.find((entry) => entry.id === itemId);
+  const permissions =
+    authContext && authContext.effectiveRoleId === role
+      ? mapEffectiveAuthToNavPermissions(authContext)
+      : getPermissionsForRole(role);
+  return Boolean(item && canAccessNavItem(item, role, permissions, enabledModules));
+}
+
 export function getVisibleNavigationItems(
   role: RoleId,
   enabledModules: readonly ShellFeature[] = []

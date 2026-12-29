@@ -336,6 +336,15 @@ export function HrAndAssetsView({
         </div>
       </div>
 
+      {!hrEnabled && !assetsEnabled && (
+        <div className="soft-card p-5 text-sm text-[var(--text-secondary)]">
+          {t(
+            '«حقوق و دستمزد» و «دارایی ثابت» برای این کسب‌وکار خاموش است. از بخش تنظیمات روشنشان کنید.',
+            'Payroll and fixed assets are switched off for this business. Turn them on in Settings.'
+          )}
+        </div>
+      )}
+
       {tab === 'hr' && hrEnabled && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           {/* Add employee + list */}

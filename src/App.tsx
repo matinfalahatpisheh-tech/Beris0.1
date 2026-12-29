@@ -86,6 +86,7 @@ import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
 import type { CapsuleEvent } from './components/os/capsuleTypes.ts';
 import { WorkspaceProvider } from './contexts/WorkspaceContext.tsx';
 import { TodayPulseView } from './components/TodayPulseView.tsx';
+import { menuOffersItem } from './navigation/navigationRegistry.ts';
 import type {
   ImportBatchHistoryItem,
   ImportCommitResult,
@@ -1559,7 +1560,10 @@ export default function App() {
   const effectiveRoleId: RoleId =
     activeRoleView ?? workspace.activeUserPolicy?.role ?? userRoleToRoleId(currentUser.role);
   const hrOrAssetsEnabled =
-    enabledModules.includes('hr_payroll') || enabledModules.includes('fixed_assets') || effectiveRoleId === 'hr';
+    enabledModules.includes('hr_payroll') ||
+    enabledModules.includes('fixed_assets') ||
+    effectiveRoleId === 'hr' ||
+    menuOffersItem('biz_hr_assets', effectiveRoleId, workspace.authContext, shellFeatures);
 
   const activePolicyForShift =
     workspace.activeUserPolicy ?? workspace.userPolicies?.find((p) => p.role === effectiveRoleId);
