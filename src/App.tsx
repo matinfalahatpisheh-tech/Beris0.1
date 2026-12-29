@@ -1816,7 +1816,7 @@ export default function App() {
         showToast(reminderToast);
       }}
       onMergeDuplicate={async (primaryId, duplicateId) => {
-        await apiMutate('/api/parties/merge', 'POST', { primaryId, duplicateId }, 'ادغام طرف‌حساب تکراری');
+        await apiMutate('/api/parties/merge', 'POST', { primaryPartyId: primaryId, duplicatePartyId: duplicateId }, 'ادغام طرف‌حساب تکراری');
         showToast(i18n.t('پرونده‌های تکراری ادغام شدند ✓', 'Duplicate party merged ✓'));
       }}
       onCreatePromise={async (payload) => {

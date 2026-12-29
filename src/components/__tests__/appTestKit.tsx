@@ -22,6 +22,7 @@ export function ShellStub(props: {
       {go('business_space', 'hr_assets')}
       {go('system_admin', 'enterprise')}
       {go('work_center', 'inbox')}
+      {go('business_space', 'parties')}
       <button type="button" onClick={props.onToggleDarkMode}>toggle-dark</button>
       <button type="button" onClick={() => props.onSubmitCommand('فروش')}>command</button>
       <main>{props.children}</main>
