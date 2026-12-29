@@ -132,6 +132,23 @@ describe('importing the workbook, strict', () => {
     expect(all(`SELECT phone, contact_person AS c FROM parties WHERE name = 'درمانگاه نمونه'`)).toEqual([{ phone: '09120000002', c: 'خانم ب' }]);
   });
 
+  it('reads every customer sheet whoever it is named after, telling its layout by its header', () => {
+    run({}, inventedWorkbook((sheets) => {
+      sheets['Customers-الف'] = [
+        ['نام مرکز', 'آدرس', 'لوکیشن', 'تلفن', 'شخص رابط (شماره تلفن)', 'مدیر کلینیک (شماره تلفن)', 'وضعیت', 'تاریخ پیگیری'],
+        ['مرکز برگه یک', 'کوچه یک', null, '9120000004', null, null, 'پیگیری مجدد', 14040401],
+      ];
+      sheets['Customers-ب'] = [
+        ['نام مرکز', 'تلفن', 'شخص رابط (شماره تلفن)', 'مدیر کلینیک (شماره تلفن)', 'وضعیت', 'توضیحات', 'تاریخ پیگیری', 'آدرس', 'لوکیشن'],
+        ['مرکز برگه دو', '9120000005', null, null, 'پیگیری مجدد', null, 14040402, 'کوچه دو', null],
+      ];
+    }));
+    expect(all(`SELECT name, phone, address FROM parties WHERE name LIKE 'مرکز برگه%' ORDER BY name`)).toEqual([
+      { name: 'مرکز برگه دو', phone: '09120000005', address: 'کوچه دو' },
+      { name: 'مرکز برگه یک', phone: '09120000004', address: 'کوچه یک' },
+    ]);
+  });
+
   it('refuses a second run and leaves the first as it was', () => {
     run();
     const before = all('SELECT COUNT(*) AS c FROM journal_entries');
