@@ -275,6 +275,9 @@ export interface InvoiceLineInput {
   discountRial?: number; // integer Rial
   variantLabel?: string;
   preferredBatchId?: string;
+  /** Lot and expiry of batch-tracked goods that come in (purchase, sale return). */
+  lotNumber?: string;
+  expiryDateIso?: string;
 }
 
 export interface ComputedInvoiceLine extends InvoiceLineInput {

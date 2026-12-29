@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { ConflictHttpError } from '../lib/apiClient.ts';
 import { exitFast, materialise } from '../lib/motion.ts';
 import { AlertCircle, CheckCircle2, CreditCard, Info, Plus, Trash2, X } from 'lucide-react';
 import { computeInvoiceTotals, computePartyBalance, invoiceOpenBalanceRial, simulateInvoiceImpact, validateSayadId } from '../engine/accounting.ts';
@@ -531,6 +532,8 @@ interface QuickInvoiceLine {
   qty: number;
   unit: string;
   unitPriceToman: number;
+  lotNumber?: string;
+  expiryDateIso?: string;
 }
 
 /** A blank row: the user must pick a real product before the invoice can be submitted. */
@@ -610,6 +613,7 @@ export function QuickActionModal({
   const [prodMinStock, setProdMinStock] = useState(5);
 
   const [error, setError] = useState<string | null>(null);
+  const [receiptConflict, setReceiptConflict] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const partiesRef = useRef(parties);
@@ -620,6 +624,7 @@ export function QuickActionModal({
   useEffect(() => {
     if (!modalType) return;
     setError(null);
+    setReceiptConflict(false);
     setBusy(false);
     setDueDays(30);
     setPaymentMode('credit');
@@ -740,6 +745,65 @@ export function QuickActionModal({
   if (!modalType) return null;
 
   const hasUnpickedLine = lines.some((l) => !l.productId);
+  const needsLot = (l: QuickInvoiceLine) =>
+    (modalType === 'purchase' || modalType === 'sale_return') &&
+    Boolean(products.find((p) => p.id === l.productId)?.trackBatches);
+
+  const submitInvoice = async (separateFromReceipts: boolean) => {
+    setError(null);
+    setReceiptConflict(false);
+    const sayad = validateSayadId(sayadId);
+    if (paymentMode === 'check' && (!sayad.valid || !serialNumber.trim() || !bankName.trim())) {
+      setError(sayad.message ?? 'شماره سریال و نام بانک چک را وارد کنید.');
+      return;
+    }
+    const withoutLot = lines.find((l) => needsLot(l) && (!l.lotNumber?.trim() || !l.expiryDateIso));
+    if (withoutLot) {
+      setError(`شماره لات و تاریخ انقضای «${withoutLot.description}» را وارد کنید.`);
+      return;
+    }
+    setBusy(true);
+    try {
+      const rialLines = lines.map((l) => ({
+        productId: l.productId,
+        description: l.description,
+        qty: l.qty,
+        unit: l.unit,
+        unitPriceRial: tomanToRial(l.unitPriceToman),
+        ...(needsLot(l) ? { lotNumber: l.lotNumber?.trim(), expiryDateIso: l.expiryDateIso } : {}),
+      }));
+      const totalRial = invPreview?.grandTotalRial ?? 0;
+      await onSubmitInvoice({
+        type: modalType,
+        partyId,
+        issueDateIso: today,
+        dueDateIso: addDaysIso(today, paymentMode === 'credit' || paymentMode === 'check' ? dueDays : 0),
+        lines: rialLines,
+        invoiceDiscountRial: invPreview?.invoiceDiscountRial ?? 0,
+        paidCashRial: paymentMode === 'cash' ? totalRial : 0,
+        paidBankRial: paymentMode === 'bank' ? totalRial : 0,
+        paidCheckRial: paymentMode === 'check' ? totalRial : 0,
+        ...(paymentMode === 'check'
+          ? {
+              cheque: {
+                sayadId: sayad.normalized,
+                serialNumber: serialNumber.trim(),
+                bankName: bankName.trim(),
+                dueDateIso: addDaysIso(today, dueDays),
+              },
+            }
+          : {}),
+        confirmNow: true,
+        ...(separateFromReceipts ? { separateFromReceipts: true } : {}),
+      });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'خطا');
+      setReceiptConflict(err instanceof ConflictHttpError && Array.isArray(err.payload?.uninvoicedReceipts));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
@@ -953,6 +1017,28 @@ export function QuickActionModal({
                             className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm tabular-nums"
                           />
                         </div>
+                        {needsLot(l) && (
+                          <>
+                            <label className="text-[11px] text-[var(--text-secondary)]">
+                              شماره لات
+                              <input
+                                type="text"
+                                value={l.lotNumber ?? ''}
+                                onChange={(e) => setLines(lines.map((x, i) => (i === idx ? { ...x, lotNumber: e.target.value } : x)))}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)]"
+                              />
+                            </label>
+                            <label className="text-[11px] text-[var(--text-secondary)]">
+                              تاریخ انقضا
+                              <input
+                                type="date"
+                                value={l.expiryDateIso ?? ''}
+                                onChange={(e) => setLines(lines.map((x, i) => (i === idx ? { ...x, expiryDateIso: e.target.value } : x)))}
+                                className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)]"
+                              />
+                            </label>
+                          </>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -1024,56 +1110,21 @@ export function QuickActionModal({
                   <button
                     type="button"
                     disabled={busy || !invPreview || hasUnpickedLine}
-                    onClick={async () => {
-                      setError(null);
-                      const sayad = validateSayadId(sayadId);
-                      if (paymentMode === 'check' && (!sayad.valid || !serialNumber.trim() || !bankName.trim())) {
-                        setError(sayad.message ?? 'شماره سریال و نام بانک چک را وارد کنید.');
-                        return;
-                      }
-                      setBusy(true);
-                      try {
-                        const rialLines = lines.map((l) => ({
-                          productId: l.productId,
-                          description: l.description,
-                          qty: l.qty,
-                          unit: l.unit,
-                          unitPriceRial: tomanToRial(l.unitPriceToman),
-                        }));
-                        const totalRial = invPreview?.grandTotalRial ?? 0;
-                        await onSubmitInvoice({
-                          type: modalType,
-                          partyId,
-                          issueDateIso: today,
-                          dueDateIso: addDaysIso(today, paymentMode === 'credit' || paymentMode === 'check' ? dueDays : 0),
-                          lines: rialLines,
-                          invoiceDiscountRial: invPreview?.invoiceDiscountRial ?? 0,
-                          paidCashRial: paymentMode === 'cash' ? totalRial : 0,
-                          paidBankRial: paymentMode === 'bank' ? totalRial : 0,
-                          paidCheckRial: paymentMode === 'check' ? totalRial : 0,
-                          ...(paymentMode === 'check'
-                            ? {
-                                cheque: {
-                                  sayadId: sayad.normalized,
-                                  serialNumber: serialNumber.trim(),
-                                  bankName: bankName.trim(),
-                                  dueDateIso: addDaysIso(today, dueDays),
-                                },
-                              }
-                            : {}),
-                          confirmNow: true,
-                        });
-                        onClose();
-                      } catch (err) {
-                        setError(err instanceof Error ? err.message : 'خطا');
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
+                    onClick={() => void submitInvoice(false)}
                     className="flex-1 min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer"
                   >
                     {busy ? 'در حال ثبت...' : 'تأیید و ثبت قطعی'}
                   </button>
+                  {receiptConflict && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void submitInvoice(true)}
+                      className="flex-1 min-h-[44px] rounded-full border border-[var(--border-hairline)] text-sm font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      خرید جداگانه است؛ ثبت شود
+                    </button>
+                  )}
                 </div>
               </>
             )}

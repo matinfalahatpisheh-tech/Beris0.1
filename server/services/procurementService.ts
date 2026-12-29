@@ -4,8 +4,9 @@ import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman, roundHalfUp, shareOfRial } from '../../src/engine/money.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { evaluateSegregationOfDuties } from '../../src/engine/segregationOfDuties.ts';
-import type { InvoiceRecord } from '../../src/engine/types.ts';
+import type { BatchAllocationRecord, InvoiceRecord } from '../../src/engine/types.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { addToBatchTx, requireLot } from './batchStockService.ts';
 import { refreshProductCostTx } from './inventoryAdjustmentService.ts';
 import { HttpServiceError, insertExactIntegerLayers, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { listReceiptConflicts, loadUninvoicedReceipts } from './receiptLinkService.ts';
@@ -27,6 +28,8 @@ export interface GrnLineItem {
   quarantinedQty: number;
   damagedQty: number;
   unitCostRial: number;
+  lotNumber?: string;
+  expiryDateIso?: string;
 }
 
 function genId(prefix: string): string {
@@ -160,6 +163,15 @@ export function getProcurementOverview(db: DatabaseSync, actor: LifecycleActor) 
     acceptedQty: Number(r.accepted_qty ?? 0),
     damagedQty: Number(r.damaged_qty ?? 0),
     status: String(r.status),
+    needsLot:
+      String(r.status) === 'pending' &&
+      isBatchTracked(db, actor.businessId, String(r.product_id)) &&
+      knownLots(db, actor.businessId, {
+        product_id: String(r.product_id),
+        source_id: String(r.source_id),
+        source_type: String(r.source_type),
+        quarantined_qty: Number(r.quarantined_qty ?? 0),
+      }).length === 0,
     notes: String(r.notes ?? ''),
     createdAtIso: String(r.created_at_iso),
   }));
@@ -480,6 +492,8 @@ export function postGoodsReceiptTx(
       quarantinedQty?: number;
       damagedQty?: number;
       unitCostRial: number;
+      lotNumber?: string;
+      expiryDateIso?: string;
     }>;
     notes?: string;
   }
@@ -598,7 +612,7 @@ export function postGoodsReceiptTx(
     let totalReceivedValueRial = 0;
 
     const selectGrnProduct = db.prepare(
-      'SELECT id, name, stock_qty, quarantined_qty, damaged_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?'
+      'SELECT id, name, stock_qty, quarantined_qty, damaged_qty, cost_price_rial, track_batches FROM products WHERE id = ? AND business_id = ?'
     );
     const updateGrnProductQty = db.prepare(
       `UPDATE products
@@ -630,7 +644,7 @@ export function postGoodsReceiptTx(
     for (const line of params.lines) {
       const productId = String(line.productId ?? '').trim();
       const prod = selectGrnProduct.get(productId, actor.businessId) as
-        | { id: string; name: string; stock_qty: number; quarantined_qty: number; damaged_qty: number; cost_price_rial: number }
+        | { id: string; name: string; stock_qty: number; quarantined_qty: number; damaged_qty: number; cost_price_rial: number; track_batches: number }
         | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
 
@@ -641,6 +655,8 @@ export function postGoodsReceiptTx(
       if (!Number.isSafeInteger(physicalQty) || physicalQty <= 0) {
         throw new HttpServiceError(400, `مجموع مقدار دریافتی برای «${prod.name}» باید عدد صحیح و مثبت باشد.`);
       }
+
+      const lot = prod.track_batches === 1 && acceptedQty + quarantinedQty > 0 ? requireLot(line, prod.name) : undefined;
 
       const orderedQty = purchaseOrder
         ? orderedByProduct.get(prod.id)
@@ -681,6 +697,7 @@ export function postGoodsReceiptTx(
         quarantinedQty,
         damagedQty,
         unitCostRial,
+        ...lot,
       });
       totalReceivedValueRial += lineValue;
 
@@ -713,6 +730,17 @@ export function postGoodsReceiptTx(
           nowIso
         );
         refreshProductCostTx(db, actor.businessId, prod.id);
+        if (lot) {
+          addToBatchTx(db, {
+            ...lot,
+            businessId: actor.businessId,
+            productId: prod.id,
+            warehouseId: warehouse.id,
+            qty: acceptedQty,
+            unitCostRial,
+            supplierId: supplier.id,
+          });
+        }
       }
 
       if (quarantinedQty > 0) {
@@ -803,6 +831,50 @@ export function postGoodsReceiptTx(
   });
 }
 
+function isBatchTracked(db: DatabaseSync, businessId: string, productId: string): boolean {
+  const row = db.prepare('SELECT track_batches FROM products WHERE id = ? AND business_id = ?').get(productId, businessId) as
+    | { track_batches: number }
+    | undefined;
+  return row?.track_batches === 1;
+}
+
+/** The lots of quarantined goods, from the receipt, delivery or invoice they came with. Empty when unknown. */
+function knownLots(
+  db: DatabaseSync,
+  businessId: string,
+  qc: { product_id: string; source_id: string; source_type: string; quarantined_qty: number }
+): Array<{ lotNumber: string; expiryDateIso: string; qty: number }> {
+  if (qc.source_type === 'grn') {
+    const grn = db
+      .prepare('SELECT lines_json FROM goods_receipt_notes WHERE id = ? AND business_id = ?')
+      .get(qc.source_id, businessId) as { lines_json: string } | undefined;
+    const line = safeParse<GrnLineItem[]>(grn?.lines_json, []).find((l) => l.productId === qc.product_id);
+    return line?.lotNumber && line.expiryDateIso
+      ? [{ lotNumber: line.lotNumber, expiryDateIso: line.expiryDateIso, qty: qc.quarantined_qty }]
+      : [];
+  }
+  const { deliveryJson, invoiceJson } = returnSource(db, businessId, qc.source_id);
+  const allocations = deliveryJson
+    ? safeParse<Array<{ batchAllocations?: BatchAllocationRecord[] }>>(deliveryJson, []).flatMap((l) => l.batchAllocations ?? [])
+    : (safeParse<Partial<InvoiceRecord>>(invoiceJson, {}).batchAllocations ?? []);
+  const lots = allocations.filter((b) => b.productId === qc.product_id);
+  return lots.reduce((s, l) => s + l.qty, 0) >= qc.quarantined_qty ? lots : [];
+}
+
+/** The delivery or invoice that sent out the goods of a customer return. */
+function returnSource(db: DatabaseSync, businessId: string, customerReturnId: string): { deliveryJson?: string; invoiceJson?: string } {
+  const delivery = db
+    .prepare('SELECT lines_json FROM delivery_orders WHERE business_id = ? AND customer_return_id = ?')
+    .get(businessId, customerReturnId) as { lines_json: string } | undefined;
+  const invoice = db
+    .prepare(
+      `SELECT i.data_json FROM customer_returns r JOIN invoices i ON i.id = r.original_invoice_id AND i.business_id = r.business_id
+       WHERE r.business_id = ? AND r.id = ?`
+    )
+    .get(businessId, customerReturnId) as { data_json: string } | undefined;
+  return { deliveryJson: delivery?.lines_json, invoiceJson: invoice?.data_json };
+}
+
 /** What goods leaving quarantine cost: the receipt's price, or what they cost when they went out. */
 function releasedValueRial(
   db: DatabaseSync,
@@ -817,20 +889,12 @@ function releasedValueRial(
     const line = safeParse<GrnLineItem[]>(grn?.lines_json, []).find((l) => l.productId === qc.product_id);
     if (line) return qty * Number(line.unitCostRial);
   } else {
-    const delivery = db
-      .prepare('SELECT lines_json FROM delivery_orders WHERE business_id = ? AND customer_return_id = ?')
-      .get(businessId, qc.source_id) as { lines_json: string } | undefined;
-    const invoice = db
-      .prepare(
-        `SELECT i.data_json FROM customer_returns r JOIN invoices i ON i.id = r.original_invoice_id AND i.business_id = r.business_id
-         WHERE r.business_id = ? AND r.id = ?`
-      )
-      .get(businessId, qc.source_id) as { data_json: string } | undefined;
-    const out = delivery
-      ? safeParse<Array<{ productId: string; qty: number; cogsTotalRial?: number }>>(delivery.lines_json, [])
+    const { deliveryJson, invoiceJson } = returnSource(db, businessId, qc.source_id);
+    const out = deliveryJson
+      ? safeParse<Array<{ productId: string; qty: number; cogsTotalRial?: number }>>(deliveryJson, [])
           .filter((l) => l.productId === qc.product_id && l.cogsTotalRial !== undefined)
           .map((l) => ({ qty: Number(l.qty), costRial: Number(l.cogsTotalRial) }))
-      : (safeParse<Partial<InvoiceRecord>>(invoice?.data_json, {}).costAllocations ?? [])
+      : (safeParse<Partial<InvoiceRecord>>(invoiceJson, {}).costAllocations ?? [])
           .filter((a) => a.productId === qc.product_id)
           .map((a) => ({ qty: a.qty, costRial: a.totalCostRial }));
     const outQty = out.reduce((s, l) => s + l.qty, 0);
@@ -854,6 +918,9 @@ export function resolveQualityInspectionTx(
     acceptedQty: number;
     damagedQty: number;
     notes?: string;
+    /** Only for tracked goods whose documents do not say which lot they are. */
+    lotNumber?: string;
+    expiryDateIso?: string;
   }
 ) {
   const roleId = getEffectiveRole(db, actor);
@@ -916,6 +983,24 @@ export function resolveQualityInspectionTx(
         nowIso,
       });
       refreshProductCostTx(db, actor.businessId, qc.product_id);
+      if (isBatchTracked(db, actor.businessId, qc.product_id)) {
+        let left = acceptedQty;
+        const known = knownLots(db, actor.businessId, qc);
+        for (const lot of known.length > 0 ? known : [{ ...requireLot(params, qc.product_name), qty: acceptedQty }]) {
+          const qty = Math.min(left, lot.qty);
+          if (qty <= 0) continue;
+          addToBatchTx(db, {
+            businessId: actor.businessId,
+            productId: qc.product_id,
+            warehouseId: qc.warehouse_id,
+            lotNumber: lot.lotNumber,
+            expiryDateIso: lot.expiryDateIso,
+            qty,
+            unitCostRial: roundHalfUp(valueRial, acceptedQty),
+          });
+          left -= qty;
+        }
+      }
       db.prepare(
         `INSERT INTO inventory_movements (
           id, business_id, product_id, warehouse_id, batch_id, movement_type,

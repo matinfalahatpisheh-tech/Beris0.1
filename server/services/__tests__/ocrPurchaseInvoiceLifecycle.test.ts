@@ -29,7 +29,7 @@ function makeDatabase() {
   db.prepare(`INSERT INTO warehouses (id, business_id, name, code, location, is_default, created_at)
     VALUES (?, ?, ?, ?, '', 1, ?)`).run('wh_main', actor.businessId, 'انبار مرکزی', 'WH-01', now);
   db.prepare(`INSERT INTO products (id, business_id, sku, name, unit, unit_price_rial, cost_price_rial, stock_qty, min_stock_threshold, track_batches)
-    VALUES (?, ?, ?, ?, 'بسته', 150000, 100000, 10, 2, 1)`).run('prd_glove', actor.businessId, 'GLV-01', 'دستکش نیتریل');
+    VALUES (?, ?, ?, ?, 'بسته', 150000, 100000, 10, 2, 0)`).run('prd_glove', actor.businessId, 'GLV-01', 'دستکش نیتریل');
   return db;
 }
 

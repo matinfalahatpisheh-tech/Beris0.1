@@ -84,6 +84,7 @@ interface ProcurementOverview {
     acceptedQty: number;
     damagedQty: number;
     status: string;
+    needsLot?: boolean;
   }>;
   matches: Array<{
     id: string;
@@ -218,7 +219,11 @@ export function EnterpriseOpsView({
     quarantinedQty: string;
     damagedQty: string;
     unitCostRial: string;
+    lotNumber?: string;
+    expiryDateIso?: string;
   }>>({});
+  const [qcLots, setQcLots] = useState<Record<string, { lotNumber: string; expiryDateIso: string }>>({});
+  const isTracked = (productId: string) => Boolean(workspace.products?.find((p) => p.id === productId)?.trackBatches);
   const [matchPoId, setMatchPoId] = useState('');
   const [matchGrnId, setMatchGrnId] = useState('');
   const [matchInvoiceId, setMatchInvoiceId] = useState('');
@@ -423,6 +428,9 @@ export function EnterpriseOpsView({
         quarantinedQty: Number(values.quarantinedQty),
         damagedQty: Number(values.damagedQty),
         unitCostRial: Number(values.unitCostRial),
+        ...(isTracked(line.productId)
+          ? { lotNumber: values.lotNumber?.trim() ?? '', expiryDateIso: values.expiryDateIso ?? '' }
+          : {}),
       };
     });
     const invalidLine = lines.find((line) => {
@@ -446,6 +454,11 @@ export function EnterpriseOpsView({
     );
     if (receivedLines.length === 0) {
       setGrnError(t('مقدار دریافتی حداقل یک کالا را وارد کنید.', 'Enter a received quantity for at least one product.'));
+      return;
+    }
+
+    if (receivedLines.some((line) => 'lotNumber' in line && line.acceptedQty + line.quarantinedQty > 0 && (!line.lotNumber || !line.expiryDateIso))) {
+      setGrnError(t('شماره لات و تاریخ انقضای کالاهای بچ‌دار را وارد کنید.', 'Enter the lot number and expiry date of batch-tracked goods.'));
       return;
     }
 
@@ -1017,6 +1030,26 @@ export function EnterpriseOpsView({
                         <span>
                           {t('قرنطینه:', 'Quarantine:')} <strong>{qc.productName}</strong> ({fmtNum(qc.quarantinedQty)})
                         </span>
+                        {qc.needsLot &&
+                          (
+                            [
+                              ['lotNumber', t('شماره لات', 'Lot number'), 'text'],
+                              ['expiryDateIso', t('تاریخ انقضا', 'Expiry date'), 'date'],
+                            ] as const
+                          ).map(([key, label, type]) => (
+                            <input
+                              key={key}
+                              type={type}
+                              aria-label={label}
+                              placeholder={label}
+                              value={qcLots[qc.id]?.[key] ?? ''}
+                              onChange={(e) => setQcLots((prev) => ({
+                                ...prev,
+                                [qc.id]: { ...(prev[qc.id] ?? { lotNumber: '', expiryDateIso: '' }), [key]: e.target.value },
+                              }))}
+                              className="min-h-[30px] px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)]"
+                            />
+                          ))}
                         <button
                           type="button"
                           disabled={isBusy(`qc:release:${qc.id}`)}
@@ -1028,7 +1061,7 @@ export function EnterpriseOpsView({
                                   method: 'POST',
                                   token: authToken,
                                   idempotencyKey,
-                                  body: { acceptedQty: qc.quarantinedQty, damagedQty: 0, notes: 'تأیید کیفیت سالم' },
+                                  body: { acceptedQty: qc.quarantinedQty, damagedQty: 0, notes: 'تأیید کیفیت سالم', ...qcLots[qc.id] },
                                 });
                                 await notifyOk(t('کالا از قرنطینه آزاد شد ✓', 'Released from quarantine ✓'), 'procurement');
                               });
@@ -1539,6 +1572,27 @@ export function EnterpriseOpsView({
                         />
                       </label>
                     ))}
+                    {isTracked(line.productId) &&
+                      (
+                        [
+                          ['lotNumber', t('شماره لات', 'Lot number'), 'text'],
+                          ['expiryDateIso', t('تاریخ انقضا', 'Expiry date'), 'date'],
+                        ] as const
+                      ).map(([key, label, type]) => (
+                        <label key={key} className="block space-y-1 sm:col-span-2">
+                          <span className="text-[10px] text-[var(--text-secondary)]">{label}</span>
+                          <input
+                            type={type}
+                            value={values[key] ?? ''}
+                            disabled={grnSubmitting}
+                            onChange={(event) => setGrnLineValues((previous) => ({
+                              ...previous,
+                              [line.productId]: { ...values, [key]: event.target.value },
+                            }))}
+                            className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-2.5 text-xs"
+                          />
+                        </label>
+                      ))}
                   </div>
                 </section>
               );

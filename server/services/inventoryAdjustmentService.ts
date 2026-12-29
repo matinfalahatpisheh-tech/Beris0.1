@@ -134,6 +134,49 @@ export function consumeLayersTx(
   return before - getProductLayerTotals(layers, p.productId).totalValueRial;
 }
 
+/** Moves the valuation layers of transferred goods to the other warehouse; the total value stays the same. */
+export function moveLayersTx(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  p: { productId: string; fromWarehouseId: string; toWarehouseId: string; qty: number; sourceId: string }
+): void {
+  const method = getBusinessRecord(db, actor.businessId).settings.inventoryValuationMethod ?? 'weighted_avg';
+  const layers = loadValuationLayers(db, actor.businessId, [p.productId]);
+  const pool = selectEngineValuationPool(layers, p.productId, p.fromWarehouseId, getDefaultWarehouseId(db, actor.businessId));
+  const qty = Math.min(p.qty, pool.reduce((sum, l) => sum + l.remainingQty, 0));
+  if (qty <= 0) return;
+  const nowIso = new Date().toISOString();
+  const insert = (key: string, layerQty: number, totalValueRial: number, acquiredDateIso: string) =>
+    insertExactIntegerLayers(db, [], {
+      idPrefix: `svl_trf_${p.sourceId}_${key}`,
+      businessId: actor.businessId,
+      productId: p.productId,
+      warehouseId: p.toWarehouseId,
+      sourceType: 'adjustment',
+      sourceId: p.sourceId,
+      qty: layerQty,
+      totalValueRial,
+      acquiredDateIso,
+      nowIso,
+    });
+  if (method === 'fifo') {
+    // Each layer keeps its own cost and age.
+    let left = qty;
+    const setRemaining = db.prepare('UPDATE stock_valuation_layers SET remaining_qty = ? WHERE id = ? AND business_id = ?');
+    pool.forEach((layer, index) => {
+      const take = Math.min(left, layer.remainingQty);
+      if (take <= 0) return;
+      setRemaining.run(layer.remainingQty - take, layer.id, actor.businessId);
+      insert(String(index), take, take * Math.max(0, layer.unitCostRial), layer.acquiredDateIso);
+      left -= take;
+    });
+    return;
+  }
+  const dateIso = todayIsoDate();
+  const value = consumeLayersTx(db, actor, { productId: p.productId, warehouseId: p.fromWarehouseId, qty, sourceId: p.sourceId, dateIso });
+  insert('avg', qty, value, dateIso);
+}
+
 /** Sets the catalogue cost to the average of the remaining layers, when there are any. */
 export function refreshProductCostTx(db: DatabaseSync, businessId: string, productId: string): void {
   const totals = getProductLayerTotals(loadValuationLayers(db, businessId, [productId]), productId);

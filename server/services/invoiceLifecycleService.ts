@@ -30,6 +30,7 @@ import type {
 } from '../../src/engine/types.ts';
 import { buildOcrDocumentDraft, evaluateUserPolicyAction } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { addToBatchTx, requireLot, takeFromBatchesTx } from './batchStockService.ts';
 import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
 import { assertMatchesOwnReceipt, assertNoReceiptConflict } from './receiptLinkService.ts';
 import { runInTransaction } from './transaction.ts';
@@ -915,6 +916,18 @@ function applyConfirmedInventoryEffects(
 
       const totalLineCost = lineCostAllocations[lineIndex]?.allocatedTotalRial ?? line.netRial;
       const unitCost = roundHalfUp(totalLineCost, line.qty);
+      if (prod.track_batches === 1) {
+        const batch = addToBatchTx(db, {
+          ...requireLot(line, prod.name),
+          businessId: actor.businessId,
+          productId: prod.id,
+          warehouseId: targetWhId,
+          qty: line.qty,
+          unitCostRial: unitCost,
+          supplierId: inv.partyId,
+        });
+        batchAllocations.push({ lineIndex, productId: prod.id, ...batch });
+      }
       const createdIds = insertExactIntegerLayers(db, layers, {
         idPrefix: `svl_pur_${inv.id}_${lineIndex}_${Math.random().toString(36).slice(2, 5)}`,
         businessId: actor.businessId,
@@ -969,6 +982,17 @@ function applyConfirmedInventoryEffects(
       const currentTotals = getProductLayerTotals(layers, prod.id);
       const unitCost = currentTotals.totalQty > 0 ? currentTotals.avgUnitCostRial : prod.cost_price_rial || line.unitPriceRial;
       const totalRestored = line.qty * Math.max(0, unitCost);
+      if (prod.track_batches === 1) {
+        const batch = addToBatchTx(db, {
+          ...requireLot(line, prod.name),
+          businessId: actor.businessId,
+          productId: prod.id,
+          warehouseId: targetWhId,
+          qty: line.qty,
+          unitCostRial: unitCost,
+        });
+        batchAllocations.push({ lineIndex, productId: prod.id, ...batch });
+      }
       cogsTotalRial += totalRestored;
 
       const createdIds = insertExactIntegerLayers(db, layers, {
@@ -1023,6 +1047,18 @@ function applyConfirmedInventoryEffects(
       const prod = productsMap.get(line.productId);
       if (!prod) return;
       assertStockAvailable(prod, line.qty);
+      if (prod.track_batches === 1) {
+        for (const { batchId, lotNumber, expiryDateIso, qty } of takeFromBatchesTx(db, {
+          businessId: actor.businessId,
+          productId: prod.id,
+          productName: prod.name,
+          warehouseId: targetWhId,
+          qty: line.qty,
+          preferredBatchId: line.preferredBatchId,
+        })) {
+          batchAllocations.push({ lineIndex, productId: prod.id, batchId, lotNumber, expiryDateIso, qty });
+        }
+      }
       const costRes = computeInventoryCostAllocation(layers, prod.id, line.qty, {
         method: valuationMethod,
         warehouseId: targetWhId,
@@ -1817,14 +1853,14 @@ export function reverseConfirmedInvoiceTx(
     const defaultWh = getDefaultWarehouseId(db, actor.businessId);
     const targetWhId = inv.warehouseId ?? defaultWh;
 
-    // Restore FEFO batch quantities
-    if (Array.isArray(inv.batchAllocations)) {
-      for (const alloc of inv.batchAllocations) {
-        db.prepare('UPDATE product_batches SET qty_on_hand = qty_on_hand + ? WHERE id = ? AND business_id = ?').run(
-          alloc.qty,
-          alloc.batchId,
-          actor.businessId
-        );
+    // Undo the batch quantities: goods that went out come back, goods that came in leave again.
+    const batchSign = inv.type === 'purchase' || inv.type === 'sale_return' ? -1 : 1;
+    for (const alloc of inv.batchAllocations ?? []) {
+      const changed = db
+        .prepare('UPDATE product_batches SET qty_on_hand = qty_on_hand + ? WHERE id = ? AND business_id = ? AND qty_on_hand + ? >= 0')
+        .run(batchSign * alloc.qty, alloc.batchId, actor.businessId, batchSign * alloc.qty);
+      if (batchSign < 0 && Number(changed.changes) !== 1) {
+        throw new HttpServiceError(409, `بخشی از لات ${alloc.lotNumber} این سند قبلاً از انبار خارج شده است؛ برگردان آن ممکن نیست.`);
       }
     }
 

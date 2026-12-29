@@ -45,9 +45,11 @@ import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts'
 import { appendAuditLog, db, getBusinessById, insertAuditLogRow } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
 import { findChequePaymentsWithoutCheque, registerMissingChequeTx } from '../services/checkLedgerService.ts';
+import { addToBatchTx, assignExistingStockToBatchTx, takeFromBatchesTx, warehouseStockQty } from '../services/batchStockService.ts';
 import {
   adjustStockTx,
   computeInventoryLedgerPosition,
+  moveLayersTx,
   postInventoryLedgerCorrectionTx,
   postStockValueJournalTx,
 } from '../services/inventoryAdjustmentService.ts';
@@ -115,30 +117,6 @@ function listBusinessWarehouses(database: DatabaseSync, businessId: string): Arr
   ).map((w) => ({ id: w.id, isDefault: w.is_default === 1 }));
 }
 
-/**
- * Stock of one product in one warehouse, from the movement ledger (same meaning as
- * computeWarehouseStockMap). Stock that is not explained by any movement (legacy / opening stock
- * kept only in products.stock_qty) is attributed to the default warehouse.
- */
-function warehouseStockQty(
-  database: DatabaseSync,
-  businessId: string,
-  productId: string,
-  warehouseId: string,
-  defaultWarehouseId: string,
-  productStockQty: number
-): number {
-  const row = database
-    .prepare(
-      `SELECT COALESCE(SUM(qty_delta), 0) AS total,
-              COALESCE(SUM(CASE WHEN warehouse_id = ? THEN qty_delta ELSE 0 END), 0) AS wh
-       FROM inventory_movements WHERE business_id = ? AND product_id = ?`
-    )
-    .get(warehouseId, businessId, productId) as { total: number; wh: number };
-  const residual = warehouseId === defaultWarehouseId ? productStockQty - row.total : 0;
-  return row.wh + residual;
-}
-
 export function transferStockTx(
   database: DatabaseSync,
   actor: Actor,
@@ -148,9 +126,9 @@ export function transferStockTx(
   const notes = input.notes ?? '';
   return runInTransaction(database, () => {
     const prod = database
-      .prepare('SELECT id, name, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
+      .prepare('SELECT id, name, stock_qty, cost_price_rial, track_batches FROM products WHERE id = ? AND business_id = ?')
       .get(productId, actor.businessId) as
-      | { id: string; name: string; stock_qty: number; cost_price_rial: number }
+      | { id: string; name: string; stock_qty: number; cost_price_rial: number; track_batches: number }
       | undefined;
     if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
 
@@ -166,6 +144,29 @@ export function transferStockTx(
 
     const nowIso = new Date().toISOString();
     const refId = `trf_${crypto.randomUUID()}`;
+    if (prod.track_batches === 1) {
+      const moves = takeFromBatchesTx(database, {
+        businessId: actor.businessId,
+        productId: prod.id,
+        productName: prod.name,
+        warehouseId: fromWarehouseId,
+        qty,
+      });
+      for (const m of moves) {
+        addToBatchTx(database, {
+          businessId: actor.businessId,
+          productId: prod.id,
+          warehouseId: toWarehouseId,
+          lotNumber: m.lotNumber,
+          expiryDateIso: m.expiryDateIso,
+          mfgDateIso: m.row.mfg_date_iso,
+          qty: m.qty,
+          unitCostRial: m.row.cost_price_rial,
+          supplierId: m.row.supplier_id,
+        });
+      }
+    }
+    moveLayersTx(database, actor, { productId: prod.id, fromWarehouseId, toWarehouseId, qty, sourceId: refId });
     const insertMov = database.prepare(
       `INSERT INTO inventory_movements (id, business_id, product_id, warehouse_id, batch_id, movement_type, qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at)
        VALUES (?, ?, ?, ?, NULL, ?, ?, ?, 'transfer', ?, ?, ?, ?)`
@@ -196,27 +197,6 @@ export function transferStockTx(
       actor.userId,
       nowIso
     );
-
-    const srcBatches = database
-      .prepare(
-        "SELECT id, qty_on_hand FROM product_batches WHERE business_id = ? AND product_id = ? AND warehouse_id = ? AND recall_status = 'active' AND qty_on_hand > 0 ORDER BY expiry_date_iso ASC"
-      )
-      .all(actor.businessId, prod.id, fromWarehouseId) as Array<{ id: string; qty_on_hand: number }>;
-    let rem = qty;
-    for (const b of srcBatches) {
-      if (rem <= 0) break;
-      const move = Math.min(rem, b.qty_on_hand);
-      if (move === b.qty_on_hand) {
-        database
-          .prepare('UPDATE product_batches SET warehouse_id = ? WHERE id = ? AND business_id = ?')
-          .run(toWarehouseId, b.id, actor.businessId);
-      } else {
-        database
-          .prepare('UPDATE product_batches SET qty_on_hand = qty_on_hand - ? WHERE id = ? AND business_id = ?')
-          .run(move, b.id, actor.businessId);
-      }
-      rem -= move;
-    }
 
     insertAuditLogRow(database, {
       businessId: actor.businessId,
@@ -262,6 +242,15 @@ export function recallBatchTx(
     database
       .prepare('UPDATE product_batches SET recall_status = ?, recall_notes = ? WHERE id = ? AND business_id = ?')
       .run(nextStatus, reason, row.id, actor.businessId);
+    if (nextStatus !== 'active') {
+      // The same lot may lie in several warehouses. Making it sellable again is decided per batch.
+      database
+        .prepare(
+          `UPDATE product_batches SET recall_status = ?, recall_notes = ?
+           WHERE business_id = ? AND product_id = ? AND lot_number = ? AND recall_status = 'active'`
+        )
+        .run(nextStatus, reason, actor.businessId, row.product_id, row.lot_number);
+    }
 
     const batch: ProductBatch = {
       id: row.id,
@@ -999,6 +988,22 @@ export function registerExtensionRoutes(app: Express): void {
       }
 
       try {
+        if (req.body?.existingStock === true) {
+          const assigned = assignExistingStockToBatchTx(
+            db,
+            { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+            {
+              productId: String(productId),
+              warehouseId: String(warehouseId),
+              qty: qtyInt,
+              lotNumber: String(lotNumber),
+              expiryDateIso: String(expiryDateIso),
+              mfgDateIso: mfgDateIso ? String(mfgDateIso) : undefined,
+            }
+          );
+          res.json({ batch: assigned });
+          return;
+        }
         const batch = runInTransaction(db, () => {
           const prod = db
             .prepare('SELECT id, name, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')

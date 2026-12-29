@@ -13,10 +13,13 @@ import {
 export class ConflictHttpError extends Error {
   serverVersion?: number;
   serverRecord?: unknown;
-  constructor(message: string, serverVersion?: number, serverRecord?: unknown) {
+  /** The whole error body, for conflicts the user can resolve from the form. */
+  payload?: Record<string, unknown>;
+  constructor(message: string, serverVersion?: number, serverRecord?: unknown, payload?: Record<string, unknown>) {
     super(message);
     this.serverVersion = serverVersion;
     this.serverRecord = serverRecord;
+    this.payload = payload;
   }
 }
 
@@ -167,7 +170,8 @@ export async function mutateApiJson<T = Record<string, unknown>>({
       throw new ConflictHttpError(
         data.error || 'تضاد نسخه (Sync Conflict)',
         data.serverVersion,
-        data.serverRecord
+        data.serverRecord,
+        data
       );
     }
 
