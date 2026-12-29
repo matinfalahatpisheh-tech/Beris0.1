@@ -995,6 +995,7 @@ export function actOnHandoffTx(
       const evalRes = evaluateUserPolicyAction({
         policy,
         amountRial,
+        warehouseId: null,
         action: 'approve_posting',
       });
       if (!evalRes.allowed) {
@@ -1263,6 +1264,7 @@ export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor, ctx?:
       ? evaluateUserPolicyAction({
           policy,
           amountRial: h.amountRial ?? 0,
+          warehouseId: null,
           action: 'approve_posting',
         })
       : { allowed: true, requiresSecondApprover: false };

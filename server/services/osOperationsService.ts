@@ -549,6 +549,7 @@ export function transitionHandoffStageTx(
       const evalCheck = evaluateActionPolicy({
         policy: actorPolicy,
         amountRial: row.amount_rial ?? 0,
+        warehouseId: null,
         isWithinShift: isWithinShiftWindow(actorPolicy.shift),
         action: 'approve_posting',
       });
@@ -712,6 +713,7 @@ export function handoffOcrReviewToPodTx(
     if (actorPolicy) {
       const check = evaluateActionPolicy({
         policy: actorPolicy,
+        warehouseId: null,
         isWithinShift: isWithinShiftWindow(actorPolicy.shift),
         action: 'handoff_to_pod',
       });
