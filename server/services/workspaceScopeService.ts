@@ -245,35 +245,38 @@ export function getUserScopedWorkspaceSnapshot(
         ? full.warehouses.filter((w) => allowedWarehouseIds.includes(w.id))
         : full.warehouses;
 
-  const batches =
+  const costVisible = authContext.scopes.costPriceAllowed;
+  const visibleBatches =
     !hasStockRole
       ? []
       : hasWarehouseRestriction
         ? full.batches.filter((b) => warehouseAllowed(b.warehouseId))
         : full.batches;
+  const batches = costVisible ? visibleBatches : visibleBatches.map((b) => ({ ...b, costPriceRial: 0 }));
 
-  const inventoryMovements =
+  const visibleMovements =
     !hasStockRole
       ? []
       : hasWarehouseRestriction
         ? full.inventoryMovements.filter((m) => warehouseAllowed(m.warehouseId))
         : full.inventoryMovements;
+  const inventoryMovements = costVisible ? visibleMovements : visibleMovements.map((m) => ({ ...m, unitCostRial: 0 }));
 
   const stockValuationLayers =
     isAdmin || isAccountant || isBuyer
       ? (full.stockValuationLayers ?? []).filter((l) => warehouseAllowed(l.warehouseId))
       : [];
 
-  // 7. Products & Suppliers: hide cost prices from sales/warehouse
+  // 7. Products & Suppliers: cost and supplier quotes only where the permission scope allows them
   const products: Product[] = !hasStockRole
     ? []
-    : (isSales || isWarehouse) && !authContext.scopes.costPriceAllowed
-      ? full.products.map(sanitizeProductCost)
-      : full.products;
+    : costVisible
+      ? full.products
+      : full.products.map(sanitizeProductCost);
 
   const productSuppliers =
     isAdmin || isAccountant || isBuyer || isWarehouse
-      ? full.productSuppliers ?? []
+      ? (full.productSuppliers ?? []).map((l) => (costVisible ? l : { ...l, lastQuotedPriceRial: 0 }))
       : [];
 
   // 8. Invoices

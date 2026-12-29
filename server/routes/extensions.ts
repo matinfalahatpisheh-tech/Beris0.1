@@ -1551,7 +1551,7 @@ export function registerExtensionRoutes(app: Express): void {
   app.post(
     '/api/hr/payslip-preview',
     requireAuth,
-    requireRole(['owner', 'accountant']),
+    requirePermission('hr.payroll.read'),
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
       const { employeeId, overtimeRial = 0, bonusRial = 0, deductionRial = 0, applyInsurance7Pct = true } =

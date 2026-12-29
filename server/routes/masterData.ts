@@ -7,7 +7,7 @@ import type {
   ProductVariant,
 } from '../../src/engine/types.ts';
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
-import { requireRole } from '../services/authorizationService.ts';
+import { requireRole, resolveEffectiveAuthContext } from '../services/authorizationService.ts';
 import { appendAuditLog, db } from '../db.ts';
 import { HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import { assertCanEditParty, canSetPartyTerms, withoutPartyTerms } from '../services/partyAccess.ts';
@@ -97,7 +97,10 @@ export function registerMasterDataRoutes(app: Express): void {
         return;
       }
 
-      const body = (req.body ?? {}) as Record<string, unknown>;
+      const body = { ...((req.body ?? {}) as Record<string, unknown>) };
+      const costVisible = resolveEffectiveAuthContext(db, s).scopes.costPriceAllowed;
+      // The client shows zero to people who may not see the cost and sends it back; never store that.
+      if (!costVisible) delete body.costPriceRial;
       try {
         assertExpectedVersion(
           body.expectedVersion !== undefined ? Number(body.expectedVersion) : undefined,
@@ -106,12 +109,13 @@ export function registerMasterDataRoutes(app: Express): void {
         );
       } catch (err) {
         if (err instanceof VersionConflictError) {
+          const record =
+            (db.prepare('SELECT * FROM products WHERE id = ? AND business_id = ?')
+              .get(String(existing.id), s.businessId) as Record<string, unknown> | undefined) ?? existing;
           res.status(409).json({
             error: err.message,
             serverVersion: err.serverVersion,
-            serverRecord:
-              db.prepare('SELECT * FROM products WHERE id = ? AND business_id = ?')
-                .get(String(existing.id), s.businessId) ?? err.serverRecord,
+            serverRecord: costVisible ? record : { ...record, cost_price_rial: 0 },
           });
           return;
         }
