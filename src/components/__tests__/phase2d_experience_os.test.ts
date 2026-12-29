@@ -153,6 +153,15 @@ describe('Phase 2D Experience OS Service Tests', () => {
     expect(initial.steps.find((s) => s.id === 'initial_data')?.completed).toBe(false);
     expect(initial.steps.find((s) => s.id === 'preferences')?.completed).toBe(false);
 
+    // A free-text trade name is not a choice: the step stays open until a trade is picked in Settings.
+    const tradeStep = initial.steps.find((s) => s.id === 'activity_type');
+    expect(tradeStep?.titleFa).toBe('صنف و قابلیت‌ها');
+    expect(tradeStep?.completed).toBe(false);
+    appDb
+      .prepare("UPDATE businesses SET settings_json = json_set(settings_json, '$.trade', json(?)) WHERE id = ?")
+      .run(JSON.stringify({ id: 'supermarket', withoutGoods: false }), seeded.bizA);
+    expect(getOnboardingProgress(appDb, seeded.owner).steps.find((s) => s.id === 'activity_type')?.completed).toBe(true);
+
     const whView = getOnboardingProgress(appDb, seeded.warehouse);
     expect(whView.canEdit).toBe(false);
     expect(() =>

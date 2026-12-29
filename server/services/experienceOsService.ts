@@ -172,7 +172,8 @@ export function getOnboardingProgress(
   const skipped = new Set(safeJsonArray(row?.skipped_steps_json));
 
   const autoProfile = Boolean(snapshot.business.name && snapshot.business.name.trim().length >= 2);
-  const autoActivity = Boolean(snapshot.business.tradeSegment && snapshot.business.tradeSegment.trim().length >= 2);
+  // A free-text trade name says nothing about what the business needs; a trade picked in Settings does.
+  const autoActivity = Boolean(snapshot.business.settings.trade?.id);
   const autoWarehouses = snapshot.warehouses.length > 0;
   const autoTeam = snapshot.users.length > 1 || manualDone.has('team_roles');
   const autoData =
@@ -197,10 +198,10 @@ export function getOnboardingProgress(
     },
     {
       id: 'activity_type',
-      titleFa: 'نوع فعالیت و ماژول‌ها',
-      titleEn: 'Activity type & modules',
-      descriptionFa: 'رسته کاری و ماژول‌های موردنیاز (مثل بچ/انقضا یا منابع انسانی) را مشخص کنید.',
-      descriptionEn: 'Select your trade segment and needed operational modules.',
+      titleFa: 'صنف و قابلیت‌ها',
+      titleEn: 'Trade and capabilities',
+      descriptionFa: 'صنف کسب‌وکار را انتخاب کنید تا برنامه فقط بخش‌هایی را نشان دهد که لازم دارید.',
+      descriptionEn: 'Pick your trade so the app shows only the parts you need.',
       auto: autoActivity,
       autoDetected: autoActivity,
       optional: false,
