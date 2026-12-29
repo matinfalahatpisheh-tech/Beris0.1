@@ -25,6 +25,7 @@ import {
   runWithAiTimeout,
   safeParseAiJson,
 } from './config.ts';
+import { fromGeminiRequest, type AiTransport } from './transport.ts';
 
 export interface AiCommandContext {
   parties: Array<{ id: string; name: string; type: string }>;
@@ -455,42 +456,21 @@ export class LocalPersianRuleProvider implements AiProvider {
 // beforehand; names are cheap, so send many more of them than the old 40.
 const OCR_CANDIDATE_NAME_CAP = 300;
 
-export class GeminiAiProvider implements AiProvider {
-  readonly name = `${AI_MODELS.fastMultimodal} (ایزوله‌شده روی سرور)`;
-  readonly modelId = AI_MODELS.fastMultimodal;
-  private client: GoogleGenAI;
+type StructuredRequestBuilder = (modelId: string) => Parameters<GoogleGenAI['interactions']['create']>[0];
 
-  constructor(apiKey: string) {
-    this.client = createGeminiClient(apiKey);
-  }
+/**
+ * The prompts, the answer schemas and every check on what comes back, written once.
+ * A subclass only decides which service is asked.
+ */
+export abstract class StructuredAiProvider implements AiProvider {
+  abstract readonly name: string;
+  abstract readonly modelId: string;
 
-  private async callWithModelFailover(
+  protected abstract callWithModelFailover(
     models: string[],
-    buildRequest: (modelId: string) => Parameters<GoogleGenAI['interactions']['create']>[0],
+    buildRequest: StructuredRequestBuilder,
     timeoutMs: number
-  ): Promise<{ outputText: string; usedModel: string }> {
-    let lastErr: unknown;
-    for (const modelId of models) {
-      try {
-        const interaction = await runWithAiTimeout(
-          this.client.interactions.create(buildRequest(modelId)),
-          timeoutMs,
-          `TIMEOUT_${modelId}`
-        );
-        const text = (interaction as { output_text?: string }).output_text ?? '';
-        if (text.trim().length > 0) {
-          recordAiOnlineSuccess(modelId);
-          return { outputText: text, usedModel: modelId };
-        }
-        lastErr = new Error(`EMPTY_RESPONSE_${modelId}`);
-      } catch (err) {
-        lastErr = err;
-        // A bad key or exhausted quota fails identically on the next model; do not burn another request.
-        if (isNonRetryableAiError(err)) break;
-      }
-    }
-    throw lastErr ?? new Error('AI_MODELS_UNAVAILABLE');
-  }
+  ): Promise<{ outputText: string; usedModel: string }>;
 
   async parseCommand(text: string, ctx: AiCommandContext): Promise<ParsedCommandResult> {
     if (containsPromptInjection(text)) {
@@ -1376,6 +1356,73 @@ export async function runAiTaskWithFallback<T>(
   }
 }
 
+export class GeminiAiProvider extends StructuredAiProvider {
+  readonly name: string;
+  readonly modelId: string;
+  private client: GoogleGenAI;
+  private readonly onlyModel: string | null;
+
+  /** `model` pins one model (a person's own account); without it the server's fast models are tried in order. */
+  constructor(apiKey: string, model?: string) {
+    super();
+    this.client = createGeminiClient(apiKey);
+    this.onlyModel = model ?? null;
+    this.modelId = model ?? AI_MODELS.fastMultimodal;
+    this.name = `${this.modelId} (ایزوله‌شده روی سرور)`;
+  }
+
+  protected async callWithModelFailover(
+    models: string[],
+    buildRequest: (modelId: string) => Parameters<GoogleGenAI['interactions']['create']>[0],
+    timeoutMs: number
+  ): Promise<{ outputText: string; usedModel: string }> {
+    let lastErr: unknown;
+    for (const modelId of this.onlyModel ? [this.onlyModel] : models) {
+      try {
+        const interaction = await runWithAiTimeout(
+          this.client.interactions.create(buildRequest(modelId)),
+          timeoutMs,
+          `TIMEOUT_${modelId}`
+        );
+        const text = (interaction as { output_text?: string }).output_text ?? '';
+        if (text.trim().length > 0) {
+          if (!this.onlyModel) recordAiOnlineSuccess(modelId);
+          return { outputText: text, usedModel: modelId };
+        }
+        lastErr = new Error(`EMPTY_RESPONSE_${modelId}`);
+      } catch (err) {
+        lastErr = err;
+        // A bad key or exhausted quota fails identically on the next model; do not burn another request.
+        if (isNonRetryableAiError(err)) break;
+      }
+    }
+    throw lastErr ?? new Error('AI_MODELS_UNAVAILABLE');
+  }
+}
+
+/** The same prompts and checks, asked of any other service through a transport. */
+export class TransportAiProvider extends StructuredAiProvider {
+  readonly name: string;
+  readonly modelId: string;
+  private readonly transport: AiTransport;
+
+  constructor(transport: AiTransport) {
+    super();
+    this.transport = transport;
+    this.modelId = transport.modelId;
+    this.name = `${transport.label} · ${transport.modelId}`;
+  }
+
+  protected async callWithModelFailover(
+    _models: string[],
+    buildRequest: StructuredRequestBuilder,
+    timeoutMs: number
+  ): Promise<{ outputText: string; usedModel: string }> {
+    const outputText = await this.transport.generateJson(fromGeminiRequest(buildRequest(this.modelId), timeoutMs));
+    return { outputText, usedModel: this.name };
+  }
+}
+
 export function computeDueIsoFromDays(issueDateIso: string, dueDays?: number): string {
   return addDaysIso(issueDateIso, dueDays && dueDays > 0 ? dueDays : 0);
 }
@@ -1397,9 +1444,10 @@ function getSharedAudioClient(): GoogleGenAI | null {
 export async function transcribeAudioCommand(
   audioBase64: string,
   mimeType: string,
-  lang: 'fa' | 'en' = 'fa'
+  lang: 'fa' | 'en' = 'fa',
+  apiKey?: string
 ): Promise<string> {
-  const audioClient = getSharedAudioClient();
+  const audioClient = apiKey ? createGeminiAudioClient(apiKey) : getSharedAudioClient();
   if (!audioClient) {
     throw new Error('کلید سرویس آنلاین هوش مصنوعی تنظیم نشده است.');
   }
@@ -1438,9 +1486,10 @@ export async function transcribeAudioCommand(
 
 export async function synthesizeBriefAudio(
   text: string,
-  lang: 'fa' | 'en' = 'fa'
+  lang: 'fa' | 'en' = 'fa',
+  apiKey?: string
 ): Promise<string | null> {
-  const audioClient = getSharedAudioClient();
+  const audioClient = apiKey ? createGeminiAudioClient(apiKey) : getSharedAudioClient();
   if (!audioClient) return null;
 
   const cleanText = sanitizeUntrustedDocumentText(text).slice(0, 1400).trim();

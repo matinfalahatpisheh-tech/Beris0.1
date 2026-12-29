@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { type AiSource, generateJsonWith } from './sources.ts';
 import { inflateRawSync } from 'node:zlib';
 import {
   AI_MODELS,
@@ -661,7 +662,12 @@ export function normalizeWorkbookInterpretation(parsed: Record<string, unknown>,
   };
 }
 
-export async function analyzeWorkbookWithAi(buffer: Buffer, fileName: string): Promise<{
+export async function analyzeWorkbookWithAi(
+  buffer: Buffer,
+  fileName: string,
+  /** The person's own account and the business's own model, asked before the shared service. */
+  sources: AiSource[] = []
+): Promise<{
   evidence: WorkbookEvidence;
   interpretation: WorkbookAiInterpretation;
   providerName: string;
@@ -669,7 +675,9 @@ export async function analyzeWorkbookWithAi(buffer: Buffer, fileName: string): P
 }> {
   const evidence = extractWorkbookEvidence(buffer, fileName);
   const apiKey = getConfiguredGeminiApiKey();
-  if (!apiKey) throw new Error('برای تحلیل هوشمند فایل Excel باید GEMINI_API_KEY روی سرور تنظیم شده باشد.');
+  if (!apiKey && sources.length === 0) {
+    throw new Error('برای تحلیل هوشمند فایل Excel باید GEMINI_API_KEY روی سرور تنظیم شده باشد، یا حساب هوش مصنوعی خودتان را در تنظیمات وصل کنید.');
+  }
 
   const compactEvidence = {
     fileName: evidence.fileName, fileSizeBytes: evidence.fileSizeBytes,
@@ -781,6 +789,23 @@ export async function analyzeWorkbookWithAi(buffer: Buffer, fileName: string): P
     },
     required: ['summaryFa', 'workbookPurpose', 'businessDomains', 'workflows', 'sheets', 'dataRisks', 'recommendedNextSteps', 'warnings'],
   };
+  for (const source of sources) {
+    try {
+      const text = await generateJsonWith(source, {
+        system: systemInstruction,
+        parts: [{ type: 'text', text: 'ساختار استخراج‌شده Workbook (نمونه‌ها ماسک شده‌اند):\n' + evidenceText }],
+        schema,
+        timeoutMs: 60_000,
+      });
+      if (text.trim()) {
+        const interpretation = normalizeWorkbookInterpretation(safeParseAiJson<Record<string, unknown>>(text), evidence);
+        return { evidence, interpretation, providerName: `${source.label} · ${source.model}`, modelId: source.model };
+      }
+    } catch {
+      // The next source, then the shared service.
+    }
+  }
+  if (!apiKey) throw new Error('منبع هوش مصنوعی شما برای تحلیل این فایل پاسخ نداد. کمی بعد دوباره تلاش کنید.');
   try {
     const client = createGeminiClient(apiKey);
     let lastError: unknown, selectedModel = AI_MODELS.agent, outputText = '';

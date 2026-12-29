@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Building2, Cpu, FileSpreadsheet, KeyRound, Moon, Palette, Shield, Sun, Wifi, WifiOff } from 'lucide-react';
+import { Building2, FileSpreadsheet, KeyRound, Moon, Palette, Shield, Sun, Wifi, WifiOff } from 'lucide-react';
 import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
+import { AiAccountSetting } from './settings/AiAccountSetting.tsx';
 import { UiModeSetting } from './experience/UiModeSetting.tsx';
 import { toPersianDigits } from '../engine/persian.ts';
 import type { UserPolicy } from '../engine/osContracts.ts';
@@ -21,6 +22,8 @@ interface SettingsViewProps {
   workspace: WorkspaceSnapshot;
   currentRole: UserRole;
   aiProviderMode: 'gemini' | 'local';
+  /** Session token for the person's own AI account calls, which must never be queued offline. */
+  authToken?: string | null;
   darkMode: boolean;
   simulateOffline: boolean;
   onToggleDarkMode: () => void;
@@ -65,6 +68,7 @@ export function SettingsView({
   workspace,
   currentRole,
   aiProviderMode,
+  authToken,
   darkMode,
   simulateOffline,
   onToggleDarkMode,
@@ -273,38 +277,7 @@ export function SettingsView({
         <section className="soft-card p-5 space-y-4">
           <h2 className="text-base font-semibold">هوش مصنوعی و ماژول‌های اختیاری</h2>
 
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <Cpu className="w-4 h-4 text-[var(--brand-primary)]" />
-              <span>ارائه‌دهنده دستیار (قابل تعویض)</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => onChangeAiProvider('gemini')}
-                className={`p-3 rounded-xl border text-right text-xs cursor-pointer ${
-                  aiProviderMode === 'gemini'
-                    ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)]/60 font-semibold'
-                    : 'border-[var(--border-hairline)]'
-                }`}
-              >
-                <div>مدل ابری (Gemini 4)</div>
-                <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">پشتیبانی از عکس فاکتور و متن</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeAiProvider('local')}
-                className={`p-3 rounded-xl border text-right text-xs cursor-pointer ${
-                  aiProviderMode === 'local'
-                    ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)]/60 font-semibold'
-                    : 'border-[var(--border-hairline)]'
-                }`}
-              >
-                <div>موتور بومی فارسی</div>
-                <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">بدون نیاز به سرویس خارجی</div>
-              </button>
-            </div>
-          </div>
+          <AiAccountSetting authToken={authToken} providerMode={aiProviderMode} onChangeProviderMode={onChangeAiProvider} />
 
           <div className="flex items-center justify-between gap-3 pt-3 border-t border-[var(--border-hairline)]">
             <div>

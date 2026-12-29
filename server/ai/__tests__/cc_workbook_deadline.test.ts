@@ -86,3 +86,52 @@ describe('analyzeWorkbookWithAi overall deadline', () => {
     expect(message).toMatch(/WORKBOOK_ANALYSIS_TIMEOUT_/);
   });
 });
+
+describe("analyzeWorkbookWithAi on a person's own account", () => {
+  const answer = JSON.stringify({
+    summaryFa: 'دفتر فروش',
+    workbookPurpose: 'فروش',
+    businessDomains: [],
+    workflows: [],
+    sheets: [],
+    dataRisks: [],
+    recommendedNextSteps: [],
+    warnings: [],
+  });
+  const own = (generateJson: () => Promise<string>) =>
+    ({
+      kind: 'user',
+      label: 'OpenAI (ChatGPT)',
+      model: 'model-a',
+      provider: {},
+      transport: { generateJson },
+    }) as never;
+
+  it('answers from the account without asking the shared service', async () => {
+    calls.length = 0;
+    const generateJson = vi.fn(async () => answer);
+    const result = await analyzeWorkbookWithAi(workbook, 'x.xlsx', [own(generateJson)]);
+    expect(result.interpretation.summaryFa).toBe('دفتر فروش');
+    expect(result.providerName).toContain('OpenAI');
+    expect(result.modelId).toBe('model-a');
+    expect(calls.length).toBe(0);
+    // Only the masked structure of the workbook is sent, with the answer schema.
+    const request = (generateJson.mock.calls[0] as unknown as [{ parts: Array<{ text: string }>; schema: unknown }])[0];
+    expect(request.parts[0].text).toContain('Workbook');
+    expect(request.schema).toBeTruthy();
+  });
+
+  it('goes on to the shared service when the account fails', async () => {
+    vi.useFakeTimers();
+    calls.length = 0;
+    const settled = analyzeWorkbookWithAi(workbook, 'x.xlsx', [
+      own(async () => {
+        throw new Error('boom');
+      }),
+    ]).then(() => 'ok', (e: Error) => e.message);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls.length).toBe(1);
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(await settled).toMatch(/WORKBOOK_ANALYSIS_TIMEOUT_/);
+  });
+});

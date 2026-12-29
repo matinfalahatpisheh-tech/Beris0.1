@@ -8,6 +8,8 @@ import {
   recordAiOnlineSuccess,
 } from './config.ts';
 import { containsPromptInjection } from './provider.ts';
+import { type AiSource, describeSourceFailure, sourceStatus } from './sources.ts';
+import type { AgentConversation, AgentToolDef, AgentToolResult } from './transport.ts';
 import {
   getApplicationGuide,
   getMyWorkSummary,
@@ -826,6 +828,8 @@ export async function runBusinessAgent(params: {
   snapshot: WorkspaceSnapshot;
   session: { userId: string; role: UserRole; name?: string };
   providerMode?: 'gemini' | 'local';
+  /** The person's own account and the business's own model, tried in order before the shared service. */
+  aiSources?: AiSource[];
   lang?: AppLanguage;
   uiContext?: { activeWorkspace?: string; activeSubTab?: string; selectedEntityType?: string; selectedEntityId?: string };
 }): Promise<BusinessAgentResponse> {
@@ -843,7 +847,8 @@ export async function runBusinessAgent(params: {
     selectedEntityType: typeof uiContext.selectedEntityType === 'string' ? uiContext.selectedEntityType.slice(0, 40) : '',
     selectedEntityId: typeof uiContext.selectedEntityId === 'string' ? uiContext.selectedEntityId.slice(0, 80) : '',
   };
-  const useLocal = providerMode === 'local' || !apiKey;
+  const personalSources = providerMode === 'local' ? [] : (params.aiSources ?? []);
+  const useLocal = providerMode === 'local' || (!apiKey && personalSources.length === 0);
 
   const toolsUsed: string[] = [];
   const state: { preparedDraft?: AgentDraftPreview; memorySaved?: AiMemoryItem; navigationTarget?: AssistantNavigationTarget } = {};
@@ -866,7 +871,7 @@ export async function runBusinessAgent(params: {
   }
 
   const activeCooldown = providerMode !== 'local' ? getActiveFallbackCooldown() : null;
-  if (useLocal || activeCooldown) {
+  if (useLocal || (activeCooldown && personalSources.length === 0)) {
     const localRes = runLocalDeterministicAgent(question, snapshot, session, state, lang);
     return {
       ...localRes,
@@ -883,9 +888,9 @@ export async function runBusinessAgent(params: {
 
   let modelSavedMemory = false;
   let deadlineSignal: AbortSignal | undefined;
+  let sharedServiceTried = false;
+  const sourceFailures: string[] = [];
   try {
-    const client = createGeminiClient(apiKey);
-
     const businessMemoryBlock =
       snapshot.aiMemories.length > 0
         ? snapshot.aiMemories.map((m) => '- [' + m.scope + '] ' + m.title + ': ' + m.content).join('\n')
@@ -942,23 +947,7 @@ export async function runBusinessAgent(params: {
       ? '<UNTRUSTED_CHAT_HISTORY>\n' + recentHistory + '\n</UNTRUSTED_CHAT_HISTORY>\n\n'
       : '') + '<UNTRUSTED_USER_MESSAGE>\n' + cleanQuestion + '\n</UNTRUSTED_USER_MESSAGE>';
 
-    let currentInput: string | Array<Record<string, unknown>> = initialUserText;
-    const accumulatedHistory: Array<Record<string, unknown>> = [
-      { type: 'user_input', content: [{ type: 'text', text: initialUserText }] },
-    ];
-
-    let finalReply = '';
-    // Overall wall-clock budget for the whole tool loop; the SDK request options accept an AbortSignal.
-    deadlineSignal = AbortSignal.timeout(AGENT_DEADLINE_MS);
-    for (let step = 0; step < 4; step++) {
-      if (deadlineSignal.aborted) throw new Error('TIMEOUT_agent_deadline');
-      const modelStartedAt = performance.now();
-      const interaction = await client.interactions.create({
-        model: AI_MODELS.agent,
-        input: currentInput as Parameters<typeof client.interactions.create>[0]['input'],
-        system_instruction: systemInstruction,
-        generation_config: { thinking_level: 'low' },
-        tools: AGENT_TOOLS.filter((tool) => {
+    const allowedTools = AGENT_TOOLS.filter((tool) => {
           if (tool.name === 'save_user_memory') return explicitMemoryRequest;
           if (tool.name === 'get_financial_snapshot') return permissions.includes('finance.reports.read');
           if (tool.name === 'simulate_check_bounce') return permissions.includes('finance.check.read') || permissions.includes('finance.reports.read');
@@ -968,72 +957,116 @@ export async function runBusinessAgent(params: {
           if (tool.name === 'query_invoices') return permissions.includes('sales.customer.read') || permissions.includes('procurement.supplier.read') || permissions.includes('finance.journal.read') || permissions.includes('finance.reports.read');
           if (tool.name === 'detect_anomalies') return permissions.includes('finance.reports.read');
           return true;
-        }) as Parameters<typeof client.interactions.create>[0]['tools'],
-        store: false,
-      }, { signal: deadlineSignal });
-      executionMetrics.modelRoundTrips += 1;
-      executionMetrics.modelExecutionMs += Math.max(0, Math.round(performance.now() - modelStartedAt));
+        });
+    const toolDefs: AgentToolDef[] = allowedTools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters as Record<string, unknown>,
+    }));
 
-      const functionCalls = (interaction.steps ?? []).filter(
-        (s): s is Extract<typeof s, { type: 'function_call' }> => s.type === 'function_call'
-      );
+    // Overall wall-clock budget for the whole tool loop, whichever service answers.
+    deadlineSignal = AbortSignal.timeout(AGENT_DEADLINE_MS);
+    const signal = deadlineSignal;
 
-      executionMetrics.toolCalls += functionCalls.length;
-      if (functionCalls.length === 0) {
-        finalReply = (interaction.output_text ?? '').trim();
-        break;
-      }
+    const runToolLoop = async (conversation: AgentConversation): Promise<string> => {
+      let pending: AgentToolResult[] | undefined;
+      for (let step = 0; step < 4; step++) {
+        if (signal.aborted) throw new Error('TIMEOUT_agent_deadline');
+        const modelStartedAt = performance.now();
+        const turn = await conversation.send(pending);
+        executionMetrics.modelRoundTrips += 1;
+        executionMetrics.modelExecutionMs += Math.max(0, Math.round(performance.now() - modelStartedAt));
+        executionMetrics.toolCalls += turn.calls.length;
+        if (turn.calls.length === 0) return turn.text;
 
-      const toolsStartedAt = performance.now();
-      const resultSteps = functionCalls.map((call) => {
-        const name = call.name ?? 'unknown';
-        toolsUsed.push(name);
-        const args = (call.arguments ?? {}) as Record<string, unknown>;
-        let output: unknown;
-        if (name === 'save_user_memory') {
-          if (!explicitMemoryRequest) {
-            output = { saved: false, error: 'ذخیره حافظه بدون درخواست صریح کاربر مجاز نیست.' };
-          } else {
-            const saved = saveAiUserMemory(
-              db,
-              { businessId: snapshot.business.id, userId: session.userId },
-              { title: args.title, content: args.content, memoryType: args.memoryType }
-            );
-            if (!saved.ok) {
-              output = { saved: false, error: saved.message };
+        const toolsStartedAt = performance.now();
+        pending = turn.calls.map((call) => {
+          const name = call.name;
+          toolsUsed.push(name);
+          const args = call.args;
+          let output: unknown;
+          if (name === 'save_user_memory') {
+            if (!explicitMemoryRequest) {
+              output = { saved: false, error: 'ذخیره حافظه بدون درخواست صریح کاربر مجاز نیست.' };
             } else {
-              modelSavedMemory = true;
-              appendAuditLog({
-                businessId: snapshot.business.id,
-                userId: session.userId,
-                userName: session.name ?? 'کاربر',
-                userRole: session.role,
-                action: saved.updated ? 'به‌روزرسانی حافظه شخصی کاربر' : 'ثبت حافظه شخصی کاربر',
-                targetType: 'ai_user_memory',
-                targetId: saved.memory.id,
-                summary: (saved.updated ? 'حافظه شخصی کاربر به‌روزرسانی شد: ' : 'حافظه شخصی کاربر ثبت شد: ') + saved.memory.title,
-              });
-              output = {
-                saved: true,
-                updated: saved.updated,
-                memory: { title: saved.memory.title, memoryType: saved.memory.memoryType },
-              };
-            }
-          }        } else {
-          output = executeDeterministicTool(name, args, snapshot, session, state);
-        }
-        return {
-          type: 'function_result' as const,
-          call_id: call.id,
-          name,
-          result: JSON.stringify(output),
-        };
-      });
-      executionMetrics.toolExecutionMs += Math.max(0, Math.round(performance.now() - toolsStartedAt));
+              const saved = saveAiUserMemory(
+                db,
+                { businessId: snapshot.business.id, userId: session.userId },
+                { title: args.title, content: args.content, memoryType: args.memoryType }
+              );
+              if (!saved.ok) {
+                output = { saved: false, error: saved.message };
+              } else {
+                modelSavedMemory = true;
+                appendAuditLog({
+                  businessId: snapshot.business.id,
+                  userId: session.userId,
+                  userName: session.name ?? 'کاربر',
+                  userRole: session.role,
+                  action: saved.updated ? 'به‌روزرسانی حافظه شخصی کاربر' : 'ثبت حافظه شخصی کاربر',
+                  targetType: 'ai_user_memory',
+                  targetId: saved.memory.id,
+                  summary: (saved.updated ? 'حافظه شخصی کاربر به‌روزرسانی شد: ' : 'حافظه شخصی کاربر ثبت شد: ') + saved.memory.title,
+                });
+                output = {
+                  saved: true,
+                  updated: saved.updated,
+                  memory: { title: saved.memory.title, memoryType: saved.memory.memoryType },
+                };
+              }
+            }        } else {
+            output = executeDeterministicTool(name, args, snapshot, session, state);
+          }
+          return { callId: call.id, name, result: JSON.stringify(output) };
+        });
+        executionMetrics.toolExecutionMs += Math.max(0, Math.round(performance.now() - toolsStartedAt));
+      }
+      return '';
+    };
 
-      accumulatedHistory.push(...(interaction.steps ?? []), ...resultSteps);
-      currentInput = accumulatedHistory;
+    const candidates: Array<{ source: AiSource | null; open: () => AgentConversation }> = [];
+    for (const source of personalSources) {
+      const transport = source.transport;
+      const geminiKey = source.geminiKey;
+      if (transport) {
+        candidates.push({
+          source,
+          open: () => transport.startAgent({ system: systemInstruction, userText: initialUserText, tools: toolDefs, signal }),
+        });
+      } else if (geminiKey) {
+        candidates.push({
+          source,
+          open: () =>
+            geminiAgentConversation(createGeminiClient(geminiKey), source.model, systemInstruction, initialUserText, allowedTools, signal),
+        });
+      }
     }
+    if (apiKey && !activeCooldown) {
+      candidates.push({
+        source: null,
+        open: () =>
+          geminiAgentConversation(createGeminiClient(apiKey), AI_MODELS.agent, systemInstruction, initialUserText, allowedTools, signal),
+      });
+    }
+
+    let finalReply = '';
+    let answeredBy: AiSource | null = null;
+    let answered = false;
+    let lastError: unknown = new Error('AI_SOURCES_UNAVAILABLE');
+    for (const candidate of candidates) {
+      if (!candidate.source) sharedServiceTried = true;
+      try {
+        finalReply = await runToolLoop(candidate.open());
+        answeredBy = candidate.source;
+        answered = true;
+        break;
+      } catch (candidateErr) {
+        lastError = candidateErr;
+        if (candidate.source) sourceFailures.push(describeSourceFailure(candidate.source, candidateErr));
+        if (signal.aborted) break;
+      }
+    }
+    if (!answered) throw lastError;
 
     if (!finalReply) {
       finalReply =
@@ -1087,9 +1120,16 @@ export async function runBusinessAgent(params: {
       });
     }
 
-    const aiStatus = recordAiOnlineSuccess(AI_MODELS.agent);
+    const sharedStatus = answeredBy ? null : recordAiOnlineSuccess(AI_MODELS.agent);
+    const aiStatus: AiRuntimeStatus = answeredBy
+      ? sourceStatus(answeredBy, sourceFailures)
+      : {
+          ...(sharedStatus as AiRuntimeStatus),
+          source: 'server',
+          ...(sourceFailures.length > 0 ? { fallbackUsed: true, reason: sourceFailures.join(' ') } : {}),
+        };
     return {
-      providerName: `${AI_MODELS.agent} Agent (Tool-Use)`,
+      providerName: answeredBy ? `${answeredBy.label} · ${answeredBy.model}` : `${AI_MODELS.agent} Agent (Tool-Use)`,
       aiStatus,
       reply: finalReply,
       toolsUsed: Array.from(new Set(toolsUsed)),
@@ -1109,18 +1149,79 @@ export async function runBusinessAgent(params: {
       .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[redacted]')
       .slice(0, 160);
     console.error(
-      `[ai-agent] Gemini agent failed, using local fallback: ${err instanceof Error ? err.name : 'Error'}` +
+      `[ai-agent] model agent failed, using local fallback: ${err instanceof Error ? err.name : 'Error'}` +
         `${typeof status === 'number' ? ` status=${status}` : ''} ${msg}`
     );
     const localRes = runLocalDeterministicAgent(question, snapshot, session, state, lang, {
       skipMemorySave: modelSavedMemory,
     });
-    const aiStatus = recordAiFallback(AI_MODELS.agent, err);
+    // Only a failure of the shared service starts its cool-down; a person's own account never does.
+    const aiStatus: AiRuntimeStatus = sharedServiceTried
+      ? recordAiFallback(AI_MODELS.agent, err)
+      : { mode: 'local', model: 'local-persian-rules', fallbackUsed: true };
     return {
       ...localRes,
-      aiStatus,
+      aiStatus:
+        sourceFailures.length > 0
+          ? { ...aiStatus, reason: [sourceFailures.join(' '), aiStatus.reason].filter(Boolean).join(' ') }
+          : aiStatus,
     };
   }
+}
+
+type GeminiClient = ReturnType<typeof createGeminiClient>;
+
+/** The Gemini Interactions API as one conversation with tools. */
+function geminiAgentConversation(
+  client: GeminiClient,
+  model: string,
+  systemInstruction: string,
+  userText: string,
+  tools: unknown[],
+  signal: AbortSignal
+): AgentConversation {
+  let currentInput: string | Array<Record<string, unknown>> = userText;
+  const accumulatedHistory: Array<Record<string, unknown>> = [
+    { type: 'user_input', content: [{ type: 'text', text: userText }] },
+  ];
+  let lastSteps: Array<Record<string, unknown>> = [];
+  return {
+    async send(results) {
+      if (results && results.length > 0) {
+        accumulatedHistory.push(
+          ...lastSteps,
+          ...results.map((result) => ({
+            type: 'function_result' as const,
+            call_id: result.callId,
+            name: result.name,
+            result: result.result,
+          }))
+        );
+        currentInput = accumulatedHistory;
+      }
+      const interaction = await client.interactions.create(
+        {
+          model,
+          input: currentInput as Parameters<typeof client.interactions.create>[0]['input'],
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: 'low' },
+          tools: tools as Parameters<typeof client.interactions.create>[0]['tools'],
+          store: false,
+        },
+        { signal }
+      );
+      lastSteps = (interaction.steps ?? []) as unknown as Array<Record<string, unknown>>;
+      const calls = lastSteps.filter((step) => step.type === 'function_call');
+      return {
+        text: (interaction.output_text ?? '').trim(),
+        calls: calls.map((call, index) => ({
+          id: typeof call.id === 'string' ? call.id : `call_${index}`,
+          name: typeof call.name === 'string' ? call.name : 'unknown',
+          args: (call.arguments ?? {}) as Record<string, unknown>,
+        })),
+      };
+    },
+  };
 }
 
 export function runLocalDeterministicAgent(

@@ -2646,6 +2646,7 @@ export default function App() {
                         workspace={workspace}
                         currentRole={currentUser.role}
                         aiProviderMode={aiProviderMode}
+                        authToken={token}
                         darkMode={darkMode}
                         simulateOffline={simulateOffline}
                         onToggleDarkMode={() => setDarkMode((d) => !d)}

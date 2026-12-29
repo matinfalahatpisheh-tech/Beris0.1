@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { appendAuditLog, db } from '../db.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
 import { createRateLimiter } from '../middleware/security.ts';
+import { aiSourcesFor } from '../ai/sources.ts';
 import { analyzeWorkbookWithAi } from '../ai/workbookIntelligence.ts';
 
 const XLSX_DATA_URL_PREFIX = 'data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,';
@@ -86,7 +87,11 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
           return;
         }
 
-        const analyzed = await analyzeWorkbookWithAi(buffer, cleanName);
+        const analyzed = await analyzeWorkbookWithAi(
+          buffer,
+          cleanName,
+          aiSourcesFor(db, { businessId: session.businessId, userId: session.userId })
+        );
         const analysisId = 'wba_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
         const createdAtIso = new Date().toISOString();
         const result = {

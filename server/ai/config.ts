@@ -18,6 +18,8 @@ export interface AiRuntimeStatus {
   attemptedModel?: string;
   fallbackUsed: boolean;
   reason?: string;
+  /** What answered: the person's own account, the business's own model, or the server's shared service. */
+  source?: 'user' | 'server_local' | 'server';
 }
 
 interface RuntimeTelemetryState {

@@ -39,11 +39,12 @@ import {
   recordAiOnlineSuccess,
 } from './server/ai/config.ts';
 import {
+  type AiProvider,
   computeDueIsoFromDays,
   getActiveAiProvider,
-  runAiTaskWithFallback,
-  transcribeAudioCommand,
 } from './server/ai/provider.ts';
+import { aiSourcesFor, canHear, runAiTaskForOwner, tryAiSources, transcribeForOwner } from './server/ai/sources.ts';
+import { registerAiAccountRoutes } from './server/routes/aiAccount.ts';
 import { runBusinessAgent } from './server/ai/agent.ts';
 import {
   type AuthenticatedRequest,
@@ -1726,6 +1727,14 @@ app.get('/api/ai/status', requireAuth, (req: AuthenticatedRequest, res) => {
     clearAiRuntimeCooldown();
   }
   const modeParam = req.query.providerMode === 'local' ? 'local' : undefined;
+  const s = req.session!;
+  const [personal] = modeParam === 'local' ? [] : aiSourcesFor(db, { businessId: s.businessId, userId: s.userId });
+  if (personal) {
+    res.json({
+      aiStatus: { mode: 'online', model: `${personal.label} · ${personal.model}`, fallbackUsed: false, source: personal.kind },
+    });
+    return;
+  }
   res.json({ aiStatus: getDefaultAiStatus(modeParam) });
 });
 
@@ -1834,12 +1843,15 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
 
   try {
     const preferred = providerMode === 'local' ? 'local' : 'gemini';
-    const { result: parsed, aiStatus } = await runAiTaskWithFallback(preferred, (provider) =>
+    const { result: parsed, aiStatus } = await runAiTaskForOwner(
+      preferred,
+      (provider) =>
       provider.parseCommand(String(text), {
         parties: scopedParties,
         products: scopedProducts,
         businessSummary,
-      })
+      }),
+      aiSourcesFor(db, { businessId: s.businessId, userId: s.userId })
     );
 
     // If AI returned a sale or purchase draft with valid party and lines, run deterministic engine for ALL numbers!
@@ -1920,7 +1932,7 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
       return;
     }
 
-    if (providerMode === 'local' || !isGeminiConfigured()) {
+    if (providerMode === 'local' || (!isGeminiConfigured() && !aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }).some(canHear))) {
       res.status(503).json({
         error: 'تبدیل گفتار سرور نیازمند اتصال آنلاین هوش مصنوعی است؛ می‌توانید از تشخیص گفتار مرورگر یا تایپ دستور استفاده کنید.',
         aiStatus: getDefaultAiStatus('local'),
@@ -1929,14 +1941,17 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
     }
 
     try {
-      transcript = await transcribeAudioCommand(base64Data, mimeType, cleanLang);
+      transcript = await transcribeForOwner(base64Data, mimeType, cleanLang, aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }));
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (msg.includes('صدایی در فایل ارسالی تشخیص داده نشد')) {
         res.status(400).json({ error: msg });
         return;
       }
-      const aiStatus = recordAiFallback(AI_MODELS.transcribe, err, 30_000);
+      // Only a failure of the shared service starts its cool-down.
+      const aiStatus = isGeminiConfigured()
+        ? recordAiFallback(AI_MODELS.transcribe, err, 30_000)
+        : getDefaultAiStatus('local');
       res.status(503).json({
         error: aiStatus.reason || 'تبدیل صدا موقتاً در دسترس نیست. لطفاً دستور را تایپ کنید.',
         aiStatus,
@@ -1961,7 +1976,9 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
 
   try {
     const preferred = providerMode === 'local' ? 'local' : 'gemini';
-    const { result: parsed, aiStatus } = await runAiTaskWithFallback(preferred, (provider) =>
+    const { result: parsed, aiStatus } = await runAiTaskForOwner(
+      preferred,
+      (provider) =>
       provider.parseCommand(transcript, {
         parties,
         products: products.map((p) => ({
@@ -1970,7 +1987,8 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
           unit: p.unit,
           unitPriceRial: p.unit_price_rial,
         })),
-      })
+      }),
+      aiSourcesFor(db, { businessId: s.businessId, userId: s.userId })
     );
 
     if (
@@ -2076,7 +2094,13 @@ app.post(
       typeof sourceName === 'string' && sourceName.trim().length > 0
         ? sourceName.replace(/[\\/\u0000-\u001f]/g, '_').trim().slice(0, 180)
         : 'historical-document';
-    const cooldown = getActiveFallbackCooldown();
+    const readDocument = (provider: AiProvider) => provider.analyzeHistoricalDocument(base64Data, mimeType, cleanSourceName);
+    const personal = await tryAiSources(
+      undefined,
+      aiSourcesFor(db, { businessId: session.businessId, userId: session.userId }),
+      readDocument
+    );
+    const cooldown = personal.answered ? null : getActiveFallbackCooldown();
     if (cooldown) {
       res.status(503).json({
         error: `${cooldown.reason}. تحلیل سند آرشیوی فعلاً در دسترس نیست؛ فایل اصلی شما ذخیره نشده است.`,
@@ -2086,9 +2110,8 @@ app.post(
     }
 
     try {
-      const provider = getActiveAiProvider('gemini');
-      const analysis = await provider.analyzeHistoricalDocument(base64Data, mimeType, cleanSourceName);
-      const aiStatus = recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
+      const analysis = personal.answered ? personal.result : await readDocument(getActiveAiProvider('gemini'));
+      const aiStatus = personal.answered ? personal.aiStatus : recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
       const intakeId = `hdi_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const sourceHash = createHash('sha256').update(Buffer.from(base64Data, 'base64')).digest('hex');
       const createdAtIso = new Date().toISOString();
@@ -2224,17 +2247,9 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
     .prepare('SELECT id, name, unit, unit_price_rial, sku FROM products WHERE business_id = ?')
     .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number; sku?: string | null }>;
 
+  let personalFailures: string[] = [];
   try {
-    const cooldown = providerMode === 'local' ? null : getActiveFallbackCooldown();
-    if (cooldown) {
-      res.status(503).json({
-        error: `${cooldown.reason}. تصویر در این حالت بدون هوش مصنوعی آنلاین قابل استخراج خودکار نیست؛ چند لحظه دیگر دوباره امتحان کنید یا فاکتور را دستی ثبت کنید.`,
-        aiStatus: cooldown,
-      });
-      return;
-    }
-    const provider = getActiveAiProvider(providerMode === 'local' ? 'local' : undefined);
-    const extracted = await provider.extractInvoiceFromImage(base64Data, mimeType, {
+    const readInvoice = (provider: AiProvider) => provider.extractInvoiceFromImage(base64Data, mimeType, {
       parties,
       products: products.map((p) => ({
         id: p.id,
@@ -2243,7 +2258,20 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
         unitPriceRial: p.unit_price_rial,
       })),
     });
-    const onlineStatus = recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
+    const personal = await tryAiSources(providerMode === 'local' ? 'local' : undefined, aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }), readInvoice);
+    personalFailures = personal.failures;
+    const cooldown = personal.answered || providerMode === 'local' ? null : getActiveFallbackCooldown();
+    if (cooldown) {
+      res.status(503).json({
+        error: `${cooldown.reason}. تصویر در این حالت بدون هوش مصنوعی آنلاین قابل استخراج خودکار نیست؛ چند لحظه دیگر دوباره امتحان کنید یا فاکتور را دستی ثبت کنید.`,
+        aiStatus: cooldown,
+      });
+      return;
+    }
+    const extracted = personal.answered
+      ? personal.result
+      : await readInvoice(getActiveAiProvider(providerMode === 'local' ? 'local' : undefined));
+    const onlineStatus = personal.answered ? personal.aiStatus : recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
 
     const expectedPartyType =
       extracted.invoiceType === 'purchase' || extracted.invoiceType === 'purchase_return'
@@ -2341,7 +2369,7 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
       ? rawMsg
       : aiStatus.reason || 'سرویس آنلاین استخراج تصویر موقتاً در دسترس نیست. چند ثانیه دیگر دوباره امتحان کنید یا فاکتور را دستی ثبت کنید.';
     res.status(503).json({
-      error: friendly,
+      error: [personalFailures.join(' '), friendly].filter(Boolean).join(' '),
       aiStatus,
     });
   }
@@ -2378,17 +2406,9 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
     .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
     .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
 
+  let personalFailures: string[] = [];
   try {
-    const cooldown = providerMode === 'local' ? null : getActiveFallbackCooldown();
-    if (cooldown) {
-      res.status(503).json({
-        error: `${cooldown.reason}. لطفاً چند لحظه دیگر تلاش کنید یا مشخصات چک را دستی وارد کنید.`,
-        aiStatus: cooldown,
-      });
-      return;
-    }
-    const provider = getActiveAiProvider(providerMode === 'local' ? 'local' : undefined);
-    const extracted = await provider.extractCheckFromImage(base64Data, mimeType, {
+    const readCheck = (provider: AiProvider) => provider.extractCheckFromImage(base64Data, mimeType, {
       parties,
       products: products.map((p) => ({
         id: p.id,
@@ -2397,7 +2417,20 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
         unitPriceRial: p.unit_price_rial,
       })),
     });
-    const onlineStatus = recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
+    const personal = await tryAiSources(providerMode === 'local' ? 'local' : undefined, aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }), readCheck);
+    personalFailures = personal.failures;
+    const cooldown = personal.answered || providerMode === 'local' ? null : getActiveFallbackCooldown();
+    if (cooldown) {
+      res.status(503).json({
+        error: `${cooldown.reason}. لطفاً چند لحظه دیگر تلاش کنید یا مشخصات چک را دستی وارد کنید.`,
+        aiStatus: cooldown,
+      });
+      return;
+    }
+    const extracted = personal.answered
+      ? personal.result
+      : await readCheck(getActiveAiProvider(providerMode === 'local' ? 'local' : undefined));
+    const onlineStatus = personal.answered ? personal.aiStatus : recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
 
     const matchedParty =
       parties.find((p) => persianMatch(p.name, extracted.partyName)) ??
@@ -2421,7 +2454,7 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
       ? rawMsg
       : aiStatus.reason || 'خواندن آنلاین تصویر چک موقتاً در دسترس نیست. لطفاً چند لحظه دیگر تلاش کنید یا مشخصات چک را دستی وارد کنید.';
     res.status(503).json({
-      error: friendly,
+      error: [personalFailures.join(' '), friendly].filter(Boolean).join(' '),
       aiStatus,
     });
   }
@@ -2585,6 +2618,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       snapshot,
       session: { userId: s.userId, role: s.role, name: s.name },
       providerMode: providerMode === 'local' ? 'local' : 'gemini',
+      aiSources: aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }),
       lang: lang === 'en' ? 'en' : snapshot.business.settings.language ?? 'fa',
       uiContext: {
         activeWorkspace: typeof rawUi.activeWorkspace === 'string' ? rawUi.activeWorkspace.slice(0, 60) : undefined,
@@ -2824,6 +2858,7 @@ registerMasterDataRoutes(app);
 registerOsCoreRoutes(app);
 registerWorkCenterRoutes(app);
 registerAiCommandCenterRoutes(app);
+registerAiAccountRoutes(app);
 registerExperienceOsRoutes(app);
 registerEnterpriseOpsRoutes(app);
 registerSearchRoutes(app);

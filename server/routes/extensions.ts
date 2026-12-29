@@ -40,7 +40,7 @@ import {
   scanBusinessAnomalies,
 } from '../ai/agent.ts';
 import { isGeminiConfigured } from '../ai/config.ts';
-import { synthesizeBriefAudio } from '../ai/provider.ts';
+import { aiSourcesFor, canSpeak, speakForOwner } from '../ai/sources.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
 import { appendAuditLog, db, getBusinessById, insertAuditLogRow } from '../db.ts';
 import { createRateLimiter } from '../middleware/security.ts';
@@ -751,6 +751,7 @@ export function registerExtensionRoutes(app: Express): void {
         snapshot,
         session: { userId: s.userId, role: s.role },
         providerMode: providerMode === 'local' ? 'local' : undefined,
+        aiSources: aiSourcesFor(db, { businessId: s.businessId, userId: s.userId }),
         lang: lang === 'en' ? 'en' : snapshot.business.settings.language ?? 'fa',
       });
       res.json({ agent: result });
@@ -1757,19 +1758,21 @@ export function registerExtensionRoutes(app: Express): void {
       res.status(400).json({ error: 'متنی برای خواندن ارسال نشده است.' });
       return;
     }
-    if (!isGeminiConfigured()) {
-      res.json({ fallbackToBrowser: true, reason: 'کلید Gemini در دسترس نیست' });
+    const session = req.session!;
+    const speechSources = aiSourcesFor(db, { businessId: session.businessId, userId: session.userId }).filter(canSpeak);
+    if (!isGeminiConfigured() && speechSources.length === 0) {
+      res.json({ fallbackToBrowser: true, reason: 'سرویس گفتار سرور در دسترس نیست' });
       return;
     }
     try {
-      const audioBase64 = await synthesizeBriefAudio(String(text), lang === 'en' ? 'en' : 'fa');
+      const audioBase64 = await speakForOwner(String(text), lang === 'en' ? 'en' : 'fa', speechSources);
       if (!audioBase64) {
         res.json({ fallbackToBrowser: true });
         return;
       }
       res.json({
         audioDataUrl: `data:audio/wav;base64,${audioBase64}`,
-        provider: 'gemini-3.8-flash-lite-tts',
+        provider: speechSources[0] ? `${speechSources[0].label}` : 'gemini-3.8-flash-lite-tts',
       });
     } catch {
       res.json({ fallbackToBrowser: true });
