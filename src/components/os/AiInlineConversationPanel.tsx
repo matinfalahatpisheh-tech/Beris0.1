@@ -73,7 +73,7 @@ interface AiInlineConversationPanelProps {
   onQuestionConsumed: (id: string) => void;
   token: string;
   businessId: string;
-  aiProviderMode: 'gemini' | 'local';
+  aiProviderMode: 'beris' | 'local';
   lang: 'fa' | 'en';
   activeWorkspace: string;
   activeSubTab?: string;

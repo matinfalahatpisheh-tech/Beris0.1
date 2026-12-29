@@ -16,8 +16,8 @@ const analysis = {
   analysisId: 'wba_1',
   sourceName: 'inventory-control.xlsx',
   createdAtIso: '2026-12-21T11:00:00.000Z',
-  providerName: 'gemini-test',
-  modelId: 'gemini-test',
+  providerName: 'test-model',
+  modelId: 'test-model',
   evidence: {
     fileSizeBytes: 1024,
     workbookDateSystem: '1900',
@@ -116,7 +116,7 @@ afterEach(() => {
 });
 
 describe('Workbook intelligence modal', () => {
-  it('does not upload before the user explicitly confirms masked Gemini analysis', async () => {
+  it('does not upload before the person asks for the analysis, and says the file stays on the computer', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     render(
@@ -130,18 +130,15 @@ describe('Workbook intelligence modal', () => {
     });
     fireEvent.change(screen.getByLabelText('انتخاب فایل Excel'), { target: { files: [file] } });
     const analyzeButton = screen.getByRole('button', { name: 'تحلیل هوشمند فایل' });
-    expect((analyzeButton as HTMLButtonElement).disabled).toBe(true);
     expect(fetchMock).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByLabelText(/تأیید می‌کنم نمونه‌های محدود/));
     expect((analyzeButton as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText(/به سرویس بیرونی فرستاده نمی‌شود/)).toBeTruthy();
   });
 
-  it('uploads XLSX only after consent and renders the semantic workbook map and risk warnings', async () => {
+  it('uploads XLSX and renders the semantic workbook map and risk warnings', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const request = JSON.parse(String(init?.body));
       expect(request.sourceName).toBe('inventory-control.xlsx');
-      expect(request.confirmExternalAnalysis).toBe(true);
       expect(request.workbookDataUrl).toMatch(/^data:application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet;base64,/);
       return response(analysis);
     });
@@ -156,7 +153,6 @@ describe('Workbook intelligence modal', () => {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     });
     fireEvent.change(screen.getByLabelText('انتخاب فایل Excel'), { target: { files: [file] } });
-    fireEvent.click(screen.getByLabelText(/تأیید می‌کنم نمونه‌های محدود/));
     fireEvent.click(screen.getByRole('button', { name: 'تحلیل هوشمند فایل' }));
 
     expect(await screen.findByText('این فایل گردش خرید و ورود کالا را مدیریت می‌کند.')).toBeTruthy();

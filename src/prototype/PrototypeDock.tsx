@@ -1,26 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { Camera, Mic, Send, Sparkles, Square } from 'lucide-react';
+import { Camera, Mic, Send, Sparkles } from 'lucide-react';
 import type { PrototypeAction } from './state.ts';
 import type { PrototypeState } from './types.ts';
-
-interface SpeechResultLike {
-  0: { transcript: string };
-  length: number;
-}
-interface SpeechEventLike {
-  results: ArrayLike<SpeechResultLike>;
-}
-interface SpeechRecognitionLike {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: SpeechEventLike) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-}
-type SpeechConstructor = new () => SpeechRecognitionLike;
 
 export function PrototypeDock({
   state,
@@ -34,8 +15,6 @@ export function PrototypeDock({
   onOpenCommand: () => void;
 }) {
   const [input, setInput] = useState('');
-  const [recording, setRecording] = useState(false);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function submitPrompt(event: FormEvent) {
@@ -48,53 +27,7 @@ export function PrototypeDock({
   }
 
   function toggleVoice() {
-    if (recording && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setRecording(false);
-      return;
-    }
-
-    const speechWindow = window as Window & {
-      SpeechRecognition?: SpeechConstructor;
-      webkitSpeechRecognition?: SpeechConstructor;
-    };
-    const SpeechCtor = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
-    if (!SpeechCtor) {
-      dispatch({ type: 'SHOW_TOAST', message: 'مرورگر فعلی ورودی گفتاری را پشتیبانی نمی‌کند. از تایپ فرمان استفاده کنید.', tone: 'warning' });
-      return;
-    }
-
-    try {
-      const recognition = new SpeechCtor();
-      recognition.lang = 'fa-IR';
-      recognition.continuous = false;
-      recognition.interimResults = false;
-      recognition.onresult = (event) => {
-        const transcript = event.results?.[0]?.[0]?.transcript?.trim();
-        setRecording(false);
-        recognitionRef.current = null;
-        if (transcript) {
-          dispatch({ type: 'SET_AI_DRAWER', open: true });
-          dispatch({ type: 'ASK_AI', prompt: transcript, activeContext: state.contextStack.at(-1) ?? null });
-        }
-      };
-      recognition.onerror = () => {
-        setRecording(false);
-        recognitionRef.current = null;
-        dispatch({ type: 'SHOW_TOAST', message: 'ضبط گفتار ناموفق بود. مجوز میکروفون و تنظیمات مرورگر را بررسی کنید.', tone: 'warning' });
-      };
-      recognition.onend = () => {
-        setRecording(false);
-        recognitionRef.current = null;
-      };
-      recognitionRef.current = recognition;
-      recognition.start();
-      setRecording(true);
-    } catch {
-      setRecording(false);
-      recognitionRef.current = null;
-      dispatch({ type: 'SHOW_TOAST', message: 'شروع ضبط صدا ممکن نشد. مجوز میکروفون را بررسی کنید.', tone: 'warning' });
-    }
+    dispatch({ type: 'SHOW_TOAST', message: 'فرمان صوتی در نسخهٔ نمایشی کار نمی‌کند؛ در نسخهٔ اصلی با مدل خود کسب‌وکار انجام می‌شود.', tone: 'info' });
   }
 
   function handleFile(file?: File) {
@@ -123,13 +56,11 @@ export function PrototypeDock({
           <button
             type="button"
             onClick={toggleVoice}
-            aria-label={recording ? 'توقف ضبط صدا' : 'فرمان صوتی'}
-            title={recording ? 'توقف ضبط صدا' : 'فرمان صوتی'}
-            className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center shrink-0 cursor-pointer ${
-              recording ? 'bg-[var(--status-danger)] text-white' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]'
-            }`}
+            aria-label="فرمان صوتی"
+            title="فرمان صوتی"
+            className="w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]"
           >
-            {recording ? <Square className="w-4 h-4 fill-current" /> : <Mic className="w-5 h-5" />}
+            <Mic className="w-5 h-5" />
           </button>
           <button
             type="button"

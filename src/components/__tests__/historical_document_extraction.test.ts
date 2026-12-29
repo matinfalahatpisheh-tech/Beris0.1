@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { GeminiAiProvider } from '../../../server/ai/provider.ts';
+import { ModelAiProvider } from '../../../server/ai/provider.ts';
+
+/** The model's answer is given by each test; the PDF is one picture per page. */
+const newProvider = () =>
+  new ModelAiProvider({ label: 'test', modelId: 'test' } as never, { renderPdf: async () => ({ pages: ['QQ=='], totalPages: 1 }) });
 
 describe('Historical document extraction normalization', () => {
   it('preserves signed ledger and bank amounts while converting Rial/Toman without changing their sign', async () => {
-    const provider = new GeminiAiProvider('test-key');
-    vi.spyOn(provider as any, 'callWithModelFailover').mockResolvedValue({
-      usedModel: 'gemini-test',
+    const provider = newProvider();
+    vi.spyOn(provider as any, 'ask').mockResolvedValue({
+      usedModel: 'test-model',
       outputText: JSON.stringify({
         documentKind: 'customer_ledger',
         title: 'دفتر حساب آزمایشی',
@@ -63,9 +67,9 @@ describe('Historical document extraction normalization', () => {
   });
 
   it('fails closed when extraction reaches the 150-row cap, even if the model reports no more rows', async () => {
-    const provider = new GeminiAiProvider('test-key');
-    vi.spyOn(provider as any, 'callWithModelFailover').mockResolvedValue({
-      usedModel: 'gemini-test',
+    const provider = newProvider();
+    vi.spyOn(provider as any, 'ask').mockResolvedValue({
+      usedModel: 'test-model',
       outputText: JSON.stringify({
         documentKind: 'product_catalog',
         title: 'فهرست بزرگ کالا',
@@ -90,9 +94,9 @@ describe('Historical document extraction normalization', () => {
   });
 
   it('marks a short extraction incomplete when the model reports more records', async () => {
-    const provider = new GeminiAiProvider('test-key');
-    vi.spyOn(provider as any, 'callWithModelFailover').mockResolvedValue({
-      usedModel: 'gemini-test',
+    const provider = newProvider();
+    vi.spyOn(provider as any, 'ask').mockResolvedValue({
+      usedModel: 'test-model',
       outputText: JSON.stringify({
         documentKind: 'product_catalog',
         title: 'فهرست ناقص کالا',
@@ -118,9 +122,9 @@ describe('Historical document extraction normalization', () => {
 
 
   it('rejects impossible calendar dates from historical OCR while preserving valid leap days', async () => {
-    const provider = new GeminiAiProvider('test-key');
-    vi.spyOn(provider as any, 'callWithModelFailover').mockResolvedValue({
-      usedModel: 'gemini-test',
+    const provider = newProvider();
+    vi.spyOn(provider as any, 'ask').mockResolvedValue({
+      usedModel: 'test-model',
       outputText: JSON.stringify({
         documentKind: 'customer_ledger',
         title: 'دفتر تاریخ‌دار آزمایشی',
