@@ -9,7 +9,12 @@ import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import type { AccountCode, JournalEntry, JournalLine } from '../../src/engine/types.ts';
 import { getBusinessById, insertAuditLogRow } from '../db.ts';
-import { assertActorAmountLimit, assertActorPermission } from './actorAuthorization.ts';
+import {
+  assertActorAmountLimit,
+  assertActorPermission,
+  enforceSegregationOfDuties,
+  sodAuditJson,
+} from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -481,7 +486,7 @@ export function reverseSettlementPaymentTx(
   actor: LifecycleActor,
   params: { paymentId: string; reason: string }
 ) {
-  assertActorPermission(
+  const auth = assertActorPermission(
     db, actor, 'finance.settlement.reverse', {}, 'فقط مالک، مدیر سیستم یا حسابدار مجاز به برگردان سند تسویه است.'
   );
   const reason = String(params.reason ?? '').trim();
@@ -493,9 +498,22 @@ export function reverseSettlementPaymentTx(
     const pay = db
       .prepare('SELECT * FROM settlement_payments WHERE id = ? AND business_id = ?')
       .get(params.paymentId, actor.businessId) as
-      | { id: string; status: string; party_name: string; journal_entry_id: string | null }
+      | {
+          id: string;
+          status: string;
+          party_name: string;
+          journal_entry_id: string | null;
+          created_by_user_id: string | null;
+          total_amount_rial: number;
+        }
       | undefined;
     if (!pay) throw new HttpServiceError(404, 'سند تسویه یافت نشد.');
+    assertActorAmountLimit(auth, Number(pay.total_amount_rial), { alone: false });
+    const sodException = enforceSegregationOfDuties(db, actor, auth, {
+      action: 'finance.payment.approve',
+      creatorUserId: pay.created_by_user_id,
+      amountRial: Number(pay.total_amount_rial),
+    });
     if (pay.status === 'reversed') {
       throw new HttpServiceError(400, 'این سند تسویه قبلاً برگردان شده است.');
     }
@@ -570,6 +588,7 @@ export function reverseSettlementPaymentTx(
       targetType: 'settlement_payment',
       targetId: pay.id,
       summary: `برگردان سند تسویه «${pay.party_name}» — دلیل: ${reason}`,
+      afterJson: sodAuditJson(sodException),
     });
 
     return { ok: true, id: pay.id, status: 'reversed', reversalJournalId };

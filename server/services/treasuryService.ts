@@ -5,6 +5,7 @@ import { formatToman } from '../../src/engine/money.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import { enforceSegregationOfDuties, resolveActorAuth, sodAuditJson, type SodException } from './actorAuthorization.ts';
 import { runInTransaction } from './transaction.ts';
 
 function genId(prefix: string): string {
@@ -309,7 +310,8 @@ export function runMultiSignalReconciliationTx(
 
     const payments = db
       .prepare(
-        `SELECT id, direction, party_name, date_iso, total_amount_rial, reference_number, method, bank_account_label
+        `SELECT id, direction, party_name, date_iso, total_amount_rial, reference_number, method, bank_account_label,
+                created_by_user_id
          FROM settlement_payments WHERE business_id = ? AND status = 'posted'`
       )
       .all(actor.businessId) as Array<{
@@ -321,6 +323,7 @@ export function runMultiSignalReconciliationTx(
       reference_number: string;
       method: string;
       bank_account_label: string;
+      created_by_user_id: string | null;
     }>;
 
     // Bucket unmatched-candidate payments by direction + amount so each statement only scores same-amount ones.
@@ -358,6 +361,10 @@ export function runMultiSignalReconciliationTx(
 
     const nowIso = new Date().toISOString();
     const matchedResults: Array<{ statementId: string; paymentId: string; score: number; signals: string[] }> = [];
+    const auth = resolveActorAuth(db, actor);
+    const creatorByPayment = new Map(payments.map((p) => [p.id, p.created_by_user_id]));
+    let sodException: SodException | null = null;
+    let skippedOwnPayments = 0;
 
     for (const s of stmts) {
       const sId = String(s.id);
@@ -411,6 +418,19 @@ export function runMultiSignalReconciliationTx(
       }
 
       if (best) {
+        // Confirming a match is an approval of the payment behind it, so its recorder leaves it to someone else.
+        try {
+          const exception = enforceSegregationOfDuties(db, actor, auth, {
+            action: 'treasury.reconciliation.approve',
+            creatorUserId: creatorByPayment.get(best.paymentId),
+            amountRial: sAmt,
+          });
+          sodException ??= exception;
+        } catch (err) {
+          if (!(err instanceof HttpServiceError)) throw err;
+          skippedOwnPayments += 1;
+          continue;
+        }
         const { dayDiff: _dayDiff, ...bestOut } = best;
         void _dayDiff;
         alreadyMatchedIds.add(best.paymentId);
@@ -440,10 +460,13 @@ export function runMultiSignalReconciliationTx(
       action: 'تطبیق چندسیگناله صورت‌حساب بانکی',
       targetType: 'bank_reconciliation',
       targetId: actor.businessId,
-      summary: `${matchedResults.length} تراکنش با بررسی چندسیگناله تطبیق داده شد`,
+      summary: `${matchedResults.length} تراکنش با بررسی چندسیگناله تطبیق داده شد${
+        skippedOwnPayments > 0 ? `؛ ${skippedOwnPayments} مورد به‌خاطر تفکیک وظایف برای نفر دوم ماند` : ''
+      }`,
+      afterJson: sodAuditJson(sodException),
     });
 
-    return { ok: true, matchedCount: matchedResults.length, matches: matchedResults };
+    return { ok: true, matchedCount: matchedResults.length, matches: matchedResults, skippedOwnPayments };
   });
 }
 

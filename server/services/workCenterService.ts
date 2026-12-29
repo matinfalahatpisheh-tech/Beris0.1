@@ -17,6 +17,7 @@ import type {
   UserPolicy,
 } from '../../src/engine/osContracts.ts';
 import { toPersianDigits } from '../../src/engine/persian.ts';
+import { evaluateSegregationOfDuties } from '../../src/engine/segregationOfDuties.ts';
 import {
   buildOcrDocumentDraft,
   deriveDefaultHandoffStateFromStage,
@@ -67,7 +68,9 @@ import {
   assertCanPrepareInvoice,
   authorizeInvoicePosting,
   effectiveRoleOf,
+  enforceSegregationOfDuties,
   resolveActorAuth,
+  sodAudit,
 } from './actorAuthorization.ts';
 import { canSeeAuditEntry, canSeeInvoice, canSeeReviewItem } from './recordVisibility.ts';
 import { runInTransaction } from './transaction.ts';
@@ -944,7 +947,7 @@ export function actOnHandoffTx(
 ): { handoff: EnhancedPodHandoff } {
   return runInTransaction(db, () => {
     // 1. Verify active user policy
-    const { roleId, policy } = getEffectiveRoleId(db, actor);
+    const { roleId, policy, auth } = getEffectiveRoleId(db, actor);
     if (policy && !policy.active) {
       throw new HttpServiceError(403, 'حساب کاربری غیرفعال است.');
     }
@@ -1000,14 +1003,16 @@ export function actOnHandoffTx(
     }
 
     // 8. Segregation of Duties on high-value completion
-    if (
-      params.operation === 'complete' &&
-      current.createdByUserId === actor.userId &&
-      roleId !== 'admin' &&
-      amountRial >= 50_000_000
-    ) {
-      throw new HttpServiceError(403, 'تفکیک وظایف: تحویل‌دهنده مجاز به تکمیل نهایی مبلغ بالا نیست.');
-    }
+    const sodException =
+      params.operation === 'complete'
+        ? enforceSegregationOfDuties(db, actor, auth, {
+            action: 'pod_handoff.complete',
+            creatorUserId: current.createdByUserId,
+            amountRial,
+            justification: reason,
+            refusalFa: 'تفکیک وظایف: تحویل‌دهنده مجاز به تکمیل نهایی مبلغ بالا نیست.',
+          })
+        : null;
 
     // 9. Derive next canonical state and deterministic stage (single source of truth)
     const nextState: HandoffActionState = rule.nextState;
@@ -1105,6 +1110,7 @@ export function actOnHandoffTx(
         stage: nextStage,
         assignedTo: nextAssignee,
         reason,
+        ...sodAudit(sodException),
       }),
     });
 
@@ -1245,8 +1251,14 @@ export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor, ctx?:
   for (const r of handoffRows) {
     const h = mapHandoffRow(r, podsMap, usersMap);
     if (!canAccessHandoff(h, actor, roleId, podsMap)) continue;
-    const isSelf = h.createdByUserId === actor.userId;
-    const selfBlocked = isSelf && roleId !== 'admin' && (h.amountRial ?? 0) >= 50_000_000;
+    const selfBlocked = !evaluateSegregationOfDuties({
+      action: 'pod_handoff.complete',
+      creatorUserId: h.createdByUserId,
+      actorUserId: actor.userId,
+      actorRole: actor.role,
+      isOwner: auth.isOwnerOrAdmin,
+      amountRial: h.amountRial ?? 0,
+    }).allowed;
     const evalRes = policy
       ? evaluateUserPolicyAction({
           policy,
@@ -1308,8 +1320,15 @@ export function listWorkApprovals(db: DatabaseSync, actor: LifecycleActor, ctx?:
     for (const r of prRows) {
       const lines = safeJsonParse<Array<{ netPayableRial: number }>>(r.lines_json, []);
       const totalNet = lines.reduce((sum, l) => sum + (l.netPayableRial || 0), 0);
-      const isSelf = r.created_by === actor.userId;
-      const selfBlocked = isSelf && roleId !== 'admin' && r.status === 'accountant_review';
+      const selfBlocked =
+        r.status === 'accountant_review' &&
+        !evaluateSegregationOfDuties({
+          action: 'payroll.approve',
+          creatorUserId: r.created_by,
+          actorUserId: actor.userId,
+          actorRole: actor.role,
+          isOwner: auth.isOwnerOrAdmin,
+        }).allowed;
       const canApprove = (roleId === 'admin' || roleId === 'accountant') && !selfBlocked;
       list.push({
         id: `payroll_run:${r.id}`,
@@ -1464,9 +1483,6 @@ export function decideApprovalTx(
       if (!pr) throw new HttpServiceError(404, 'لیست حقوق یافت نشد.');
 
       if (params.decision === 'approve') {
-        if (pr.created_by === actor.userId && roleId !== 'admin' && pr.status === 'accountant_review') {
-          throw new HttpServiceError(403, 'تفکیک وظایف: ایجادکننده مجاز به تأیید نهایی حقوق نیست.');
-        }
         const nextStatus: PayrollRun['status'] =
           pr.status === 'draft'
             ? 'accountant_review'

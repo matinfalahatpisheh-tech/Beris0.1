@@ -107,7 +107,14 @@ export function enforceSegregationOfDuties(
   db: DatabaseSync,
   actor: LifecycleActor,
   ctx: EffectivePermissionContext,
-  params: { action: SoDActionKind; creatorUserId?: string | null; amountRial?: number; justification?: string | null }
+  params: {
+    action: SoDActionKind;
+    creatorUserId?: string | null;
+    amountRial?: number;
+    justification?: string | null;
+    /** Tells the person what to do instead of the general refusal. */
+    refusalFa?: string;
+  }
 ): SodException | null {
   const result = evaluateSegregationOfDuties({
     action: params.action,
@@ -120,7 +127,11 @@ export function enforceSegregationOfDuties(
     authContext: ctx,
   });
   if (!result.allowed) {
-    throw new HttpServiceError(403, result.reasonFa ?? 'تفکیک وظایف: تأیید کار خود مجاز نیست.', { selfApproval: true });
+    throw new HttpServiceError(
+      403,
+      (result.conflictDetected ? params.refusalFa : undefined) ?? result.reasonFa ?? 'تفکیک وظایف: تأیید کار خود مجاز نیست.',
+      { selfApproval: true }
+    );
   }
   if (!result.usedException) return null;
   return {
@@ -131,6 +142,11 @@ export function enforceSegregationOfDuties(
         ? SOLO_BUSINESS_REASON_FA
         : result.reasonFa ?? 'استثنای مالک کسب‌وکار',
   };
+}
+
+/** The whole afterJson of an entry that has nothing else to record. */
+export function sodAuditJson(exception: SodException | null): string | undefined {
+  return exception ? JSON.stringify(sodAudit(exception)) : undefined;
 }
 
 /** Audit fields for an exception; empty when none was used. */

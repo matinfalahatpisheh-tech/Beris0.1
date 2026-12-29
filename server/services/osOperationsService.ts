@@ -26,7 +26,7 @@ import {
   roleIdToUserRole,
   userRoleToRoleId,
 } from '../../src/engine/policies.ts';
-import { evaluateSegregationOfDuties } from '../../src/engine/segregationOfDuties.ts';
+
 import type {
   EmployeeRecord,
   JournalEntry,
@@ -35,6 +35,7 @@ import type {
 } from '../../src/engine/types.ts';
 import { revokeAllUserSessions } from '../auth.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { enforceSegregationOfDuties, resolveActorAuth, sodAudit } from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -983,18 +984,13 @@ export function transitionPayrollRunTx(
     }
 
     // Maker-checker control via canonical Segregation of Duties engine
-    if (params.nextStatus === 'approved') {
-      const sod = evaluateSegregationOfDuties({
-        action: 'payroll.approve',
-        creatorUserId: row.created_by,
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        isOwner: actor.role === 'owner',
-      });
-      if (!sod.allowed) {
-        throw new HttpServiceError(403, sod.reasonFa ?? 'طبق کنترل تفکیک وظایف، تهیه‌کننده لیست حقوق مجاز به تأیید نهایی لیست خودش نیست.');
-      }
-    }
+    const sodException =
+      params.nextStatus === 'approved'
+        ? enforceSegregationOfDuties(db, actor, resolveActorAuth(db, actor), {
+            action: 'payroll.approve',
+            creatorUserId: row.created_by,
+          })
+        : null;
 
     const lines = JSON.parse(row.lines_json) as PayrollLine[];
     const nowIso = new Date().toISOString();
@@ -1108,7 +1104,7 @@ export function transitionPayrollRunTx(
       targetId: row.id,
       summary: `وضعیت لیست حقوق ${row.period_jalali} به «${params.nextStatus}» تغییر یافت`,
       beforeJson: JSON.stringify({ status: row.status }),
-      afterJson: JSON.stringify({ status: params.nextStatus, journalEntryId }),
+      afterJson: JSON.stringify({ status: params.nextStatus, journalEntryId, ...sodAudit(sodException) }),
     });
 
     return {

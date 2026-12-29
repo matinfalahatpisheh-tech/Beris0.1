@@ -3,8 +3,14 @@ import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts'
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
-import { evaluateSegregationOfDuties } from '../../src/engine/segregationOfDuties.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import {
+  assertActorPermission,
+  enforceSegregationOfDuties,
+  resolveActorAuth,
+  sodAuditJson,
+  type SodException,
+} from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -274,7 +280,7 @@ export function decidePurchaseRequisitionTx(
     const row = db
       .prepare('SELECT * FROM purchase_requisitions WHERE id = ? AND business_id = ?')
       .get(params.prId, actor.businessId) as
-      | { id: string; number: string; status: string; requested_by_user_id: string }
+      | { id: string; number: string; status: string; requested_by_user_id: string; estimated_total_rial: number }
       | undefined;
     if (!row) throw new HttpServiceError(404, 'درخواست خرید یافت نشد.');
     if (row.status !== 'pending_approval' && row.status !== 'draft') {
@@ -282,17 +288,16 @@ export function decidePurchaseRequisitionTx(
     }
 
     // Segregation of duties: non-owner cannot self-approve their own requisition
+    let sodException: SodException | null = null;
     if (params.decision === 'approve') {
-      const sod = evaluateSegregationOfDuties({
+      const auth = assertActorPermission(db, actor, 'procurement.request.approve', {
+        amountRial: Number(row.estimated_total_rial ?? 0),
+      });
+      sodException = enforceSegregationOfDuties(db, actor, auth, {
         action: 'procurement.pr.approve',
         creatorUserId: row.requested_by_user_id,
-        actorUserId: actor.userId,
-        actorRole: actor.role,
-        isOwner: actor.role === 'owner',
+        amountRial: Number(row.estimated_total_rial ?? 0),
       });
-      if (!sod.allowed) {
-        throw new HttpServiceError(403, sod.reasonFa ?? 'تأیید درخواست خرید خودتان طبق اصل تفکیک وظایف مجاز نیست.');
-      }
     }
 
     const nextStatus = params.decision === 'approve' ? 'approved' : 'rejected';
@@ -317,6 +322,7 @@ export function decidePurchaseRequisitionTx(
       targetType: 'purchase_requisition',
       targetId: row.id,
       summary: `${row.number} -> ${nextStatus}${reason ? ` (${reason})` : ''}`,
+      afterJson: sodAuditJson(sodException),
     });
 
     return { ok: true, id: row.id, status: nextStatus };
@@ -355,12 +361,24 @@ export function createPurchaseOrderTx(
       .get(String(params.warehouseId), actor.businessId) as { id: string } | undefined;
     if (!warehouse) throw new HttpServiceError(404, 'انبار مقصد یافت نشد.');
 
+    let independentlyApprovedRial = 0;
     if (params.requisitionId) {
       const pr = db
-        .prepare('SELECT id, status, converted_po_id FROM purchase_requisitions WHERE id = ? AND business_id = ?')
+        .prepare(
+          'SELECT id, status, converted_po_id, approved_by_user_id, estimated_total_rial FROM purchase_requisitions WHERE id = ? AND business_id = ?'
+        )
         .get(params.requisitionId, actor.businessId) as
-        | { id: string; status: string; converted_po_id: string | null }
+        | {
+            id: string;
+            status: string;
+            converted_po_id: string | null;
+            approved_by_user_id: string | null;
+            estimated_total_rial: number;
+          }
         | undefined;
+      if (pr?.approved_by_user_id && pr.approved_by_user_id !== actor.userId) {
+        independentlyApprovedRial = Number(pr.estimated_total_rial ?? 0);
+      }
       if (!pr) throw new HttpServiceError(404, 'درخواست خرید مرجع یافت نشد.');
       if (pr.status !== 'approved') {
         throw new HttpServiceError(400, 'فقط درخواست خرید تأییدشده قابل تبدیل به سفارش خرید است.');
@@ -402,6 +420,17 @@ export function createPurchaseOrderTx(
     if (!Number.isSafeInteger(totalAmountRial)) {
       throw new HttpServiceError(400, 'مبلغ کل سفارش خرید از محدوده مجاز بیشتر است.');
     }
+    // An order within a request somebody else approved is already a two-person decision.
+    const sodException =
+      totalAmountRial <= independentlyApprovedRial
+        ? null
+        : enforceSegregationOfDuties(db, actor, resolveActorAuth(db, actor), {
+            action: 'procurement.po.approve',
+            creatorUserId: actor.userId,
+            amountRial: totalAmountRial,
+            refusalFa:
+              'سفارش خرید با این مبلغ باید بر پایه درخواست خریدی صادر شود که مالک یا حسابدار با همین مبلغ یا بیشتر تأیید کرده باشد.',
+          });
     const id = genId('po');
     const number = nextDocNumber(db, 'purchase_orders', 'PO', actor.businessId);
     const nowIso = new Date().toISOString();
@@ -446,6 +475,7 @@ export function createPurchaseOrderTx(
       targetType: 'purchase_order',
       targetId: id,
       summary: `سفارش خرید ${number} برای «${supplier.name}» به مبلغ ${formatToman(totalAmountRial)} (بدون تغییر موجودی انبار)`,
+      afterJson: sodAuditJson(sodException),
     });
 
     return { id, number, status: 'ordered', totalAmountRial, lines: resolvedLines };
