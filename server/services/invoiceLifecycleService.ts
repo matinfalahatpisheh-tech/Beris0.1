@@ -9,6 +9,7 @@ import {
 import {
   allocateFefoBatches,
   allocatePurchaseCostsToLines,
+  nonStockPurchaseRial,
   computeInventoryCostAllocation,
 } from '../../src/engine/inventory.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
@@ -23,6 +24,7 @@ import type {
   InvoiceLineInput,
   InvoiceRecord,
   InvoiceType,
+  JournalEntry,
   OcrReviewItem,
   ProductBatch,
   StockValuationLayer,
@@ -107,6 +109,15 @@ function productFilterSql(column: string, productIds?: string[]): string {
 
 function distinctProductIds(lines: Array<{ productId?: string }>): string[] {
   return [...new Set(lines.map((l) => l.productId).filter((id): id is string => Boolean(id)))];
+}
+
+/** A line that names a product must name one of this business, or its goods would silently miss the stock. */
+function assertProductsExist(db: DatabaseSync, businessId: string, lines: InvoiceLineInput[]): void {
+  const ids = distinctProductIds(lines);
+  if (ids.length === 0) return;
+  const known = loadProductsMap(db, businessId, ids);
+  const missing = lines.find((l) => l.productId && !known.has(l.productId));
+  if (missing) throw new HttpServiceError(400, `کالای ردیف «${missing.description}» در این کسب‌وکار یافت نشد.`);
 }
 
 export function loadProductsMap(db: DatabaseSync, businessId: string, productIds?: string[]): Map<string, ProductRow> {
@@ -1142,6 +1153,10 @@ function applyConfirmedInventoryEffects(
   };
 }
 
+function buildInvoiceJournal(inv: InvoiceRecord, nowIso: string): JournalEntry {
+  return generateJournalForInvoice(inv, nowIso, { trackInventoryInLedger: true, nonStockRial: nonStockPurchaseRial(inv) });
+}
+
 export function insertJournalEntryRow(db: DatabaseSync, journal: ReturnType<typeof generateJournalForInvoice>): void {
   db.prepare(
     `INSERT INTO journal_entries (
@@ -1270,6 +1285,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       throw new HttpServiceError(400, 'طرف‌حساب انتخاب‌شده در این کسب‌وکار یافت نشد.');
     }
 
+    assertProductsExist(db, actor.businessId, params.lines);
     assertPeriodNotLocked(issueDateIso, biz.settings.lockedUntilIso);
     const id = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
     const effectiveTaxBps =
@@ -1372,7 +1388,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
     if (finalConfirmNow) {
       assertNoReceiptConflict(db, actor.businessId, record, params.separateFromReceipts);
       record = applyConfirmedInventoryEffects(db, actor, biz, record, nowIso, params);
-      const journal = generateJournalForInvoice(record, nowIso, { trackInventoryInLedger: true });
+      const journal = buildInvoiceJournal(record, nowIso);
       insertJournalEntryRow(db, journal);
       recordInvoiceChequeTx(db, actor, record);
     }
@@ -1521,6 +1537,7 @@ export function confirmDraftInvoiceTx(
     ) {
       inv.inventoryReceiptManaged = true;
     }
+    assertProductsExist(db, actor.businessId, inv.lines);
     assertNoReceiptConflict(db, actor.businessId, inv, params.separateFromReceipts);
 
     if (inv.type === 'purchase' && inv.inventoryReceiptManaged && !assertMatchesOwnReceipt(db, actor.businessId, inv)) {
@@ -1625,7 +1642,7 @@ export function confirmDraftInvoiceTx(
     if (!(updated.type === 'purchase' && updated.inventoryReceiptManaged)) {
       updated = applyConfirmedInventoryEffects(db, actor, biz, updated, nowIso, params);
     }
-    const journal = generateJournalForInvoice(updated, nowIso, { trackInventoryInLedger: true });
+    const journal = buildInvoiceJournal(updated, nowIso);
     insertJournalEntryRow(db, journal);
     recordInvoiceChequeTx(db, actor, updated);
 
@@ -1765,7 +1782,7 @@ export function convertDocumentToInvoiceTx(
 
     assertNoReceiptConflict(db, actor.businessId, newInv);
     newInv = applyConfirmedInventoryEffects(db, actor, biz, newInv, nowIso);
-    const journal = generateJournalForInvoice(newInv, nowIso, { trackInventoryInLedger: true });
+    const journal = buildInvoiceJournal(newInv, nowIso);
     insertJournalEntryRow(db, journal);
     recordInvoiceChequeTx(db, actor, newInv);
 
@@ -2367,7 +2384,7 @@ export function resolveReviewItemTx(
 
     if (!isOcrPurchaseDraft) {
       inv = applyConfirmedInventoryEffects(db, actor, biz, inv, nowIso);
-      const journal = generateJournalForInvoice(inv, nowIso, { trackInventoryInLedger: true });
+      const journal = buildInvoiceJournal(inv, nowIso);
       insertJournalEntryRow(db, journal);
     }
 

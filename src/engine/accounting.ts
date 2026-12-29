@@ -220,7 +220,7 @@ export function generateJournalForInvoice(
     | 'stockCostRial'
   >,
   nowIso: string,
-  options: { trackInventoryInLedger?: boolean } = {}
+  options: { trackInventoryInLedger?: boolean; nonStockRial?: number } = {}
 ): JournalEntry {
   const lines: JournalLine[] = [];
   const cogsTotalRial =
@@ -228,6 +228,9 @@ export function generateJournalForInvoice(
       ? invoice.cogsTotalRial
       : 0;
   const trackInventory = Boolean(options.trackInventoryInLedger) || cogsTotalRial > 0;
+  // Purchase lines that bring in no goods are an expense of the period.
+  const nonStockRial = trackInventory ? (options.nonStockRial ?? 0) : 0;
+  const goodsRial = invoice.taxableBaseRial - nonStockRial;
   const purchaseAssetAccount: AccountCode = trackInventory ? '1200' : '5100';
   const purchaseVatAccount: AccountCode = trackInventory ? '1310' : '2200';
 
@@ -350,12 +353,17 @@ export function generateJournalForInvoice(
       });
     }
   } else if (invoice.type === 'purchase') {
-    lines.push({
-      accountCode: purchaseAssetAccount,
-      accountName: ACCOUNT_NAMES[purchaseAssetAccount],
-      debitRial: invoice.taxableBaseRial,
-      creditRial: 0,
-    });
+    if (goodsRial > 0 || nonStockRial === 0) {
+      lines.push({
+        accountCode: purchaseAssetAccount,
+        accountName: ACCOUNT_NAMES[purchaseAssetAccount],
+        debitRial: goodsRial,
+        creditRial: 0,
+      });
+    }
+    if (nonStockRial > 0) {
+      lines.push({ accountCode: '6100', accountName: ACCOUNT_NAMES['6100'], debitRial: nonStockRial, creditRial: 0 });
+    }
     if (invoice.taxTotalRial > 0) {
       lines.push({
         accountCode: purchaseVatAccount,
@@ -427,7 +435,7 @@ export function generateJournalForInvoice(
       });
     }
     // Goods leave at their own cost; what the supplier credits more or less is a stock difference.
-    const stockCostRial = trackInventory ? (invoice.stockCostRial ?? invoice.taxableBaseRial) : invoice.taxableBaseRial;
+    const stockCostRial = trackInventory ? (invoice.stockCostRial ?? goodsRial) : goodsRial;
     if (stockCostRial > 0) {
       lines.push({
         accountCode: purchaseAssetAccount,
@@ -436,7 +444,7 @@ export function generateJournalForInvoice(
         creditRial: stockCostRial,
       });
     }
-    const priceDifferenceRial = invoice.taxableBaseRial - stockCostRial;
+    const priceDifferenceRial = goodsRial - stockCostRial;
     if (priceDifferenceRial !== 0) {
       lines.push({
         accountCode: '5300',
@@ -444,6 +452,9 @@ export function generateJournalForInvoice(
         debitRial: priceDifferenceRial < 0 ? -priceDifferenceRial : 0,
         creditRial: priceDifferenceRial > 0 ? priceDifferenceRial : 0,
       });
+    }
+    if (nonStockRial > 0) {
+      lines.push({ accountCode: '6100', accountName: ACCOUNT_NAMES['6100'], debitRial: 0, creditRial: nonStockRial });
     }
     if (invoice.taxTotalRial > 0) {
       lines.push({

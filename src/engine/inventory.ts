@@ -589,6 +589,18 @@ export function allocatePurchaseCostsToLines(
   return allocations.map((allocatedTotalRial, lineIndex) => ({ lineIndex, allocatedTotalRial }));
 }
 
+/** The part of a purchase (or purchase return) that belongs to lines without a product, such as freight or a service. */
+export function nonStockPurchaseRial(invoice: {
+  type: string;
+  taxableBaseRial: number;
+  lines: Array<{ productId?: string; qty: number; netRial: number }>;
+}): number {
+  if (invoice.type !== 'purchase' && invoice.type !== 'purchase_return') return 0;
+  return allocatePurchaseCostsToLines(invoice.lines, invoice.taxableBaseRial)
+    .filter((a) => !invoice.lines[a.lineIndex].productId)
+    .reduce((s, a) => s + a.allocatedTotalRial, 0);
+}
+
 export interface FourBucketStockRow {
   productId: string;
   productName: string;

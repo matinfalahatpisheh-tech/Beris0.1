@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { ACCOUNT_NAMES, assertJournalBalanced, assertPeriodNotLocked } from '../../src/engine/accounting.ts';
-import { computeInventoryCostAllocation } from '../../src/engine/inventory.ts';
+import { computeInventoryCostAllocation, nonStockPurchaseRial } from '../../src/engine/inventory.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman, roundHalfUp } from '../../src/engine/money.ts';
-import type { JournalLine, StockValuationLayer } from '../../src/engine/types.ts';
+import type { InvoiceRecord, JournalLine, StockValuationLayer } from '../../src/engine/types.ts';
 import { insertAuditLogRow } from '../db.ts';
 import { warehouseStockQty } from './batchStockService.ts';
 import {
@@ -334,6 +334,8 @@ export interface InventoryLedgerPosition {
   pendingReturnsRial: number;
   /** What 1200 lacks (positive) or carries too much (negative). */
   gapRial: number;
+  /** Services and other lines without a product that an older version booked to 1200; part of the gap. */
+  servicesInStockRial: number;
   quantityMismatches: Array<{ productId: string; name: string; stockQty: number; layerQty: number }>;
 }
 
@@ -425,7 +427,21 @@ export function computeInventoryLedgerPosition(db: DatabaseSync, businessId: str
     ).total
   );
 
+  let servicesInStockRial = 0;
+  for (const row of db
+    .prepare(
+      `SELECT i.data_json FROM invoices i JOIN journal_entries j ON j.business_id = i.business_id AND j.reference_id = i.id AND j.is_reversal = 0
+       WHERE i.business_id = ? AND i.status = 'confirmed' AND i.type IN ('purchase', 'purchase_return') AND json_valid(i.data_json)
+         AND j.lines_json LIKE '%"1200"%' AND j.lines_json NOT LIKE '%"6100"%'`
+    )
+    .all(businessId) as Array<{ data_json: string }>) {
+    const invoice = JSON.parse(row.data_json) as InvoiceRecord;
+    if (!Array.isArray(invoice.lines)) continue;
+    servicesInStockRial += (invoice.type === 'purchase' ? 1 : -1) * nonStockPurchaseRial(invoice);
+  }
+
   return {
+    servicesInStockRial,
     layerValueRial,
     ledgerInventoryRial,
     pendingReceiptsRial,

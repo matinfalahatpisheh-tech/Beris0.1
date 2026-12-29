@@ -13,6 +13,7 @@ interface InventoryPosition {
   pendingDeliveriesRial: number;
   pendingReturnsRial: number;
   gapRial: number;
+  servicesInStockRial?: number;
   quantityMismatches: Array<{ productId: string; name: string; stockQty: number; layerQty: number }>;
 }
 
@@ -97,6 +98,8 @@ export function LedgerGapNotice({ token }: { token?: string | null }) {
             {position.pendingDeliveriesRial !== 0 && ` ${formatToman(position.pendingDeliveriesRial)} ارسال بدون فاکتور کنار گذاشته شده است.`}
             {position.pendingReturnsRial !== 0 && ` ${formatToman(position.pendingReturnsRial)} مرجوعی مشتری بدون سند کنار گذاشته شده است.`}
             {` اختلاف: ${formatToman(position.gapRial)}.`}
+            {position.gapRial !== 0 && Boolean(position.servicesInStockRial) &&
+              ` ${formatToman(position.servicesInStockRial ?? 0)} از این اختلاف خرید خدمات است که پیش‌تر در موجودی کالا ثبت شده؛ پیش از ثبت سند اصلاحی با حسابدار بررسی کنید.`}
             {position.quantityMismatches.length > 0 &&
               ` تعداد ${toPersianDigits(position.quantityMismatches.length)} کالا با لایه‌های ارزش‌گذاری نمی‌خواند.`}
           </p>
