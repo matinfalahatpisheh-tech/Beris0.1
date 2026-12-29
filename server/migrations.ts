@@ -1774,6 +1774,34 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 32,
+    name: '032_free_settlements_of_reversed_invoices',
+    run: (db) => {
+      // Reversing an invoice used to leave its payments tied to it. No journal entry changes here.
+      const rows = db
+        .prepare(
+          `SELECT a.id, a.business_id, a.payment_id, a.allocated_amount_rial AS amount, i.number
+           FROM settlement_allocations a
+           JOIN invoices i ON i.id = a.invoice_id AND i.business_id = a.business_id
+           JOIN settlement_payments p ON p.id = a.payment_id AND p.business_id = a.business_id
+           WHERE a.status = 'active' AND i.status = 'reversed' AND p.status = 'posted'`
+        )
+        .all() as Array<{ id: string; business_id: string; payment_id: string; amount: number; number: string }>;
+      const now = new Date().toISOString();
+      for (const a of rows) {
+        db.prepare("UPDATE settlement_allocations SET status = 'reversed' WHERE id = ?").run(a.id);
+        db.prepare(
+          `UPDATE settlement_payments SET allocated_amount_rial = allocated_amount_rial - ?,
+             unallocated_amount_rial = unallocated_amount_rial + ?, updated_at_iso = ? WHERE id = ?`
+        ).run(a.amount, a.amount, now, a.payment_id);
+        db.prepare(
+          `INSERT INTO audit_logs (id, business_id, user_id, user_name, user_role, action, target_type, target_id, summary, timestamp_iso)
+           VALUES (?, ?, 'system', 'سیستم', 'system', 'آزادسازی تسویه فاکتور برگردان‌شده', 'settlement_payment', ?, ?, ?)`
+        ).run(`aud_mig032_${a.id}`, a.business_id, a.payment_id, `${a.amount} ریال تخصیص فاکتور برگردان‌شده ${a.number} به اعتبار آزاد برگشت.`, now);
+      }
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {

@@ -415,6 +415,7 @@ describe('Security guards and idempotent database migrations', () => {
       '029_unlock_sales_orders',
       '030_register_simple_settlements',
       '031_party_merges',
+      '032_free_settlements_of_reversed_invoices',
     ]);
 
     const second = runMigrations(db);

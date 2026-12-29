@@ -1843,6 +1843,23 @@ export function convertDocumentToInvoiceTx(
   });
 }
 
+/** Payments applied to an invoice that no longer exists become credit of the party again. */
+function releaseInvoiceAllocationsTx(db: DatabaseSync, businessId: string, invoiceId: string, nowIso: string): number {
+  const active = db
+    .prepare("SELECT id, payment_id, allocated_amount_rial AS amount FROM settlement_allocations WHERE business_id = ? AND invoice_id = ? AND status = 'active'")
+    .all(businessId, invoiceId) as Array<{ id: string; payment_id: string; amount: number }>;
+  const close = db.prepare("UPDATE settlement_allocations SET status = 'reversed' WHERE id = ? AND business_id = ?");
+  const free = db.prepare(
+    `UPDATE settlement_payments SET allocated_amount_rial = allocated_amount_rial - ?,
+       unallocated_amount_rial = unallocated_amount_rial + ?, updated_at_iso = ? WHERE id = ? AND business_id = ?`
+  );
+  for (const a of active) {
+    close.run(a.id, businessId);
+    free.run(a.amount, a.amount, nowIso, a.payment_id, businessId);
+  }
+  return active.reduce((s, a) => s + a.amount, 0);
+}
+
 export function reverseConfirmedInvoiceTx(
   db: DatabaseSync,
   params: { actor: LifecycleActor; invoiceId: string; reason?: string }
@@ -2076,14 +2093,19 @@ export function reverseConfirmedInvoiceTx(
       // those goods are still fully on hand; otherwise stock, layers and ledger would diverge.
       const createdLayers = db
         .prepare(
-          'SELECT id, product_id, initial_qty, remaining_qty FROM stock_valuation_layers WHERE business_id = ? AND source_id = ? AND source_type = ?'
+          'SELECT id, product_id, initial_qty, remaining_qty, unit_cost_rial FROM stock_valuation_layers WHERE business_id = ? AND source_id = ? AND source_type = ?'
         )
-        .all(actor.businessId, inv.id, inv.type) as Array<{ id: string; product_id: string; initial_qty: number; remaining_qty: number }>;
+        .all(actor.businessId, inv.id, inv.type) as Array<{ id: string; product_id: string; initial_qty: number; remaining_qty: number; unit_cost_rial: number }>;
       const consumedError =
         inv.type === 'purchase'
           ? 'بخشی از کالاهای این فاکتور خرید قبلاً فروخته، مرجوع یا مصرف شده است؛ برگردان آن ممکن نیست. ابتدا اسناد خروج بعدی را برگردانید یا برگشت از خرید ثبت کنید.'
           : 'بخشی از کالاهای این برگشت از فروش دوباره فروخته یا مصرف شده است؛ برگردان آن ممکن نیست. ابتدا اسناد خروج بعدی را برگردانید.';
-      if (createdLayers.some((cl) => cl.remaining_qty < cl.initial_qty)) {
+      // Weighted average merges layers at every sale, so there the goods are looked for in the pool of
+      // their warehouse. FIFO keeps layers apart and needs these very ones untouched.
+      const pooledProducts = new Set(
+        createdLayers.filter((cl) => cl.remaining_qty < cl.initial_qty).map((cl) => cl.product_id)
+      );
+      if (pooledProducts.size > 0 && (biz.settings.inventoryValuationMethod ?? 'weighted_avg') !== 'weighted_avg') {
         throw new HttpServiceError(409, consumedError);
       }
       const qtyByProduct = new Map<string, number>();
@@ -2096,7 +2118,42 @@ export function reverseConfirmedInvoiceTx(
       }
 
       const zeroLayerStmt = db.prepare('UPDATE stock_valuation_layers SET remaining_qty = 0 WHERE id = ? AND business_id = ?');
+      for (const productId of pooledProducts) {
+        const own = createdLayers.filter((cl) => cl.product_id === productId);
+        const qty = own.reduce((s, cl) => s + cl.initial_qty, 0);
+        const valueRial = own.reduce((s, cl) => s + cl.initial_qty * cl.unit_cost_rial, 0);
+        const pool = selectEngineValuationPool(layers, productId, targetWhId, defaultWh);
+        const totals = getProductLayerTotals(pool, productId);
+        const leftQty = totals.totalQty - qty;
+        const leftRial = totals.totalValueRial - valueRial;
+        if (leftQty < 0) throw new HttpServiceError(409, consumedError);
+        if (leftRial < 0 || (leftQty === 0 && leftRial !== 0)) {
+          throw new HttpServiceError(
+            409,
+            'بهای میانگین کالا پس از این سند تغییر کرده و ارزش باقی‌مانده انبار با بهای آن نمی‌خواند؛ به‌جای برگردان، برگشت کالا ثبت کنید.'
+          );
+        }
+        for (const l of pool) {
+          zeroLayerStmt.run(l.id, actor.businessId);
+          l.remainingQty = 0;
+        }
+        if (leftQty > 0) {
+          insertExactIntegerLayers(db, layers, {
+            idPrefix: `svl_wavg_rev_${inv.id}_${Math.random().toString(36).slice(2, 7)}`,
+            businessId: actor.businessId,
+            productId,
+            warehouseId: targetWhId,
+            sourceType: 'adjustment',
+            sourceId: inv.id,
+            qty: leftQty,
+            totalValueRial: leftRial,
+            acquiredDateIso: inv.issueDateIso,
+            nowIso,
+          });
+        }
+      }
       for (const cl of createdLayers) {
+        if (pooledProducts.has(cl.product_id)) continue;
         zeroLayerStmt.run(cl.id, actor.businessId);
         const mem = layers.find((l) => l.id === cl.id);
         if (mem) mem.remainingQty = 0;
@@ -2188,6 +2245,8 @@ export function reverseConfirmedInvoiceTx(
       }
     }
 
+    const freedRial = releaseInvoiceAllocationsTx(db, actor.businessId, inv.id, nowIso);
+
     const beforeSnap = { id: inv.id, number: inv.number, status: inv.status, version: row.version ?? inv.version ?? 1 };
     const nextVersion = (row.version ?? inv.version ?? 1) + 1;
     const reversedInv: InvoiceRecord = {
@@ -2212,7 +2271,7 @@ export function reverseConfirmedInvoiceTx(
       action: 'برگردان سند فاکتور',
       targetType: 'invoice',
       targetId: inv.id,
-      summary: `برگردان ${inv.number} با ثبت سند معکوس در دفتر روزنامه`,
+      summary: `برگردان ${inv.number} با ثبت سند معکوس در دفتر روزنامه${freedRial > 0 ? `؛ ${formatToman(freedRial)} تسویه به اعتبار آزاد طرف‌حساب برگشت` : ''}`,
       beforeJson: JSON.stringify(beforeSnap),
       afterJson: JSON.stringify({
         id: reversedInv.id,
