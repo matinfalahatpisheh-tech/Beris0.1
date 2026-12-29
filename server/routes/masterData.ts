@@ -9,6 +9,7 @@ import type {
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { requireRole, resolveEffectiveAuthContext } from '../services/authorizationService.ts';
 import { appendAuditLog, db } from '../db.ts';
+import { assertKindChangeAllowed, parseProductKind } from '../services/catalogKindService.ts';
 import { HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import { assertCanEditParty, canSetPartyTerms, withoutPartyTerms } from '../services/partyAccess.ts';
 import { runInTransaction } from '../services/transaction.ts';
@@ -87,7 +88,7 @@ export function registerMasterDataRoutes(app: Express): void {
                   cost_price_rial, min_stock_threshold, safety_stock, reorder_point, lead_time_days,
                   brand, model, size_spec, color_spec, category, sub_category, technical_specs_json,
                   storage_condition, storage_location, variants_json, similar_product_ids_json,
-                  substitute_product_ids_json, track_batches, version
+                  substitute_product_ids_json, track_batches, kind, version
            FROM products WHERE id = ? AND business_id = ?`
         )
         .get(String(req.params.id), s.businessId) as Record<string, unknown> | undefined;
@@ -127,6 +128,16 @@ export function registerMasterDataRoutes(app: Express): void {
         res.status(400).json({ error: 'نام کالا الزامی است.' });
         return;
       }
+
+      const kind = body.kind === undefined ? parseProductKind(existing.kind) : parseProductKind(body.kind);
+      try {
+        assertKindChangeAllowed(db, s.businessId, String(existing.id), kind);
+      } catch (err) {
+        if (!(err instanceof HttpServiceError)) throw err;
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      const isService = kind === 'service';
 
       const numInt = (val: unknown, fallback: number | null): number | null => {
         if (val === undefined) return fallback;
@@ -185,6 +196,14 @@ export function registerMasterDataRoutes(app: Express): void {
         return;
       }
 
+      // A service keeps no stock and has no cost of goods, whatever the form sent along.
+      if (isService) {
+        costPrice = 0;
+        minThr = 0;
+        safetyStock = null;
+        reorderPoint = null;
+      }
+
       const nowIso = new Date().toISOString();
       const nextVersion = Number(existing.version ?? 1) + 1;
       const sku = body.sku !== undefined ? String(body.sku).trim() || String(existing.sku) : String(existing.sku);
@@ -216,7 +235,7 @@ export function registerMasterDataRoutes(app: Express): void {
           brand = ?, model = ?, size_spec = ?, color_spec = ?, category = ?, sub_category = ?,
           technical_specs_json = ?, storage_condition = ?, storage_location = ?,
           image_data_url = CASE WHEN ? = 1 THEN ? ELSE image_data_url END, variants_json = ?, similar_product_ids_json = ?, substitute_product_ids_json = ?,
-          track_batches = ?, version = ?, updated_at = ?
+          track_batches = ?, kind = ?, version = ?, updated_at = ?
         WHERE id = ? AND business_id = ?`
       ).run(
         sku,
@@ -261,7 +280,8 @@ export function registerMasterDataRoutes(app: Express): void {
         variantsJson,
         similarJson,
         substituteJson,
-        body.trackBatches !== undefined ? (body.trackBatches ? 1 : 0) : Number(existing.track_batches ?? 0),
+        isService ? 0 : body.trackBatches !== undefined ? (body.trackBatches ? 1 : 0) : Number(existing.track_batches ?? 0),
+        kind,
         nextVersion,
         nowIso,
         String(existing.id),
@@ -279,7 +299,7 @@ export function registerMasterDataRoutes(app: Express): void {
         summary: `مشخصات کاتالوگ «${name}» (کد ${sku}) به‌روزرسانی شد`,
       });
 
-      res.json({ ok: true, id: String(existing.id), version: nextVersion });
+      res.json({ ok: true, id: String(existing.id), kind, version: nextVersion });
     }
   );
 

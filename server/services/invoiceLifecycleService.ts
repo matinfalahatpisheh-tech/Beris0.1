@@ -10,6 +10,7 @@ import {
   allocateFefoBatches,
   allocatePurchaseCostsToLines,
   nonStockPurchaseRial,
+  serviceSaleRial,
   computeInventoryCostAllocation,
 } from '../../src/engine/inventory.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
@@ -42,6 +43,7 @@ import {
   type SodException,
 } from './actorAuthorization.ts';
 import { addToBatchTx, requireLot, takeFromBatchesTx, warehouseStockQty } from './batchStockService.ts';
+import { assertKeepsStock, SELL_BY_INVOICE_FA } from './catalogKindService.ts';
 import { consumeLayersTx } from './inventoryAdjustmentService.ts';
 import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
 import { assertMatchesOwnReceipt, assertNoReceiptConflict } from './receiptLinkService.ts';
@@ -75,6 +77,7 @@ interface ProductRow {
   cost_price_rial: number;
   stock_qty: number;
   track_batches?: number;
+  kind: string;
 }
 
 export function getBusinessRecord(db: DatabaseSync, businessId: string): Business {
@@ -127,19 +130,33 @@ function distinctProductIds(lines: Array<{ productId?: string }>): string[] {
   return [...new Set(lines.map((l) => l.productId).filter((id): id is string => Boolean(id)))];
 }
 
-/** A line that names a product must name one of this business, or its goods would silently miss the stock. */
-function assertProductsExist(db: DatabaseSync, businessId: string, lines: InvoiceLineInput[]): void {
-  const ids = distinctProductIds(lines);
-  if (ids.length === 0) return;
-  const known = loadProductsMap(db, businessId, ids);
-  const missing = lines.find((l) => l.productId && !known.has(l.productId));
-  if (missing) throw new HttpServiceError(400, `کالای ردیف «${missing.description}» در این کسب‌وکار یافت نشد.`);
+/**
+ * A line that names a product must name one of this business, or its goods would silently miss the
+ * stock. The kind is read from the catalogue every time, so neither a client nor an old draft decides it.
+ */
+function resolveLineProducts<L extends InvoiceLineInput>(db: DatabaseSync, businessId: string, lines: L[]): L[] {
+  const known = loadProductsMap(db, businessId, distinctProductIds(lines));
+  return lines.map((line) => {
+    const product = line.productId ? known.get(line.productId) : undefined;
+    if (line.productId && !product) {
+      throw new HttpServiceError(400, `کالای ردیف «${line.description}» در این کسب‌وکار یافت نشد.`);
+    }
+    const resolved = { ...line };
+    delete resolved.productKind;
+    if (product?.kind === 'service') resolved.productKind = 'service';
+    return resolved;
+  });
+}
+
+/** The stocked goods among the given products. Services never reach the stock steps of posting or reversing. */
+function loadGoodsMap(db: DatabaseSync, businessId: string, productIds: string[]): Map<string, ProductRow> {
+  return new Map([...loadProductsMap(db, businessId, productIds)].filter(([, p]) => p.kind !== 'service'));
 }
 
 export function loadProductsMap(db: DatabaseSync, businessId: string, productIds?: string[]): Map<string, ProductRow> {
   const rows = db
     .prepare(
-      `SELECT id, business_id, name, unit, cost_price_rial, stock_qty, track_batches FROM products WHERE business_id = ?${productFilterSql('id', productIds)}`
+      `SELECT id, business_id, name, unit, cost_price_rial, stock_qty, track_batches, kind FROM products WHERE business_id = ?${productFilterSql('id', productIds)}`
     )
     .all(businessId, ...(productIds ?? [])) as unknown as ProductRow[];
   return new Map(rows.map((r) => [r.id, r]));
@@ -435,6 +452,7 @@ export function consumeDispatchedInventoryTx(
   const productScope = [params.productId];
   const product = loadProductsMap(db, actor.businessId, productScope).get(params.productId);
   if (!product) throw new HttpServiceError(404, 'کالای حواله در کسب‌وکار یافت نشد.');
+  assertKeepsStock(product, SELL_BY_INVOICE_FA);
 
   const issueDateIso = params.issueDateIso ?? todayIsoDate();
   const nowIso = new Date().toISOString();
@@ -776,9 +794,9 @@ function applyConfirmedInventoryEffects(
     };
   }
 
-  assertProductsExist(db, actor.businessId, inv.lines);
+  inv = { ...inv, lines: resolveLineProducts(db, actor.businessId, inv.lines) };
   const productScope = distinctProductIds(inv.lines);
-  const productsMap = loadProductsMap(db, actor.businessId, productScope);
+  const productsMap = loadGoodsMap(db, actor.businessId, productScope);
   const batches = loadActiveBatches(db, actor.businessId, productScope);
   const layers = loadValuationLayers(db, actor.businessId, productScope);
 
@@ -1184,7 +1202,11 @@ function noEntryNote(inv: InvoiceRecord): string {
 }
 
 function buildInvoiceJournal(inv: InvoiceRecord, nowIso: string): JournalEntry {
-  return generateJournalForInvoice(inv, nowIso, { trackInventoryInLedger: true, nonStockRial: nonStockPurchaseRial(inv) });
+  return generateJournalForInvoice(inv, nowIso, {
+    trackInventoryInLedger: true,
+    nonStockRial: nonStockPurchaseRial(inv),
+    serviceSaleRial: serviceSaleRial(inv),
+  });
 }
 
 export function insertJournalEntryRow(db: DatabaseSync, journal: ReturnType<typeof generateJournalForInvoice>): void {
@@ -1316,7 +1338,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       throw new HttpServiceError(400, 'طرف‌حساب انتخاب‌شده در این کسب‌وکار یافت نشد.');
     }
 
-    assertProductsExist(db, actor.businessId, params.lines);
+    const lines = resolveLineProducts(db, actor.businessId, params.lines);
     assertPeriodNotLocked(issueDateIso, biz.settings.lockedUntilIso);
     const id = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
     const effectiveTaxBps =
@@ -1329,7 +1351,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
         partyId: party.id,
         issueDateIso,
         dueDateIso,
-        lines: params.lines,
+        lines,
         invoiceDiscountRial: Number(params.invoiceDiscountRial) || 0,
         taxRateBps: effectiveTaxBps,
         paidCashRial: Number(params.paidCashRial) || 0,
@@ -1510,7 +1532,8 @@ function buildPurchaseMatchFingerprint(invoice: Pick<InvoiceRecord, 'lines'>): s
   const byProduct = new Map<string, { qty: number; value: number }>();
   for (const line of invoice.lines ?? []) {
     const productId = String(line.productId ?? '').trim();
-    if (!productId) continue;
+    // Services have no order or receipt to be matched with.
+    if (!productId || line.productKind === 'service') continue;
     const qty = Number(line.qty);
     const unitPriceRial = Number(line.unitPriceRial);
     const current = byProduct.get(productId) ?? { qty: 0, value: 0 };
@@ -1558,7 +1581,9 @@ export function confirmDraftInvoiceTx(
     ) {
       inv.inventoryReceiptManaged = true;
     }
-    assertProductsExist(db, actor.businessId, inv.lines);
+    inv.lines = resolveLineProducts(db, actor.businessId, inv.lines);
+    // The items may have been turned into services since the draft was made; then no receipt will ever come.
+    if (inv.lines.every((line) => line.productKind === 'service')) delete inv.inventoryReceiptManaged;
     assertNoReceiptConflict(db, actor.businessId, inv, params.separateFromReceipts);
 
     if (inv.type === 'purchase' && inv.inventoryReceiptManaged && !assertMatchesOwnReceipt(db, actor.businessId, inv)) {
@@ -1950,7 +1975,7 @@ export function reverseConfirmedInvoiceTx(
     // Reverse stock_valuation_layers, products.stock_qty + cost_price_rial, and log inventory_movements
     const productScope = distinctProductIds(inv.lines);
     const layers = loadValuationLayers(db, actor.businessId, productScope);
-    const productsMap = loadProductsMap(db, actor.businessId, productScope);
+    const productsMap = loadGoodsMap(db, actor.businessId, productScope);
     const insertMovement = db.prepare(
       `INSERT INTO inventory_movements (
         id, business_id, product_id, warehouse_id, batch_id, movement_type,
@@ -2418,6 +2443,9 @@ export function resolveReviewItemTx(
       }
     }
     assertPeriodNotLocked(finalIssueDate, biz.settings.lockedUntilIso);
+    const resolvedLines = resolveLineProducts(db, actor.businessId, finalLines);
+    // A bill of services only brings in no goods, so there is no receipt it could wait for.
+    const waitsForReceipt = isOcrPurchaseDraft && resolvedLines.some((line) => line.productKind !== 'service');
 
     const invId = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
     const computed = computeInvoiceTotals(
@@ -2426,7 +2454,7 @@ export function resolveReviewItemTx(
         partyId: party.id,
         issueDateIso: finalIssueDate,
         dueDateIso: item.dueDateIso || finalIssueDate,
-        lines: finalLines,
+        lines: resolvedLines,
       },
       invId
     );
@@ -2459,15 +2487,17 @@ export function resolveReviewItemTx(
       partyName: party.name,
       issueDateIso: finalIssueDate,
       dueDateIso: item.dueDateIso || finalIssueDate,
-      notes: isOcrPurchaseDraft
+      notes: waitsForReceipt
         ? `پیش‌نویس OCR خرید؛ موجودی فقط از مسیر رسید کالا (GRN) تغییر می‌کند. منبع: ${item.title}`
-        : `ثبت‌شده از صف بررسی تصویر (${item.title})`,
+        : isOcrPurchaseDraft
+          ? `پیش‌نویس خرید خدمت از تصویر. منبع: ${item.title}`
+          : `ثبت‌شده از صف بررسی تصویر (${item.title})`,
       createdBy: actor.userId,
       createdAt: nowIso,
       confirmedAt: isOcrPurchaseDraft ? undefined : nowIso,
       updatedAt: nowIso,
       version: 1,
-      ...(isOcrPurchaseDraft ? { inventoryReceiptManaged: true } : {}),
+      ...(waitsForReceipt ? { inventoryReceiptManaged: true } : {}),
       ...computed,
     };
 

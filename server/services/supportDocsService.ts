@@ -4,6 +4,7 @@ import { formatToman } from '../../src/engine/money.ts';
 import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
 import { insertAuditLogRow } from '../db.ts';
 import { assertActorHolds, resolveActorAuth, seesWholeBusiness } from './actorAuthorization.ts';
+import { assertKeepsStock, RETURN_BY_INVOICE_FA } from './catalogKindService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -253,7 +254,7 @@ export function createQuarantineReturnTx(
     const resolvedLines: Array<{ productId: string; productName: string; qty: number; unitPriceRial: number }> = [];
     let totalReturnRial = 0;
 
-    const selectProduct = db.prepare('SELECT id, name, unit_price_rial FROM products WHERE id = ? AND business_id = ?');
+    const selectProduct = db.prepare('SELECT id, name, unit_price_rial, kind FROM products WHERE id = ? AND business_id = ?');
     const quarantineProduct = db.prepare(
       `UPDATE products SET quarantined_qty = COALESCE(quarantined_qty, 0) + ? WHERE id = ? AND business_id = ?`
     );
@@ -267,9 +268,10 @@ export function createQuarantineReturnTx(
 
     for (const l of params.lines) {
       const prod = selectProduct.get(l.productId, actor.businessId) as
-        | { id: string; name: string; unit_price_rial: number }
+        | { id: string; name: string; unit_price_rial: number; kind: string }
         | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
+      assertKeepsStock(prod, RETURN_BY_INVOICE_FA);
       const qty = Math.trunc(Number(l.qty));
       if (!Number.isSafeInteger(qty) || qty <= 0) {
         throw new HttpServiceError(400, `تعداد مرجوعی «${prod.name}» باید عدد صحیح مثبت باشد.`);

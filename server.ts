@@ -17,6 +17,7 @@ import {
   getCheckReminderStage,
   validateSayadId,
 } from './src/engine/accounting.ts';
+import { isService } from './src/engine/inventory.ts';
 import { todayIsoDate } from './src/engine/jalali.ts';
 import { formatToman } from './src/engine/money.ts';
 import { persianMatch, normalizePersianTight } from './src/engine/persian.ts';
@@ -113,6 +114,7 @@ import {
   resolveReviewItemTx,
   reverseConfirmedInvoiceTx,
 } from './server/services/invoiceLifecycleService.ts';
+import { assertKeepsStock, parseProductKind } from './server/services/catalogKindService.ts';
 import {
   listAiUserMemories,
   deleteAiUserMemory,
@@ -1461,10 +1463,13 @@ app.post(
       return;
     }
 
+    // A service keeps no stock and has no cost of goods, whatever the form sent along.
+    const kind = parseProductKind(body.kind);
+    const isService = kind === 'service';
     const salePrice = Number(unitPriceRial);
-    const costPrice = Number(costPriceRial);
-    const qty = Number(stockQty);
-    const minThr = Number(minStockThreshold);
+    const costPrice = isService ? 0 : Number(costPriceRial);
+    const qty = isService ? 0 : Number(stockQty);
+    const minThr = isService ? 0 : Number(minStockThreshold);
 
     if (
       !Number.isSafeInteger(salePrice) ||
@@ -1546,8 +1551,8 @@ app.post(
           stock_qty, min_stock_threshold, safety_stock, reorder_point, lead_time_days,
           brand, model, size_spec, color_spec, category, sub_category, technical_specs_json,
           storage_condition, storage_location, image_data_url, variants_json,
-          similar_product_ids_json, substitute_product_ids_json, track_batches, version, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
+          similar_product_ids_json, substitute_product_ids_json, track_batches, kind, version, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
       ).run(
         id,
         s.businessId,
@@ -1567,8 +1572,8 @@ app.post(
         costPrice,
         qty,
         minThr,
-        optInt(safetyStock),
-        optInt(reorderPoint) ?? minThr,
+        isService ? null : optInt(safetyStock),
+        isService ? null : (optInt(reorderPoint) ?? minThr),
         optInt(leadTimeDays) ?? 3,
         String(brand).trim() || null,
         String(model).trim() || null,
@@ -1583,7 +1588,8 @@ app.post(
         cleanVariants.length > 0 ? JSON.stringify(cleanVariants) : null,
         cleanSim.length > 0 ? JSON.stringify(cleanSim) : null,
         cleanSub.length > 0 ? JSON.stringify(cleanSub) : null,
-        trackBatches ? 1 : 0,
+        trackBatches && !isService ? 1 : 0,
+        kind,
         nowIso
       );
 
@@ -1613,14 +1619,16 @@ app.post(
         userId: s.userId,
         userName: s.name,
         userRole: s.role,
-        action: 'تعریف کالای جدید در کاتالوگ',
+        action: isService ? 'تعریف خدمت جدید در کاتالوگ' : 'تعریف کالای جدید در کاتالوگ',
         targetType: 'product',
         targetId: id,
-        summary: `کالای «${String(name).trim()}» با موجودی اولیه ${qty} ${String(unit).trim() || 'عدد'} ثبت شد`,
+        summary: isService
+          ? `خدمت «${String(name).trim()}» ثبت شد`
+          : `کالای «${String(name).trim()}» با موجودی اولیه ${qty} ${String(unit).trim() || 'عدد'} ثبت شد`,
       });
     });
 
-    res.json({ id, sku: finalSku });
+    res.json({ id, sku: finalSku, kind });
   }
 );
 
@@ -1641,14 +1649,15 @@ app.post(
       const nextStock = runInTransaction(db, () => {
         const target = resolveAdjustmentWarehouse(db, s, String(requestedWarehouseId ?? '').trim());
         const product = db
-          .prepare('SELECT id, name, unit, stock_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
+          .prepare('SELECT id, name, unit, stock_qty, cost_price_rial, kind FROM products WHERE id = ? AND business_id = ?')
           .get(String(req.params.id), s.businessId) as
-          | { id: string; name: string; unit: string; stock_qty: number; cost_price_rial: number }
+          | { id: string; name: string; unit: string; stock_qty: number; cost_price_rial: number; kind: string }
           | undefined;
 
         if (!product) {
           throw new HttpServiceError(404, 'کالای انتخاب‌شده یافت نشد.');
         }
+        assertKeepsStock(product);
 
         const heldQty = target.perWarehouse
           ? warehouseStockQty(db, s.businessId, product.id, target.warehouseId, target.defaultWarehouseId, product.stock_qty)
@@ -1757,7 +1766,7 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
       name: p.name,
       unit: p.unit,
       unitPriceRial: p.unitPriceRial,
-      stockQty: p.stockQty,
+      stockQty: isService(p) ? undefined : p.stockQty,
     }));
 
     const today = todayIsoDate();
@@ -1791,7 +1800,7 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
           getCheckReminderStage(c.dueDateIso, today) !== null
       ).length,
       lowStockNames: snapshot.products
-        .filter((p) => p.stockQty <= p.minStockThreshold)
+        .filter((p) => !isService(p) && p.stockQty <= p.minStockThreshold)
         .slice(0, 8)
         .map((p) => p.name),
       overdueCustomers: partyBalances

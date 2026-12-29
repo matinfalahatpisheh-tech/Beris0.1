@@ -1,5 +1,6 @@
 import type { Express } from 'express';
 import type { DatabaseSync } from 'node:sqlite';
+import { isService } from '../../src/engine/inventory.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import { normalizePersianText, toAsciiDigits } from '../../src/engine/persian.ts';
 import type { ShellPillarId } from '../../src/navigation/navigationRegistry.ts';
@@ -191,7 +192,7 @@ export function executeScopedGlobalSearch(
         category: 'products',
         ...catLabels('products'),
         title: prod.name,
-        subtitle: `کد: ${prod.sku || '—'} · موجودی: ${prod.stockQty} ${prod.unit}`,
+        subtitle: `کد: ${prod.sku || '—'} · ${isService(prod) ? 'خدمت' : `موجودی: ${prod.stockQty} ${prod.unit}`}`,
         meta: prod.unitPriceRial > 0 ? formatToman(prod.unitPriceRial) : undefined,
         pillar: 'business_space',
         subTarget: 'inventory',

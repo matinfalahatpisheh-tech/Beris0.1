@@ -46,6 +46,7 @@ export function assertValuationMethodChange(
           AND inv.issue_date_iso > ?
           AND json_valid(inv.data_json)
           AND COALESCE(json_extract(line.value, '$.productId'), '') <> ''
+          AND COALESCE(json_extract(line.value, '$.productKind'), '') <> 'service'
         LIMIT 1`
     )
     .get(businessId, settings.lockedUntilIso ?? '') as { hit: number } | undefined;

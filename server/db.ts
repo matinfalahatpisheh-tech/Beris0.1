@@ -20,6 +20,7 @@ import type {
   OcrReviewItem,
   Party,
   Product,
+  ProductKind,
   StockValuationLayer,
   UserAccount,
   UserRole,
@@ -1320,12 +1321,14 @@ export function getWorkspaceSnapshot(
       similar_product_ids_json?: string | null;
       substitute_product_ids_json?: string | null;
       track_batches?: number;
+      kind?: string | null;
       version?: number;
       updated_at?: string | null;
     }>
   ).map((r) => ({
     id: r.id,
     businessId: r.business_id,
+    kind: (r.kind === 'service' ? 'service' : 'goods') as ProductKind,
     sku: r.sku,
     barcode: r.barcode ?? undefined,
     name: r.name,

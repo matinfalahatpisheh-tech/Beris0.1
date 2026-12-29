@@ -29,7 +29,7 @@ import {
   getCheckReminderStage,
   simulateCheckBounceImpact,
 } from '../../src/engine/accounting.ts';
-import { findExpiringBatches } from '../../src/engine/inventory.ts';
+import { findExpiringBatches, isLowStock, isService } from '../../src/engine/inventory.ts';
 import { addDaysIso, resolveRelativePersianDate, todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import {
@@ -245,7 +245,7 @@ export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = tod
   // 5. Low stock & expiring/recalled batches
   for (const p of snapshot.products) {
     const threshold = p.reorderPoint ?? p.minStockThreshold;
-    if (p.stockQty <= threshold) {
+    if (isLowStock(p)) {
       alerts.push({
         id: `anom_stock_${p.id}`,
         severity: p.stockQty === 0 ? 'high' : 'medium',
@@ -289,7 +289,7 @@ export function generateMorningBriefing(
   const pnl = computeProfitAndLoss(snapshot.journalEntries, ledger);
   const anomalies = scanBusinessAnomalies(snapshot, asOfIso);
   const expiring = findExpiringBatches(snapshot.batches, snapshot.products, snapshot.warehouses, asOfIso, 45);
-  const lowStockCount = snapshot.products.filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)).length;
+  const lowStockCount = snapshot.products.filter(isLowStock).length;
   const pendingReviewsCount = snapshot.reviewQueue.filter((r) => r.status === 'pending').length;
 
   const summaryBullets =
@@ -403,7 +403,7 @@ function executeDeterministicTool(
         const productMatches = createPersianMatcher(q);
         items = items.filter((p) => productMatches(p.name) || productMatches(p.sku) || (p.brand && productMatches(p.brand)));
       }
-      if (onlyLowStock) items = items.filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold));
+      if (onlyLowStock) items = items.filter(isLowStock);
       const expiring = findExpiringBatches(snapshot.batches, snapshot.products, snapshot.warehouses, today, 60);
       return {
         count: items.length,
@@ -413,8 +413,9 @@ function executeDeterministicTool(
           name: p.name,
           brand: p.brand,
           unit: p.unit,
-          stockQty: p.stockQty,
-          reorderPoint: p.reorderPoint ?? p.minStockThreshold,
+          kind: p.kind ?? 'goods',
+          stockQty: isService(p) ? null : p.stockQty,
+          reorderPoint: isService(p) ? null : (p.reorderPoint ?? p.minStockThreshold),
           unitPriceToman: Math.round(p.unitPriceRial / 10),
           costPriceToman: hasPermission('inventory.cost.read') ? Math.round(p.costPriceRial / 10) : null,
         })),
@@ -1576,13 +1577,13 @@ export function runLocalDeterministicAgent(
     if (isDenied(rawRes)) return noAccess();
     const res = rawRes as {
       count: number;
-      products: Array<{ name: string; stockQty: number; unit: string }>;
+      products: Array<{ name: string; stockQty: number | null; unit: string }>;
       expiringBatchesNext60Days: Array<{ lotNumber: string; productName: string; daysUntilExpiry: number }>;
     };
     return {
       providerName: 'دستیار قطعی بومی (آفلاین)',
       reply: `تعداد ${toPersianDigits(res.count)} قلم کالا در نقطه سفارش قرار دارد${
-        res.products.length > 0 ? `: ${res.products.map((x) => `${x.name} (${toPersianDigits(x.stockQty)} ${x.unit})`).join('، ')}` : ''
+        res.products.length > 0 ? `: ${res.products.map((x) => `${x.name} (${x.stockQty === null ? 'خدمت' : `${toPersianDigits(x.stockQty)} ${x.unit}`})`).join('، ')}` : ''
       }. همچنین ${toPersianDigits(res.expiringBatchesNext60Days.length)} بچ در ۶۰ روز آینده منقضی می‌شود.`,
       toolsUsed,
       suggestedActions: [{ label: lang === 'en' ? 'Open Inventory' : 'مدیریت انبار و بچ‌ها', targetSection: 'business', targetSubTab: 'inventory' }],

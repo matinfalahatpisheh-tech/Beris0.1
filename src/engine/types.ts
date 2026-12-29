@@ -290,6 +290,8 @@ export interface InvoiceLineInput {
   unitPriceRial: number; // integer Rial
   discountRial?: number; // integer Rial
   variantLabel?: string;
+  /** Set by the server from the catalogue, on service lines only. A value sent by a client is ignored. */
+  productKind?: 'service';
   preferredBatchId?: string;
   /** Lot and expiry of batch-tracked goods that come in (purchase, sale return). */
   lotNumber?: string;
@@ -457,6 +459,7 @@ export type AccountCode =
   | '3100' // سرمایه و مانده افتتاحیه
   | '4100' // درآمد فروش
   | '4110' // تخفیفات و برگشت از فروش
+  | '4200' // درآمد خدمات
   | '5100' // بهای خرید کالا (دوره‌ای/قدیمی)
   | '5200' // بهای تمام‌شده کالای فروش‌رفته (COGS)
   | '5300' // کسری و اضافی انبار
@@ -650,7 +653,10 @@ export interface CashFlowForecast {
 }
 
 export interface ProfitAndLossSummary {
+  /** All revenue: goods (4100) and services (4200) together. */
   salesRevenueRial: number;
+  /** The part of salesRevenueRial that services earned (4200); absent when there is none. */
+  serviceRevenueRial?: number;
   salesReturnsRial: number;
   netSalesRial: number;
   cogsRial?: number;

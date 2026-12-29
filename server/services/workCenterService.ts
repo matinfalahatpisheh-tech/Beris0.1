@@ -4,7 +4,7 @@ import {
   isWarehouseAllowedFailClosed,
   type EffectivePermissionContext,
 } from '../../src/engine/authorization.ts';
-import { findExpiringBatches } from '../../src/engine/inventory.ts';
+import { findExpiringBatches, isLowStock } from '../../src/engine/inventory.ts';
 import { jalaliDateLabel, todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import type {
@@ -1838,7 +1838,7 @@ export function retryAiMissionTx(
           ? 'هیچ بچی در ۶۰ روز آینده منقضی نمی‌شود.'
           : `${toPersianDigits(expiring.length)} بچ نیازمند توجه`;
     } else if (autoRow.trigger_type === 'low_stock') {
-      const low = snapshot.products.filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold));
+      const low = snapshot.products.filter(isLowStock);
       resultSummary =
         low.length === 0 ? 'موجودی تمام کالاها کافی است.' : `${toPersianDigits(low.length)} قلم زیر نقطه سفارش`;
     } else {

@@ -13,6 +13,16 @@ import type {
   Warehouse,
 } from './types.ts';
 
+/** A service is in the catalogue but keeps no stock, so stock lists and stock figures leave it out. */
+export function isService(product: Pick<Product, 'kind'>): boolean {
+  return product.kind === 'service';
+}
+
+/** Goods whose stock has reached the reorder point. */
+export function isLowStock(product: Pick<Product, 'kind' | 'stockQty' | 'reorderPoint' | 'minStockThreshold'>): boolean {
+  return !isService(product) && product.stockQty <= (product.reorderPoint ?? product.minStockThreshold);
+}
+
 export interface FefoAllocationResult {
   allocations: Array<{
     batchId: string;
@@ -248,7 +258,7 @@ export function computeInventoryAnalytics(
   let totalCostValuationRial = 0;
   let totalRetailValuationRial = 0;
 
-  const rows: ProductAnalyticsRow[] = products.map((p) => {
+  const rows: ProductAnalyticsRow[] = products.filter((p) => !isService(p)).map((p) => {
     const qty = Math.max(0, p.stockQty);
     const stockCostValueRial = qty * Math.max(0, p.costPriceRial);
     totalCostValuationRial += stockCostValueRial;
@@ -556,7 +566,7 @@ export function computeInventoryCostAllocation(
 }
 
 /**
- * Distributes invoice-level net taxable base across purchase lines in exact integer Rials
+ * Distributes invoice-level net taxable base across the lines of a purchase or sale in exact integer Rials
  * so that SUM(layer.qty * layer.unitCostRial) === invoice.taxableBaseRial for inventory purchases.
  */
 export function allocatePurchaseCostsToLines(
@@ -589,15 +599,27 @@ export function allocatePurchaseCostsToLines(
   return allocations.map((allocatedTotalRial, lineIndex) => ({ lineIndex, allocatedTotalRial }));
 }
 
-/** The part of a purchase (or purchase return) that belongs to lines without a product, such as freight or a service. */
+/** The part of a purchase (or purchase return) that belongs to services and to lines without a product, such as freight. */
 export function nonStockPurchaseRial(invoice: {
   type: string;
   taxableBaseRial: number;
-  lines: Array<{ productId?: string; qty: number; netRial: number }>;
+  lines: Array<{ productId?: string; productKind?: 'service'; qty: number; netRial: number }>;
 }): number {
   if (invoice.type !== 'purchase' && invoice.type !== 'purchase_return') return 0;
   return allocatePurchaseCostsToLines(invoice.lines, invoice.taxableBaseRial)
-    .filter((a) => !invoice.lines[a.lineIndex].productId)
+    .filter((a) => !invoice.lines[a.lineIndex].productId || invoice.lines[a.lineIndex].productKind === 'service')
+    .reduce((s, a) => s + a.allocatedTotalRial, 0);
+}
+
+/** The part of a sale, after the invoice discount, that its service lines earned. The rest is goods revenue. */
+export function serviceSaleRial(invoice: {
+  type: string;
+  taxableBaseRial: number;
+  lines: Array<{ productKind?: 'service'; qty: number; netRial: number }>;
+}): number {
+  if (invoice.type !== 'sale') return 0;
+  return allocatePurchaseCostsToLines(invoice.lines, invoice.taxableBaseRial)
+    .filter((a) => invoice.lines[a.lineIndex].productKind === 'service')
     .reduce((s, a) => s + a.allocatedTotalRial, 0);
 }
 
@@ -683,7 +705,7 @@ export function computeFourBucketStock(
   let totalAvailableToSellQty = 0;
   let constrainedCount = 0;
 
-  const rows: FourBucketStockRow[] = products.map((p) => {
+  const rows: FourBucketStockRow[] = products.filter((p) => !isService(p)).map((p) => {
     const onHandQty = Math.max(0, p.stockQty);
     const reservedQty = reservedByProduct.get(p.id) ?? 0;
     const quarantinedQty = quarantinedByProduct.get(p.id) ?? 0;

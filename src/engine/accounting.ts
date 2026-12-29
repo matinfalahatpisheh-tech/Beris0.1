@@ -52,6 +52,7 @@ export const ACCOUNT_NAMES: Record<AccountCode, string> = {
   '3100': 'سرمایه و مانده افتتاحیه',
   '4100': 'درآمد فروش',
   '4110': 'تخفیفات و برگشت از فروش',
+  '4200': 'درآمد خدمات',
   '5100': 'بهای خرید کالا',
   '5200': 'بهای تمام‌شده کالای فروش‌رفته',
   '5300': 'کسری و اضافی انبار',
@@ -220,7 +221,7 @@ export function generateJournalForInvoice(
     | 'stockCostRial'
   >,
   nowIso: string,
-  options: { trackInventoryInLedger?: boolean; nonStockRial?: number } = {}
+  options: { trackInventoryInLedger?: boolean; nonStockRial?: number; serviceSaleRial?: number } = {}
 ): JournalEntry {
   const lines: JournalLine[] = [];
   const cogsTotalRial =
@@ -269,12 +270,14 @@ export function generateJournalForInvoice(
         creditRial: 0,
       });
     }
-    lines.push({
-      accountCode: '4100',
-      accountName: ACCOUNT_NAMES['4100'],
-      debitRial: 0,
-      creditRial: invoice.taxableBaseRial,
-    });
+    const serviceSaleRial = options.serviceSaleRial ?? 0;
+    const goodsSaleRial = invoice.taxableBaseRial - serviceSaleRial;
+    if (goodsSaleRial > 0 || serviceSaleRial === 0) {
+      lines.push({ accountCode: '4100', accountName: ACCOUNT_NAMES['4100'], debitRial: 0, creditRial: goodsSaleRial });
+    }
+    if (serviceSaleRial > 0) {
+      lines.push({ accountCode: '4200', accountName: ACCOUNT_NAMES['4200'], debitRial: 0, creditRial: serviceSaleRial });
+    }
     if (invoice.taxTotalRial > 0) {
       lines.push({
         accountCode: '2200',
@@ -1324,7 +1327,12 @@ export function computeProfitAndLoss(
 
   // Revenue has credit balance (credit - debit)
   const salesRow = byCode('4100');
-  const salesRevenueRial = salesRow ? Math.max(0, salesRow.creditTotalRial - salesRow.debitTotalRial) : 0;
+  const serviceRow = byCode('4200');
+  const serviceRevenueRial = serviceRow ? serviceRow.creditTotalRial - serviceRow.debitTotalRial : 0;
+  const salesRevenueRial = Math.max(
+    0,
+    (salesRow ? salesRow.creditTotalRial - salesRow.debitTotalRial : 0) + serviceRevenueRial
+  );
 
   const retRow = byCode('4110');
   const salesReturnsRial = retRow ? Math.max(0, retRow.debitTotalRial - retRow.creditTotalRial) : 0;
@@ -1349,6 +1357,7 @@ export function computeProfitAndLoss(
 
   return {
     salesRevenueRial,
+    ...(serviceRevenueRial !== 0 ? { serviceRevenueRial } : {}),
     salesReturnsRial,
     netSalesRial,
     cogsRial,
@@ -1359,12 +1368,13 @@ export function computeProfitAndLoss(
     operatingProfitRial,
     trace: {
       label: 'صورت سود و زیان عملیاتی',
-      formula: `فروش خالص (۴۱۰۰ − ۴۱۱۰) − بهای تمام‌شده کالای فروش‌رفته (۵۲۰۰) − خرید دوره‌ای (۵۱۰۰) − هزینه‌های عملیاتی (۶۱۰۰)${
+      formula: `فروش خالص (۴۱۰۰${serviceRevenueRial !== 0 ? ' + ۴۲۰۰' : ''} − ۴۱۱۰) − بهای تمام‌شده کالای فروش‌رفته (۵۲۰۰) − خرید دوره‌ای (۵۱۰۰) − هزینه‌های عملیاتی (۶۱۰۰)${
         inventoryVarianceRial !== 0 ? ' − کسری خالص انبار (۵۳۰۰)' : ''
       }`,
       documentIds: ledger.referenceIds.slice(),
       details: [
         `فروش ناخالص: ${formatToman(salesRevenueRial)}`,
+        ...(serviceRevenueRial !== 0 ? [`از این مبلغ، درآمد خدمات: ${formatToman(serviceRevenueRial)}`] : []),
         `برگشت از فروش: ${formatToman(salesReturnsRial)}`,
         `بهای تمام‌شده کالای فروش‌رفته (COGS): ${formatToman(cogsRial)}`,
         ...(purchasesRial > 0 ? [`خرید دوره‌ای ثبت‌شده: ${formatToman(purchasesRial)}`] : []),
@@ -1973,7 +1983,7 @@ export function simulateInvoiceImpact(params: {
     const unitPrice = Math.max(0, Math.trunc(l.unitPriceRial));
     subtotalRial += qty * unitPrice;
     const prod = l.productId ? prodMap.get(l.productId) : undefined;
-    estimatedCostRial += qty * (prod ? Math.max(0, prod.costPriceRial) : Math.round(unitPrice * 0.78));
+    estimatedCostRial += qty * (prod ? (prod.kind === 'service' ? 0 : Math.max(0, prod.costPriceRial)) : Math.round(unitPrice * 0.78));
   }
 
   const safeDiscount = Math.min(subtotalRial, Math.max(0, Math.trunc(discountRial)));

@@ -1817,6 +1817,14 @@ const MIGRATIONS: Migration[] = [
       db.exec('ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
     },
   },
+  {
+    id: 42,
+    name: '042_product_kind',
+    run: (db) => {
+      // 'goods' or 'service'. Everything recorded before services existed is goods.
+      db.exec("ALTER TABLE products ADD COLUMN kind TEXT NOT NULL DEFAULT 'goods'");
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {

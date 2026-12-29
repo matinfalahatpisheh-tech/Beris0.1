@@ -9,6 +9,7 @@ import {
   HttpServiceError,
   type LifecycleActor,
 } from './invoiceLifecycleService.ts';
+import { assertKeepsStock, SELL_BY_INVOICE_FA } from './catalogKindService.ts';
 import { createQuarantineReturnTx } from './supportDocsService.ts';
 import { runInTransaction } from './transaction.ts';
 
@@ -308,13 +309,14 @@ export function createSalesOrderTx(
     if (!wh) throw new HttpServiceError(404, 'انبار یافت نشد.');
 
     const selectLineProduct = db.prepare(
-      'SELECT id, name, unit_price_rial FROM products WHERE id = ? AND business_id = ?'
+      'SELECT id, name, unit_price_rial, kind FROM products WHERE id = ? AND business_id = ?'
     );
     const resolvedLines: SalesOrderLine[] = params.lines.map((l) => {
       const prod = selectLineProduct.get(String(l.productId), actor.businessId) as
-        | { id: string; name: string; unit_price_rial: number }
+        | { id: string; name: string; unit_price_rial: number; kind: string }
         | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
+      assertKeepsStock(prod, SELL_BY_INVOICE_FA);
       const qty = Math.trunc(Number(l.qty));
       const unitPriceRial =
         Number.isSafeInteger(Number(l.unitPriceRial)) && Number(l.unitPriceRial) >= 0
@@ -410,7 +412,7 @@ export function reserveSalesOrderInventoryTx(
     const lines = safeParse<SalesOrderLine[]>(so.lines_json, []);
     const nowIso = new Date().toISOString();
 
-    const selectProduct = db.prepare('SELECT id, name FROM products WHERE id = ? AND business_id = ?');
+    const selectProduct = db.prepare('SELECT id, name, kind FROM products WHERE id = ? AND business_id = ?');
     const addReservedQty = db.prepare(
       `UPDATE products SET reserved_qty = COALESCE(reserved_qty, 0) + ? WHERE id = ? AND business_id = ?`
     );
@@ -423,8 +425,9 @@ export function reserveSalesOrderInventoryTx(
     const defaultWarehouseId = getDefaultWarehouseId(db, actor.businessId);
 
     for (const l of lines) {
-      const prod = selectProduct.get(l.productId, actor.businessId) as { id: string; name: string } | undefined;
+      const prod = selectProduct.get(l.productId, actor.businessId) as { id: string; name: string; kind: string } | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
+      assertKeepsStock(prod, SELL_BY_INVOICE_FA);
       const warehouseOnHand = getWarehouseOnHandQtyTx(
         db, actor.businessId, l.productId, so.warehouse_id, defaultWarehouseId
       );

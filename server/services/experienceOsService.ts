@@ -4,7 +4,7 @@ import {
   computePartyBalances,
   getCheckReminderStage,
 } from '../../src/engine/accounting.ts';
-import { findExpiringBatches } from '../../src/engine/inventory.ts';
+import { findExpiringBatches, isLowStock } from '../../src/engine/inventory.ts';
 import { addDaysIso, jalaliDateLabel, todayIsoDate } from '../../src/engine/jalali.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
@@ -556,7 +556,7 @@ export function getDailyClosingBrief(
 
   if (!isHr) {
     const lowStock = snapshot.products.filter(
-      (p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)
+      isLowStock
     );
     if (lowStock.length > 0) {
       openRisks.push({
