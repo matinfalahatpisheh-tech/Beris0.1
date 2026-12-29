@@ -393,6 +393,24 @@ describe('BERIS UX & Functionality Refinement UI', () => {
       />
     );
     expect(screen.getByTestId('simple-workspace-guide-accountant')).toBeTruthy();
+    expect(screen.getByText(/حالت ساده فعال است/)).toBeTruthy();
+
+    // On a small screen in Pro mode the short view is shown for the screen, not because Simple mode is on.
+    rerender(
+      <WorkspaceDashboardView
+        workspace={snap}
+        archetype="accountant"
+        activeWarehouseId="all"
+        isSimple={true}
+        compactFor="screen"
+        isEn={false}
+        onOpenPillar={vi.fn()}
+        onOpenQuickScan={vi.fn()}
+        onOpenNewSale={vi.fn()}
+      />
+    );
+    expect(screen.queryByText(/حالت ساده فعال است/)).toBeNull();
+    expect(screen.getByText(/صفحهٔ کوچک/)).toBeTruthy();
   });
 
   it('accepts PDF documents through prepareUploadDocumentDataUrl without faking extraction', async () => {

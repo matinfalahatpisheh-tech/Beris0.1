@@ -112,6 +112,8 @@ interface WorkspaceDashboardViewProps {
   archetype: WorkspaceArchetype;
   activeWarehouseId: string;
   isSimple: boolean;
+  /** Why the short view is showing: the person's mode, or a screen too narrow for the full one. */
+  compactFor?: 'mode' | 'screen';
   isEn: boolean;
   onOpenPillar: (pillar: 'workflow' | 'finance_people' | 'command', subTarget?: string) => void;
   onOpenQuickScan: () => void;
@@ -142,6 +144,7 @@ export function WorkspaceDashboardView({
   archetype,
   activeWarehouseId,
   isSimple,
+  compactFor = 'mode',
   isEn,
   onOpenPillar,
   onOpenQuickScan,
@@ -610,10 +613,15 @@ export function WorkspaceDashboardView({
               {isEn ? config.headingEn : config.headingFa}
             </h2>
             <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              {tr(
-                'حالت ساده فعال است: فقط کارهای اصلی روزمره شما نمایش داده می‌شود. کنترل‌های امنیتی و تأیید انسانی همچنان برقرار است.',
-                'Simple mode active: showing essential daily workflows only. All security and approval controls remain enforced.'
-              )}
+              {compactFor === 'screen'
+                ? tr(
+                    'نمای فشرده برای صفحهٔ کوچک: کارهای اصلی روزمره نمایش داده می‌شود. برای داشبورد کامل، پنجره را پهن‌تر کنید.',
+                    'Compact view for a small screen: essential daily work is shown. Widen the window for the full dashboard.'
+                  )
+                : tr(
+                    'حالت ساده فعال است: فقط کارهای اصلی روزمره شما نمایش داده می‌شود. کنترل‌های امنیتی و تأیید انسانی همچنان برقرار است.',
+                    'Simple mode active: showing essential daily workflows only. All security and approval controls remain enforced.'
+                  )}
             </p>
           </div>
           {onShowAdvanced && (

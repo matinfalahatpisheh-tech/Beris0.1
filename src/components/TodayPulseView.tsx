@@ -468,6 +468,7 @@ export function TodayPulseView({
           archetype={archetype}
           activeWarehouseId={activeWarehouseId}
           isSimple={true}
+          compactFor={isSimple ? 'mode' : 'screen'}
           isEn={isEn}
           onOpenPillar={onOpenPillar}
           onOpenQuickScan={onOpenQuickScan}
