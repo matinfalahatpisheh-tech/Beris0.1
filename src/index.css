@@ -71,6 +71,8 @@
 }
 
 .dark {
+  /* Native scrollbars, date pickers and select lists follow the theme. */
+  color-scheme: dark;
   --bg-canvas: #050508;
   --bg-surface: rgba(22, 24, 34, 0.72);
   --bg-surface-solid: #11131B;
