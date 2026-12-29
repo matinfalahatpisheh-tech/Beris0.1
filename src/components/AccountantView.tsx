@@ -5,8 +5,9 @@ import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, tomanToRial } from '../engine/money.ts';
 import { toAsciiDigits, toPersianDigits } from '../engine/persian.ts';
 import type { AccountCode } from '../engine/types.ts';
-import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
+import { fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
+import { useAsyncAction } from './enterprise/useAsyncAction.ts';
 import { LedgerGapNotice } from './LedgerGapNotice.tsx';
 import { ConfirmAction } from './os/ConfirmAction.tsx';
 
@@ -53,6 +54,7 @@ export function AccountantView({
   const [shareLabel, setShareLabel] = useState('لینک گزارش حسابدار رسمی');
   const [shareDays, setShareDays] = useState(30);
   const [shareBusy, setShareBusy] = useState(false);
+  const { run: runOnce } = useAsyncAction();
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -70,14 +72,17 @@ export function AccountantView({
     if (!token || shareBusy) return;
     setShareBusy(true);
     try {
-      const d = await mutateApiJson<{ share?: ShareLinkRecord }>({
-        url: '/api/accountant/shares',
-        method: 'POST',
-        token,
-        body: { label: shareLabel, expiresInDays: shareDays },
-        idempotencyKey: createIdempotencyKey(),
-      });
-      if (d.share) {
+      const body = { label: shareLabel, expiresInDays: shareDays };
+      const d = await runOnce(`share:${JSON.stringify(body)}`, (idempotencyKey) =>
+        mutateApiJson<{ share?: ShareLinkRecord }>({
+          url: '/api/accountant/shares',
+          method: 'POST',
+          token,
+          body,
+          idempotencyKey,
+        })
+      );
+      if (d?.share) {
         const created = d.share;
         setShares((prev) => [created, ...prev]);
       }

@@ -18,7 +18,7 @@ import {
 import { formatToman } from '../../engine/money.ts';
 import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
-import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
+import { fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../../types/workspace.ts';
 import { GlassCard, GlassSheet } from '../os/GlassPrimitives.tsx';
 import { DocumentCenterTab, type DocumentsOverview } from './DocumentCenterTab.tsx';
@@ -468,14 +468,13 @@ export function EnterpriseOpsView({
     try {
       const url = '/api/enterprise/procurement/grns';
       const method = 'POST' as const;
-      const idempotencyKey = createIdempotencyKey();
       const body = {
         poId: selectedGrnOrder.id,
         supplierId: selectedGrnOrder.supplierId,
         warehouseId: selectedGrnOrder.warehouseId,
         lines: receivedLines,
       };
-      const queueReceipt = () => {
+      const queueReceipt = (idempotencyKey: string) => {
         if (!onQueueOfflineMutation) return false;
         const remaining = onQueueOfflineMutation({
           url,
@@ -496,26 +495,24 @@ export function EnterpriseOpsView({
       };
 
       const browserOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-      if (isOffline || browserOffline) {
-        if (!queueReceipt()) {
-          throw new Error(t('صف آفلاین در دسترس نیست؛ رسید ثبت نشد.', 'Offline queue is unavailable; the receipt was not submitted.'));
+      // The same receipt sent again after a lost connection keeps its key; a corrected one gets a new key.
+      const outcome = await runAction(`grn:${JSON.stringify(body)}`, async (idempotencyKey) => {
+        if (isOffline || browserOffline) {
+          if (!queueReceipt(idempotencyKey)) {
+            throw new Error(t('صف آفلاین در دسترس نیست؛ رسید ثبت نشد.', 'Offline queue is unavailable; the receipt was not submitted.'));
+          }
+          return 'queued' as const;
         }
-        return;
-      }
-
-      try {
-        await mutateApiJson({
-          url,
-          method,
-          token: authToken,
-          idempotencyKey,
-          body,
-        });
-      } catch (requestError) {
-        const connectionDropped = typeof navigator !== 'undefined' && !navigator.onLine;
-        if (connectionDropped && queueReceipt()) return;
-        throw requestError;
-      }
+        try {
+          await mutateApiJson({ url, method, token: authToken, idempotencyKey, body });
+          return 'posted' as const;
+        } catch (requestError) {
+          const connectionDropped = typeof navigator !== 'undefined' && !navigator.onLine;
+          if (connectionDropped && queueReceipt(idempotencyKey)) return 'queued' as const;
+          throw requestError;
+        }
+      });
+      if (outcome !== 'posted') return;
 
       setGrnPoId(null);
       await notifyOk(
@@ -561,21 +558,17 @@ export function EnterpriseOpsView({
     setMatchSubmitting(true);
     setMatchError(null);
     try {
-      const result = await mutateApiJson<{
-        status: string;
-        discrepancies: Array<{ detailFa: string }>;
-      }>({
-        url: '/api/enterprise/procurement/three-way-match',
-        method: 'POST',
-        token: authToken,
-        idempotencyKey: createIdempotencyKey(),
-        body: {
-          poId: order.id,
-          grnId: grn.id,
-          invoiceId: invoice.id,
-          toleranceBps: 100,
-        },
-      });
+      const body = { poId: order.id, grnId: grn.id, invoiceId: invoice.id, toleranceBps: 100 };
+      const result = await runAction(`match:${JSON.stringify(body)}`, (idempotencyKey) =>
+        mutateApiJson<{ status: string; discrepancies: Array<{ detailFa: string }> }>({
+          url: '/api/enterprise/procurement/three-way-match',
+          method: 'POST',
+          token: authToken,
+          idempotencyKey,
+          body,
+        })
+      );
+      if (!result) return;
       await notifyOk(
         result.status === 'matched'
           ? t('سه سند مطابق هستند. کنترل سه‌طرفه ثبت شد.', 'All three documents match. Control record saved.')

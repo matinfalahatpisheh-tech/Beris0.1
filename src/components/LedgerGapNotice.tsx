@@ -4,7 +4,8 @@ import { validateSayadId } from '../engine/accounting.ts';
 import { jalaliDateLabel } from '../engine/jalali.ts';
 import { formatToman } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
-import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
+import { fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
+import { useAsyncAction } from './enterprise/useAsyncAction.ts';
 
 interface InventoryPosition {
   layerValueRial: number;
@@ -41,6 +42,7 @@ export function LedgerGapNotice({ token }: { token?: string | null }) {
   const [openCheque, setOpenCheque] = useState<string | null>(null);
   const [form, setForm] = useState({ sayadId: '', serialNumber: '', bankName: '', dueDateIso: '' });
   const [busy, setBusy] = useState(false);
+  const { run: runOnce } = useAsyncAction();
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(
@@ -69,7 +71,10 @@ export function LedgerGapNotice({ token }: { token?: string | null }) {
     setBusy(true);
     setError(null);
     try {
-      await mutateApiJson({ url, method: 'POST', token, body, idempotencyKey: createIdempotencyKey() });
+      // A retry after a lost connection keeps its key, so the correction cannot be posted twice.
+      await runOnce(`${url}:${JSON.stringify(body)}`, (idempotencyKey) =>
+        mutateApiJson({ url, method: 'POST', token, body, idempotencyKey })
+      );
       setConfirming(false);
       setOpenCheque(null);
       await load();
