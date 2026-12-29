@@ -333,7 +333,8 @@ export function isWithinShiftWindow(shift: ShiftWindow, nowDate: Date = new Date
     }
     return currentMin >= startMin || currentMin <= endMin;
   } catch {
-    return true;
+    // A shift that cannot be checked is closed; people allowed after hours are not affected.
+    return false;
   }
 }
 
