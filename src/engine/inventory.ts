@@ -1,5 +1,5 @@
 import { diffDaysIso } from './jalali.ts';
-import { applyBasisPoints, formatToman, roundHalfUp } from './money.ts';
+import { applyBasisPoints, formatToman, roundHalfUp, shareOfRial } from './money.ts';
 import { toPersianDigits } from './persian.ts';
 import type {
   AbcInventoryItem,
@@ -520,7 +520,7 @@ export function computeInventoryCostAllocation(
   const coveredQty = Math.min(qty, activeQty);
   const uncoveredQty = qty - coveredQty;
   const coveredCogs =
-    coveredQty === activeQty ? activeValue : roundHalfUp(activeValue * coveredQty, activeQty);
+    coveredQty === activeQty ? activeValue : shareOfRial(activeValue, coveredQty, activeQty);
   const cogsTotalRial = coveredCogs + uncoveredQty * fallbackUnit;
   const avgUnit = roundHalfUp(cogsTotalRial, qty);
 
@@ -570,9 +570,9 @@ export function allocatePurchaseCostsToLines(
   }
 
   const baseShares = lines.map((l, idx) => {
-    const exactNumerator = Math.max(0, l.netRial) * taxableBaseRial;
-    const floored = Math.floor(exactNumerator / totalNet);
-    const remainder = exactNumerator % totalNet;
+    const exactNumerator = BigInt(Math.max(0, l.netRial)) * BigInt(taxableBaseRial);
+    const floored = Number(exactNumerator / BigInt(totalNet));
+    const remainder = Number(exactNumerator % BigInt(totalNet));
     return { lineIndex: idx, floored, remainder };
   });
 

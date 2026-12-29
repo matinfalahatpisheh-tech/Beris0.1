@@ -1153,6 +1153,19 @@ function applyConfirmedInventoryEffects(
   };
 }
 
+/** Posts the entry of a confirmed invoice. One that moves no money and no cost (100% discount) has none; the audit log says so. */
+function postInvoiceJournalTx(db: DatabaseSync, inv: InvoiceRecord, nowIso: string): void {
+  if (!movesNoValue(inv)) insertJournalEntryRow(db, buildInvoiceJournal(inv, nowIso));
+}
+
+function movesNoValue(inv: InvoiceRecord): boolean {
+  return [inv.grandTotalRial, inv.taxableBaseRial, inv.taxTotalRial, inv.cogsTotalRial, inv.stockCostRial].every((v) => !v);
+}
+
+function noEntryNote(inv: InvoiceRecord): string {
+  return inv.status === 'confirmed' && movesNoValue(inv) ? ' — مبلغ صفر، بدون سند حسابداری' : '';
+}
+
 function buildInvoiceJournal(inv: InvoiceRecord, nowIso: string): JournalEntry {
   return generateJournalForInvoice(inv, nowIso, { trackInventoryInLedger: true, nonStockRial: nonStockPurchaseRial(inv) });
 }
@@ -1388,8 +1401,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
     if (finalConfirmNow) {
       assertNoReceiptConflict(db, actor.businessId, record, params.separateFromReceipts);
       record = applyConfirmedInventoryEffects(db, actor, biz, record, nowIso, params);
-      const journal = buildInvoiceJournal(record, nowIso);
-      insertJournalEntryRow(db, journal);
+      postInvoiceJournalTx(db, record, nowIso);
       recordInvoiceChequeTx(db, actor, record);
     }
 
@@ -1425,7 +1437,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       action: finalConfirmNow ? 'ثبت قطعی فاکتور' : `ایجاد پیش‌نویس ${cleanDocKind}`,
       targetType: 'invoice',
       targetId: record.id,
-      summary: `${record.number} برای ${record.partyName} به مبلغ ${formatToman(record.grandTotalRial)}`,
+      summary: `${record.number} برای ${record.partyName} به مبلغ ${formatToman(record.grandTotalRial)}${noEntryNote(record)}`,
       afterJson: JSON.stringify({
         id: record.id,
         number: record.number,
@@ -1642,8 +1654,7 @@ export function confirmDraftInvoiceTx(
     if (!(updated.type === 'purchase' && updated.inventoryReceiptManaged)) {
       updated = applyConfirmedInventoryEffects(db, actor, biz, updated, nowIso, params);
     }
-    const journal = buildInvoiceJournal(updated, nowIso);
-    insertJournalEntryRow(db, journal);
+    postInvoiceJournalTx(db, updated, nowIso);
     recordInvoiceChequeTx(db, actor, updated);
 
     db.prepare(
@@ -1660,7 +1671,7 @@ export function confirmDraftInvoiceTx(
       action: 'تأیید و ثبت فاکتور',
       targetType: 'invoice',
       targetId: updated.id,
-      summary: `تأیید پیش‌نویس و ثبت سند ${updated.number} (${formatToman(updated.grandTotalRial)})`,
+      summary: `تأیید پیش‌نویس و ثبت سند ${updated.number} (${formatToman(updated.grandTotalRial)})${noEntryNote(updated)}`,
       beforeJson: JSON.stringify(beforeSnap),
       afterJson: JSON.stringify({
         id: updated.id,
@@ -1782,8 +1793,7 @@ export function convertDocumentToInvoiceTx(
 
     assertNoReceiptConflict(db, actor.businessId, newInv);
     newInv = applyConfirmedInventoryEffects(db, actor, biz, newInv, nowIso);
-    const journal = buildInvoiceJournal(newInv, nowIso);
-    insertJournalEntryRow(db, journal);
+    postInvoiceJournalTx(db, newInv, nowIso);
     recordInvoiceChequeTx(db, actor, newInv);
 
     db.prepare(
@@ -1834,7 +1844,7 @@ export function convertDocumentToInvoiceTx(
       action: 'تبدیل پیش‌فاکتور/سفارش به فاکتور قطعی',
       targetType: 'invoice',
       targetId: newInv.id,
-      summary: `تبدیل ${sourceDoc.number} به فاکتور ${newInv.number} (${formatToman(newInv.grandTotalRial)})`,
+      summary: `تبدیل ${sourceDoc.number} به فاکتور ${newInv.number} (${formatToman(newInv.grandTotalRial)})${noEntryNote(newInv)}`,
       beforeJson: JSON.stringify({ sourceId: sourceDoc.id, sourceNumber: sourceDoc.number }),
       afterJson: JSON.stringify({ id: newInv.id, number: newInv.number, cogsTotalRial: newInv.cogsTotalRial ?? 0 }),
     });
@@ -2271,7 +2281,7 @@ export function reverseConfirmedInvoiceTx(
       action: 'برگردان سند فاکتور',
       targetType: 'invoice',
       targetId: inv.id,
-      summary: `برگردان ${inv.number} با ثبت سند معکوس در دفتر روزنامه${freedRial > 0 ? `؛ ${formatToman(freedRial)} تسویه به اعتبار آزاد طرف‌حساب برگشت` : ''}`,
+      summary: `برگردان ${inv.number}${reversalId ? ' با ثبت سند معکوس در دفتر روزنامه' : ' (سند حسابداری نداشت)'}${freedRial > 0 ? `؛ ${formatToman(freedRial)} تسویه به اعتبار آزاد طرف‌حساب برگشت` : ''}`,
       beforeJson: JSON.stringify(beforeSnap),
       afterJson: JSON.stringify({
         id: reversedInv.id,
@@ -2443,8 +2453,7 @@ export function resolveReviewItemTx(
 
     if (!isOcrPurchaseDraft) {
       inv = applyConfirmedInventoryEffects(db, actor, biz, inv, nowIso);
-      const journal = buildInvoiceJournal(inv, nowIso);
-      insertJournalEntryRow(db, journal);
+      postInvoiceJournalTx(db, inv, nowIso);
     }
 
     db.prepare(
@@ -2484,7 +2493,7 @@ export function resolveReviewItemTx(
       targetId: inv.id,
       summary: isOcrPurchaseDraft
         ? `پیش‌نویس خرید ${inv.number} برای «${party.name}» ایجاد شد؛ موجودی تغییر نکرد.`
-        : `تأیید «${item.title}» و صدور سند ${inv.number} به مبلغ ${formatToman(inv.grandTotalRial)}`,
+        : `تأیید «${item.title}» و صدور سند ${inv.number} به مبلغ ${formatToman(inv.grandTotalRial)}${noEntryNote(inv)}`,
       beforeJson: JSON.stringify({ reviewId: item.id, status: row.status }),
       afterJson: JSON.stringify({ invoiceId: inv.id, number: inv.number, cogsTotalRial: inv.cogsTotalRial ?? 0 }),
     });

@@ -1,4 +1,4 @@
-import { addDaysIso, diffDaysIso, isIsoDate } from './jalali.ts';
+import { addDaysIso, diffDaysIso, isIsoDate, toJalali } from './jalali.ts';
 import {
   applyBasisPoints,
   assertIntegerRial,
@@ -928,6 +928,23 @@ function buildPartyTotalsOnly(entries: JournalEntry[]): Map<string | undefined, 
 
 function isOpenCheckStatus(status: CheckStatus): boolean {
   return status === 'in_flow' || status === 'deposited';
+}
+
+/** Confirmed sales less returns in the Jalali month of `asOfIso`; one person's when `createdBy` is given. */
+export function monthlyNetSalesRial(invoices: InvoiceRecord[], asOfIso: string, createdBy?: string): number {
+  const { jy, jm } = toJalali(asOfIso);
+  const sellerOf = new Map(invoices.map((i) => [i.id, i.createdBy]));
+  let total = 0;
+  for (const inv of invoices) {
+    if (inv.status !== 'confirmed' || (inv.type !== 'sale' && inv.type !== 'sale_return')) continue;
+    const date = toJalali(inv.issueDateIso);
+    if (date.jy !== jy || date.jm !== jm) continue;
+    // A return lowers the figure of whoever made the sale, not of whoever typed the return in.
+    const seller = (inv.originalInvoiceId && sellerOf.get(inv.originalInvoiceId)) || inv.createdBy;
+    if (createdBy && seller !== createdBy) continue;
+    total += inv.type === 'sale' ? inv.grandTotalRial : -inv.grandTotalRial;
+  }
+  return total;
 }
 
 /** Unpaid part of an invoice now. `remainingCreditRial` is what was unpaid on the day it was issued. */

@@ -31,6 +31,7 @@ export function roundHalfUp(numerator: number, denominator: number): number {
   }
   const sign = numerator < 0 ? -1 : 1;
   const absNum = Math.abs(numerator);
+  if (!Number.isSafeInteger(absNum * 2 + denominator)) return sign * shareOfRial(absNum, 1, denominator);
   return sign * Math.trunc((absNum * 2 + denominator) / (2 * denominator));
 }
 

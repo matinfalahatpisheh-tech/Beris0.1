@@ -2,6 +2,7 @@ import {
   buildLedgerAggregate,
   computeLiquiditySummary,
   invoiceOpenBalanceRial,
+  monthlyNetSalesRial,
   computePartyBalances,
   getCheckReminderStage,
   performThreeWayMatch,
@@ -1932,14 +1933,12 @@ export function buildPersonalWorkspaceBundle(params: {
   }
 
   // --- Performance (strictly deterministic from real records) ---
-  const confirmedSalesRial = workspace.invoices
-    .filter((i) => i.type === 'sale' && i.status === 'confirmed')
-    .reduce((sum, i) => sum + i.grandTotalRial, 0);
+  const confirmedSalesRial = monthlyNetSalesRial(workspace.invoices, asOfIso);
   const monthlyTargetRial = policy?.monthlyTargetRial && policy.monthlyTargetRial > 0 ? policy.monthlyTargetRial : null;
-  const targetPct = monthlyTargetRial ? Math.min(100, Math.round((confirmedSalesRial / monthlyTargetRial) * 100)) : null;
+  const targetPct = monthlyTargetRial ? Math.min(100, Math.max(0, Math.round((confirmedSalesRial / monthlyTargetRial) * 100))) : null;
   const commissionRatePct = policy?.commissionRatePct ?? null;
   const estimatedCommissionRial =
-    monthlyTargetRial && commissionRatePct ? Math.round((confirmedSalesRial * commissionRatePct) / 100) : null;
+    monthlyTargetRial && commissionRatePct ? Math.max(0, Math.round((confirmedSalesRial * commissionRatePct) / 100)) : null;
 
   const completedHandoffsCount = tasks.filter((t) => t.source === 'pod_handoff' && t.isCompleted).length;
   const openAssignedCount = tasks.filter((t) => !t.isCompleted).length;
