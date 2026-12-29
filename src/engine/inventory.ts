@@ -630,7 +630,7 @@ export function computeFourBucketStock(
   const quarantinedByProduct = new Map<string, number>();
 
   for (const inv of invoices) {
-    if (inv.status === 'reversed') continue;
+    if (inv.status === 'reversed' || inv.status === 'converted') continue;
     const isOpenSaleCommit =
       inv.type === 'sale' &&
       (inv.status === 'draft' ||

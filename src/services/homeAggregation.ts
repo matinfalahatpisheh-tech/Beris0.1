@@ -415,13 +415,13 @@ export function buildHomeDataBundle(
     : [];
 
   const openOrders = scopedInvoices.filter(
-    (i) => i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma'
+    (i) => i.status !== 'converted' && (i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma')
   );
   const unpaidSales = scopedInvoices.filter(
     (i) => i.type === 'sale' && i.status === 'confirmed' && i.remainingCreditRial > 0
   );
   const openPurchases = scopedInvoices.filter(
-    (i) => i.type === 'purchase' && (i.status === 'draft' || i.docKind === 'order')
+    (i) => i.type === 'purchase' && i.status !== 'converted' && (i.status === 'draft' || i.docKind === 'order')
   );
   const openHandoffs = (workspace.workPods ?? []).flatMap((pod) =>
     pod.items

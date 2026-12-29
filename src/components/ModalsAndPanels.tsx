@@ -296,7 +296,7 @@ export function DetailPanel({
                   </div>
                 </div>
 
-                {item.invoice.status === 'draft' && (
+                {item.invoice.status === 'draft' && (item.invoice.docKind ?? 'invoice') === 'invoice' && (
                   <button
                     type="button"
                     onClick={() => onConfirmDraft(item.invoice.id)}

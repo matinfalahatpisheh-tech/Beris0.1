@@ -108,6 +108,8 @@ export function ApprovalInboxView({
     // 1. Draft invoices awaiting human confirmation
     for (const inv of workspace.invoices) {
       if (inv.status !== 'draft') continue;
+      // Quotes, proformas and orders are converted from the invoices page; they cannot be confirmed.
+      if (inv.docKind && inv.docKind !== 'invoice') continue;
       const isOutflow = inv.type === 'purchase' || inv.type === 'sale_return';
       const overPolicyLimit = inv.grandTotalRial > approvalLimitRial;
       const overLiquid = isOutflow && inv.grandTotalRial > liquidity.totalLiquidRial;

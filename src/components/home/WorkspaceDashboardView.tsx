@@ -280,7 +280,7 @@ export function WorkspaceDashboardView({
     () =>
       needs.openOrders
         ? scopedInvoices.filter(
-            (i) => i.type === 'sale' && (i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma')
+            (i) => i.type === 'sale' && i.status !== 'converted' && (i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma')
           )
         : [],
     [needs.openOrders, scopedInvoices]
@@ -288,7 +288,7 @@ export function WorkspaceDashboardView({
   const openPurchases = useMemo(
     () =>
       needs.openPurchases
-        ? scopedInvoices.filter((i) => i.type === 'purchase' && (i.status === 'draft' || i.docKind === 'order'))
+        ? scopedInvoices.filter((i) => i.type === 'purchase' && i.status !== 'converted' && (i.status === 'draft' || i.docKind === 'order'))
         : [],
     [needs.openPurchases, scopedInvoices]
   );

@@ -145,3 +145,64 @@ describe('invoice lifecycle: document numbering uses document_sequences', () => 
     expect(row).toEqual([{ business_id: actor.businessId, prefix: 'F', next_value: 1002 }]);
   });
 });
+
+describe('invoice lifecycle: quotes, proformas and orders are not postable documents', () => {
+  let db: DatabaseSync | null = null;
+  afterEach(() => { db?.close(); db = null; });
+
+  const journalCount = (d: DatabaseSync) =>
+    (d.prepare('SELECT COUNT(*) AS c FROM journal_entries').get() as { c: number }).c;
+  const status = (fn: () => unknown): number | undefined => {
+    try { fn(); } catch (e) { return (e as HttpServiceError).statusCode; }
+    return undefined;
+  };
+
+  it('refuses to confirm a quote, so it cannot reach the ledger or stock', () => {
+    db = makeDatabase();
+    const q = draft(db, 'quote');
+    expect(status(() => confirmDraftInvoiceTx(db!, { actor, invoiceId: q.id }))).toBe(409);
+    expect(journalCount(db)).toBe(0);
+  });
+
+  it('converts a quote once and marks the quote with the invoice it became', () => {
+    db = makeDatabase();
+    const q = draft(db, 'quote');
+    const inv = convertDocumentToInvoiceTx(db, { actor, sourceInvoiceId: q.id }).invoice;
+    const source = JSON.parse((db.prepare('SELECT data_json FROM invoices WHERE id = ?').get(q.id) as { data_json: string }).data_json);
+    expect(source.convertedToInvoiceId).toBe(inv.id);
+    expect(source.status).toBe('converted');
+    // The new row used to be written with every column after `type` shifted by one.
+    expect(db.prepare('SELECT status, party_id, doc_kind, created_by, updated_at FROM invoices WHERE id = ?').get(inv.id)).toEqual({
+      status: 'confirmed', party_id: 'pty_cust', doc_kind: 'invoice', created_by: actor.userId, updated_at: inv.updatedAt,
+    });
+    expect(status(() => convertDocumentToInvoiceTx(db!, { actor, sourceInvoiceId: q.id }))).toBe(409);
+    expect(journalCount(db)).toBe(1);
+  });
+
+  it('refuses to convert a quote an older version already converted without marking it', () => {
+    db = makeDatabase();
+    const q = draft(db, 'quote');
+    convertDocumentToInvoiceTx(db, { actor, sourceInvoiceId: q.id });
+    db.prepare("UPDATE invoices SET status = 'draft', data_json = json_set(json_remove(data_json, '$.convertedToInvoiceId'), '$.status', 'draft') WHERE id = ?").run(q.id);
+    expect(status(() => convertDocumentToInvoiceTx(db!, { actor, sourceInvoiceId: q.id }))).toBe(409);
+  });
+
+  it('refuses to convert something that is already an invoice', () => {
+    db = makeDatabase();
+    const inv = confirmed(db);
+    const d = draft(db);
+    expect(status(() => convertDocumentToInvoiceTx(db!, { actor, sourceInvoiceId: inv.id }))).toBe(409);
+    expect(status(() => convertDocumentToInvoiceTx(db!, { actor, sourceInvoiceId: d.id }))).toBe(409);
+    expect(journalCount(db)).toBe(1);
+  });
+
+  it('applies the personal approval limit to a conversion', () => {
+    db = makeDatabase();
+    const q = draft(db, 'quote');
+    db.prepare(`INSERT INTO user_policies (user_id, business_id, full_name, role, shift_json, approval_limit_rial, allowed_warehouse_ids_json, can_override_after_hours, updated_at)
+      VALUES ('usr_sales', ?, 'فروش', 'sales', '{"startHour":0,"endHour":24,"days":[0,1,2,3,4,5,6]}', 100, '["wh_a"]', 1, ?)`).run(actor.businessId, NOW);
+    const sales = { userId: 'usr_sales', businessId: actor.businessId, name: 'فروش', role: 'salesperson' as const };
+    expect(status(() => convertDocumentToInvoiceTx(db!, { actor: sales, sourceInvoiceId: q.id }))).toBe(403);
+    expect(journalCount(db)).toBe(0);
+  });
+});

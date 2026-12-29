@@ -268,10 +268,12 @@ export function InvoicesListView({
                           ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                           : inv.status === 'draft'
                             ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                            : 'bg-red-500/12 text-red-700 dark:text-red-300'
+                            : inv.status === 'converted'
+                              ? 'bg-black/5 dark:bg-white/10 text-[var(--text-secondary)]'
+                              : 'bg-red-500/12 text-red-700 dark:text-red-300'
                       }`}
                     >
-                      {inv.status === 'confirmed' ? 'ثبت قطعی' : inv.status === 'draft' ? 'پیش‌نویس' : 'برگردان شده'}
+                      {inv.status === 'confirmed' ? 'ثبت قطعی' : inv.status === 'draft' ? 'پیش‌نویس' : inv.status === 'converted' ? 'تبدیل‌شده به فاکتور' : 'برگردان شده'}
                     </span>
                     {(inv.type === 'sale_return' || inv.type === 'purchase_return') && (
                       <span className="text-[11px] px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/10">

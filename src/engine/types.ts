@@ -262,7 +262,8 @@ export interface InstitutionalContract {
 
 export type InvoiceType = 'sale' | 'purchase' | 'sale_return' | 'purchase_return';
 export type DocKind = 'invoice' | 'quote' | 'proforma' | 'order';
-export type InvoiceStatus = 'draft' | 'confirmed' | 'reversed';
+/** `converted`: a quote, proforma or order that has become an invoice; it is closed and never posted itself. */
+export type InvoiceStatus = 'draft' | 'confirmed' | 'reversed' | 'converted';
 export type PaymentType = 'cash' | 'bank' | 'credit' | 'check' | 'mixed';
 
 export interface InvoiceLineInput {
@@ -342,6 +343,8 @@ export interface InvoiceRecord extends ComputedInvoice {
   type: InvoiceType;
   docKind?: DocKind;
   convertedFromId?: string;
+  /** Set on a quote, proforma or order once it has become an invoice. */
+  convertedToInvoiceId?: string;
   salesOrderId?: string;
   warehouseId?: string;
   batchAllocations?: BatchAllocationRecord[];

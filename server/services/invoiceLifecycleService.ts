@@ -1396,6 +1396,12 @@ export function confirmDraftInvoiceTx(
     if (inv.status !== 'draft') {
       throw new HttpServiceError(400, 'فقط فاکتورهای پیش‌نویس قابل تأیید هستند.');
     }
+    if (inv.docKind && inv.docKind !== 'invoice') {
+      throw new HttpServiceError(
+        409,
+        'پیش‌فاکتور، پروفرما و سفارش ثبت قطعی نمی‌شوند؛ ابتدا آن را به فاکتور تبدیل کنید.'
+      );
+    }
 
     if (inv.type === 'purchase' && inv.inventoryReceiptManaged) {
       const match = db
@@ -1538,13 +1544,32 @@ export function convertDocumentToInvoiceTx(
     const { actor, sourceInvoiceId } = params;
     const biz = getBusinessRecord(db, actor.businessId);
     const row = db
-      .prepare('SELECT data_json FROM invoices WHERE id = ? AND business_id = ?')
-      .get(sourceInvoiceId, actor.businessId) as { data_json: string } | undefined;
+      .prepare('SELECT data_json, version FROM invoices WHERE id = ? AND business_id = ?')
+      .get(sourceInvoiceId, actor.businessId) as { data_json: string; version?: number } | undefined;
     if (!row) {
       throw new HttpServiceError(404, 'پیش‌فاکتور یا سفارش یافت نشد.');
     }
 
     const sourceDoc = JSON.parse(row.data_json) as InvoiceRecord;
+    if (!sourceDoc.docKind || sourceDoc.docKind === 'invoice') {
+      throw new HttpServiceError(409, 'فقط پیش‌فاکتور، پروفرما یا سفارش قابل تبدیل به فاکتور است.');
+    }
+    // Looks at the resulting invoices as well as the mark on the source: conversions made before
+    // the mark existed must not be repeated either. A reversed invoice frees its source.
+    const alreadyConverted = db
+      .prepare(
+        `SELECT number FROM invoices
+         WHERE business_id = ? AND status != 'reversed' AND json_valid(data_json)
+           AND json_extract(data_json, '$.convertedFromId') = ?
+         LIMIT 1`
+      )
+      .get(actor.businessId, sourceDoc.id) as { number: string } | undefined;
+    if (alreadyConverted) {
+      throw new HttpServiceError(409, `این سند قبلاً به فاکتور ${alreadyConverted.number} تبدیل شده است.`);
+    }
+    if (sourceDoc.status !== 'draft' && sourceDoc.status !== 'converted') {
+      throw new HttpServiceError(409, 'این سند دیگر باز نیست و قابل تبدیل به فاکتور نیست.');
+    }
     const nowIso = new Date().toISOString();
     const today = todayIsoDate();
     assertPeriodNotLocked(today, biz.settings.lockedUntilIso);
@@ -1570,6 +1595,28 @@ export function convertDocumentToInvoiceTx(
       },
       invId
     );
+    const targetWarehouseId = sourceDoc.warehouseId ?? getDefaultWarehouseId(db, actor.businessId);
+
+    const converterPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+    if (converterPolicy) {
+      const partyRow = db
+        .prepare('SELECT customer_group FROM parties WHERE id = ? AND business_id = ?')
+        .get(sourceDoc.partyId, actor.businessId) as { customer_group?: string | null } | undefined;
+      const policyCheck = evaluateUserPolicyAction({
+        policy: converterPolicy,
+        amountRial: computed.grandTotalRial,
+        warehouseId: targetWarehouseId,
+        customerGroupId: sourceDoc.type === 'sale' && partyRow?.customer_group ? partyRow.customer_group : undefined,
+        action: 'approve_posting',
+      });
+      if (!policyCheck.allowed) {
+        throw new HttpServiceError(
+          403,
+          policyCheck.reasonFa || 'تبدیل این سند طبق سیاست دسترسی مجاز نیست.',
+          policyCheck.requiresEscalation ? { requiresEscalation: true } : undefined
+        );
+      }
+    }
 
     let newInv: InvoiceRecord = {
       id: invId,
@@ -1578,7 +1625,7 @@ export function convertDocumentToInvoiceTx(
       type: sourceDoc.type,
       docKind: 'invoice',
       convertedFromId: sourceDoc.id,
-      warehouseId: sourceDoc.warehouseId ?? getDefaultWarehouseId(db, actor.businessId),
+      warehouseId: targetWarehouseId,
       status: 'confirmed',
       partyId: sourceDoc.partyId,
       partyName: sourceDoc.partyName,
@@ -1607,6 +1654,7 @@ export function convertDocumentToInvoiceTx(
       newInv.businessId,
       newInv.number,
       newInv.type,
+      newInv.status,
       newInv.partyId,
       newInv.partyName,
       newInv.issueDateIso,
@@ -1616,6 +1664,24 @@ export function convertDocumentToInvoiceTx(
       newInv.createdAt,
       nowIso,
       nowIso
+    );
+
+    const sourceVersion = (row.version ?? sourceDoc.version ?? 1) + 1;
+    const convertedSource: InvoiceRecord = {
+      ...sourceDoc,
+      status: 'converted',
+      convertedToInvoiceId: newInv.id,
+      version: sourceVersion,
+      updatedAt: nowIso,
+    };
+    db.prepare(
+      `UPDATE invoices SET status = 'converted', data_json = ?, version = ?, updated_at = ? WHERE id = ? AND business_id = ?`
+    ).run(
+      JSON.stringify(convertedSource),
+      sourceVersion,
+      nowIso,
+      sourceDoc.id,
+      actor.businessId
     );
 
     insertAuditLogRow(db, {

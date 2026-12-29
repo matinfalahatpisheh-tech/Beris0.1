@@ -1579,6 +1579,53 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    // Converting a quote or order used to insert the new invoice without its status, which moved
+    // every later column one place to the left (the document itself landed in due_date_iso). The
+    // row is complete, so this puts each value back; no figure and no journal entry changes.
+    id: 27,
+    name: '027_repair_shifted_converted_invoices',
+    run: (db) => {
+      const rows = db
+        .prepare(
+          `SELECT id, due_date_iso, data_json FROM invoices
+           WHERE NOT json_valid(data_json) AND json_valid(due_date_iso)`
+        )
+        .all() as Array<{ id: string; due_date_iso: string; data_json: string }>;
+      const now = new Date().toISOString();
+      for (const row of rows) {
+        const inv = JSON.parse(row.due_date_iso) as Record<string, string | undefined>;
+        if (inv?.id !== row.id || !inv.convertedFromId || !inv.businessId) continue;
+        db.prepare(
+          `UPDATE invoices SET status = ?, party_id = ?, party_name = ?, issue_date_iso = ?, due_date_iso = ?,
+             data_json = ?, created_by = ?, created_at = ?, confirmed_at = ?, updated_at = ?
+           WHERE id = ?`
+        ).run(
+          inv.status ?? 'confirmed',
+          inv.partyId ?? '',
+          inv.partyName ?? '',
+          inv.issueDateIso ?? '',
+          inv.dueDateIso ?? '',
+          row.due_date_iso,
+          inv.createdBy ?? '',
+          inv.createdAt ?? now,
+          inv.confirmedAt ?? null,
+          inv.updatedAt ?? now,
+          row.id
+        );
+        db.prepare(
+          `INSERT INTO audit_logs (id, business_id, user_id, user_name, user_role, action, target_type, target_id, summary, timestamp_iso)
+           VALUES (?, ?, 'system', 'سیستم', 'system', 'اصلاح ساختار فاکتور تبدیل‌شده', 'invoice', ?, ?, ?)`
+        ).run(
+          `aud_mig027_${row.id}`,
+          inv.businessId,
+          row.id,
+          `ستون‌های جابه‌جاشده فاکتور ${inv.number ?? ''} به جای خود برگشت؛ مبلغ و سند حسابداری تغییری نکرد.`,
+          now
+        );
+      }
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {

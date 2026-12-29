@@ -52,7 +52,7 @@ export function downloadBusinessExcelWorkbook(params: {
   const invoiceRows = params.invoices.map((inv) => [
     inv.number,
     inv.type === 'sale' ? 'فروش' : inv.type === 'purchase' ? 'خرید' : 'برگشت',
-    inv.status === 'confirmed' ? 'ثبت قطعی' : inv.status === 'draft' ? 'پیش‌نویس' : 'برگردان',
+    inv.status === 'confirmed' ? 'ثبت قطعی' : inv.status === 'draft' ? 'پیش‌نویس' : inv.status === 'converted' ? 'تبدیل‌شده' : 'برگردان',
     inv.partyName,
     jalaliDateLabel(inv.issueDateIso),
     jalaliDateLabel(inv.dueDateIso),
