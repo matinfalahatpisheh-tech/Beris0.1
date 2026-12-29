@@ -152,50 +152,94 @@ function parseSmallWordOrDigit(token: string): number | null {
   return null;
 }
 
-const NUMBER_WORD = `(?:\\d+(?:\\.\\d+)?|${Object.keys(WORD_NUMBERS).sort((a, b) => b.length - a.length).join('|')})`;
-/** "یک و نیم میلیون", "بیست و دو و نیم میلیون": a number before the half, unlike a plain "نیم میلیون". */
-const AND_HALF_MILLION_RE = new RegExp(`(?:^|\\s)(${NUMBER_WORD}(?:\\s+و\\s+${NUMBER_WORD})*)\\s+و\\s+(?:نیم|نصف)\\s+میلیون`);
+const SCALE_WORDS: Record<string, number> = {
+  هزار: 1_000,
+  میلیون: 1_000_000,
+  ملیون: 1_000_000,
+  میلیارد: 1_000_000_000,
+  ملیارد: 1_000_000_000,
+};
+const SCALE_WORD_PATTERN = Object.keys(SCALE_WORDS).join('|');
+
+/**
+ * Reads the first spoken amount that names a scale: "بیست و پنج میلیون", "دو میلیارد و سیصد میلیون",
+ * "سه میلیون و دویست و پنجاه هزار". Number words are joined by «و»; two side by side are two
+ * different numbers, so the earlier one is dropped ("نه، سه میلیون").
+ * A bare number after the last scale counts in the next scale down, the way people say it:
+ * "دو میلیون و پانصد" is 2,500,000 and "دو میلیون و نیم" is 2,500,000.
+ */
+function parseScaledSpokenAmount(clean: string): number | null {
+  const tokens = clean
+    .replace(/(\d)[٬,](?=\d{3})/g, '$1')
+    .replace(/(\d)\.(?!\d)/g, '$1 | ')
+    .replace(/[،,:؛!?؟()«»]|(?<!\d)\./g, ' | ')
+    .replace(new RegExp(`(\\d)(${SCALE_WORD_PATTERN})`, 'g'), '$1 $2')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  let total = 0;
+  let group: number | null = null;
+  let lastScale: number | null = null;
+  let afterNumber = false;
+  const finish = (next: string | undefined): number | null => {
+    if (lastScale === null) return null;
+    let amount = total;
+    if (group !== null) amount += group === 0.5 ? group * lastScale : group * (lastScale / 1000);
+    amount = Math.round(next === 'ریال' ? amount / 10 : amount);
+    return amount > 0 && amount <= 1_000_000_000_000 ? amount : null;
+  };
+  const reset = () => {
+    total = 0;
+    group = null;
+    lastScale = null;
+    afterNumber = false;
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    const scale = SCALE_WORDS[token];
+    const value = scale === undefined ? parseSmallWordOrDigit(token) : null;
+    if (scale !== undefined) {
+      // A scale must be smaller than the one before it: "دو میلیون و سیصد هزار", never the reverse.
+      if (lastScale !== null && scale >= lastScale) {
+        const done = finish(token);
+        if (done !== null) return done;
+        reset();
+      }
+      total += (group ?? 1) * scale;
+      group = null;
+      lastScale = scale;
+      afterNumber = false;
+    } else if (value !== null) {
+      // Two numbers with no «و» between them are not one number.
+      if (afterNumber) {
+        const done = finish(token);
+        if (done !== null) return done;
+        reset();
+      }
+      group = (group ?? 0) + value;
+      afterNumber = true;
+    } else if (token === 'و' && (group !== null || lastScale !== null)) {
+      afterNumber = false;
+    } else {
+      const done = finish(token);
+      if (done !== null) return done;
+      reset();
+    }
+  }
+  return finish(undefined);
+}
 
 /**
  * Parses Iranian conversational Toman amounts such as:
- * "نیم میلیون", "یک و نیم میلیون", "دو میلیون و پانصد", "۵۰۰ هزار تومان", "1500000"
+ * "نیم میلیون", "یک و نیم میلیون", "بیست و پنج میلیون", "دو میلیون و پانصد", "۵۰۰ هزار تومان", "1500000"
  */
 export function parsePersianSpokenAmountToman(input: string): number | null {
   const clean = normalizePersianText(input);
   if (!clean) return null;
 
-  const andHalf = clean.match(AND_HALF_MILLION_RE);
-  if (andHalf) {
-    const millions = andHalf[1].split(/\s+و\s+/).reduce((sum, part) => sum + (parseSmallWordOrDigit(part) ?? 0), 0);
-    return Math.round((millions + 0.5) * 1_000_000);
-  }
-
-  // Handle "نیم میلیون" / "نصف میلیون"
-  if (/(نیم|نصف)\s+میلیون/.test(clean)) {
-    return 500_000;
-  }
-
-  // Handle "X میلیون و Y (هزار)" e.g. "دو میلیون و پانصد" -> 2,500,000
-  const milAndMatch = clean.match(
-    /(\d+(?:\.\d+)?|یک|یه|دو|سه|چهار|پنج|شش|شیش|هفت|هشت|نه|ده|بیست|سی|پنجاه)\s*میلیون(?:\s+و\s+(\d+|پانصد|پونصد|دویست|سیصد|چهارصد|صد|یکصد|هفتصد|هشتصد|نیم)(?:\s*هزار)?)?/
-  );
-  if (milAndMatch) {
-    const mil = parseSmallWordOrDigit(milAndMatch[1]) ?? 0;
-    let extraToman = 0;
-    if (milAndMatch[2]) {
-      const extraVal = parseSmallWordOrDigit(milAndMatch[2]) ?? 0;
-      extraToman = extraVal === 0.5 ? 500_000 : extraVal < 1000 ? extraVal * 1000 : extraVal;
-    }
-    const total = Math.round(mil * 1_000_000 + extraToman);
-    return total > 0 ? total : null;
-  }
-
-  // Handle "X هزار"
-  const hezarMatch = clean.match(/(\d+(?:\.\d+)?|ده|بیست|سی|پنجاه|صد|دویست|سیصد|چهارصد|پانصد|پونصد)\s*هزار/);
-  if (hezarMatch) {
-    const base = parseSmallWordOrDigit(hezarMatch[1]);
-    if (base && base > 0) return Math.round(base * 1000);
-  }
+  const scaled = parseScaledSpokenAmount(clean);
+  if (scaled !== null) return scaled;
 
   // Fallback to explicit numeric token (avoid Sayad/phone-length IDs)
   const numericMatches = clean.match(/\b\d[\d٬,]{2,11}\b/g);
