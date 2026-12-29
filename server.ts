@@ -5,15 +5,11 @@ import path from 'node:path';
 import compression from 'compression';
 import express from 'express';
 import {
-  assertPeriodNotLocked,
   parsePeriodLock,
   computeInvoiceTotals,
   computeLiquiditySummary,
   computePartyBalances,
   computeProfitAndLoss,
-  generateJournalForCheckReceipt,
-  generateJournalForCheckStatusChange,
-  generateJournalForExpense,
   getCheckReminderStage,
   validateSayadId,
 } from './src/engine/accounting.ts';
@@ -25,10 +21,6 @@ import { suggestPurchaseProductMatches } from './src/engine/purchaseMatching.ts'
 import { normalizeTradeSettings } from './src/engine/trades.ts';
 import { assertValuationMethodChange } from './server/services/valuationMethodService.ts';
 import type {
-  CheckRecord,
-  CheckStatus,
-  ExpenseRecord,
-  InventoryValuationMethod,
   OcrReviewItem,
   UserRole,
 } from './src/engine/types.ts';
@@ -53,7 +45,6 @@ import {
 import {
   appendAuditLog,
   db,
-  ensureDefaultPoliciesAndPods,
   getBusinessById,
   initDatabase,
   insertAuditLogRow,
@@ -62,8 +53,12 @@ import {
 import { assertActorAmountLimit, resolveActorAuth } from './server/services/actorAuthorization.ts';
 import { requirePermission, requireRole } from './server/services/authorizationService.ts';
 import { sodAudit } from './server/services/actorAuthorization.ts';
+import { registerBusinessTx } from './server/services/businessRegistrationService.ts';
+import { changeCheckStatusTx, createCheckTx } from './server/services/checkService.ts';
+import { createExpenseTx } from './server/services/expenseService.ts';
+import { createPartyTx } from './server/services/partyService.ts';
+import { createProductTx } from './server/services/productCatalogService.ts';
 import { completeFirstSignInTx, normalizeLoginName } from './server/services/userManagementService.ts';
-import { assertCanEditParty, canSetPartyTerms } from './server/services/partyAccess.ts';
 import { getUserScopedWorkspaceSnapshot } from './server/services/workspaceScopeService.ts';
 import {
   dispatchBusinessMessage,
@@ -71,7 +66,6 @@ import {
 } from './server/messaging/providers.ts';
 import { apiErrorHandler, apiNotFoundHandler } from './server/middleware/errorHandler.ts';
 import {
-  assertExpectedVersion,
   createRateLimiter,
   isProductionRuntime,
   validateBase64Audio,
@@ -93,8 +87,7 @@ import { registerEnterpriseOpsRoutes } from './server/routes/enterpriseOps.ts';
 import { registerSearchRoutes } from './server/routes/search.ts';
 import { registerWorkbookIntelligenceRoutes } from './server/routes/workbookIntelligence.ts';
 import { recordPartySettlementTx } from './server/services/settlementService.ts';
-import { postMissingRepresentationTx } from './server/services/checkLedgerService.ts';
-import { adjustStockTx, postStockValueJournalTx } from './server/services/inventoryAdjustmentService.ts';
+import { adjustStockTx } from './server/services/inventoryAdjustmentService.ts';
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
@@ -103,7 +96,7 @@ import {
   resolveReviewItemTx,
   reverseConfirmedInvoiceTx,
 } from './server/services/invoiceLifecycleService.ts';
-import { assertKeepsStock, parseProductKind } from './server/services/catalogKindService.ts';
+import { assertKeepsStock } from './server/services/catalogKindService.ts';
 import {
   listAiUserMemories,
   deleteAiUserMemory,
@@ -180,7 +173,7 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, unit: 'RIAL' });
 });
 
-// Public list of businesses for login/demo switcher (no sensitive data)
+// Public list of businesses for the sign-in screen (no sensitive data)
 app.get('/api/auth/businesses', (_req, res) => {
   const list = listAllBusinesses().map((b) => ({
     id: b.id,
@@ -191,7 +184,7 @@ app.get('/api/auth/businesses', (_req, res) => {
   res.json({ businesses: list });
 });
 
-// Demo-mode instant entry (blocked in production and only works if business.demo_unlocked === 1)
+// Demo-mode instant entry for the test fixtures (blocked in production and only works if business.demo_unlocked === 1)
 app.post('/api/auth/demo-enter', authLimiter, (req, res) => {
   if (isProductionRuntime()) {
     res.status(403).json({
@@ -362,58 +355,12 @@ app.post('/api/auth/register-business', authLimiter, (req, res) => {
     return;
   }
 
-  const nowIso = new Date().toISOString();
-  const bizId = `biz_${Date.now()}`;
-  const userId = `usr_${Date.now()}`;
-  const settings = {
-    enableMoadianPrep: false,
-    defaultTaxRateBps: 0,
-    lockedUntilIso: null,
-    currencyDisplay: 'toman',
-    inventoryValuationMethod: 'weighted_avg' as InventoryValuationMethod,
-  };
-
-  runInTransaction(db, () => {
-    db.prepare(
-      `INSERT INTO businesses (id, name, trade_segment, owner_name, settings_json, demo_unlocked, created_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?)`
-    ).run(
-      bizId,
-      String(businessName).trim(),
-      String(tradeSegment || 'کسب‌وکار کوچک').trim(),
-      String(ownerName).trim(),
-      JSON.stringify(settings),
-      nowIso
-    );
-
-    db.prepare(
-      `INSERT INTO users (id, business_id, name, phone_or_email, password_hash, role, created_at)
-       VALUES (?, ?, ?, ?, ?, 'owner', ?)`
-    ).run(userId, bizId, String(ownerName).trim(), String(phoneOrEmail).trim(), hashPassword(String(password)), nowIso);
-
-    insertAuditLogRow(db, {
-      businessId: bizId,
-      userId,
-      userName: String(ownerName).trim(),
-      userRole: 'owner',
-      action: 'ایجاد کسب‌وکار جدید',
-      targetType: 'business',
-      targetId: bizId,
-      summary: `کسب‌وکار «${String(businessName).trim()}» ایجاد شد`,
-    });
-
-    ensureDefaultPoliciesAndPods(db, bizId);
-  });
+  const owner = registerBusinessTx(db, { businessName, tradeSegment, ownerName, phoneOrEmail, password });
 
   const ctx = getRequestContext();
   const { token } = createPersistedSessionToken(
     db,
-    {
-      userId,
-      businessId: bizId,
-      role: 'owner',
-      name: String(ownerName).trim(),
-    },
+    { userId: owner.userId, businessId: owner.businessId, role: owner.role, name: owner.name },
     {
       deviceLabel: req.header('user-agent'),
       ipAddress: ctx?.ipAddress || req.ip,
@@ -423,11 +370,11 @@ app.post('/api/auth/register-business', authLimiter, (req, res) => {
   res.json({
     token,
     user: {
-      id: userId,
-      businessId: bizId,
-      name: String(ownerName).trim(),
-      phoneOrEmail: String(phoneOrEmail).trim(),
-      role: 'owner' as UserRole,
+      id: owner.userId,
+      businessId: owner.businessId,
+      name: owner.name,
+      phoneOrEmail: owner.phoneOrEmail,
+      role: owner.role,
     },
   });
 });
@@ -527,120 +474,12 @@ app.post(
   requireRole(['owner', 'accountant', 'salesperson', 'buyer']),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const {
-      name,
-      type = 'customer',
-      phone = '',
-      secondaryPhone = '',
-      contactPerson = '',
-      email = '',
-      address = '',
-      city = '',
-      postalCode = '',
-      nationalOrEconomicId = '',
-      creditLimitRial = 0,
-      paymentTermsDays = 30,
-      organizationType = 'retail',
-      customerGroup = '',
-      pricingTier = 'standard',
-      contractDiscountBps = 0,
-      assignedSalespersonId = '',
-      assignedSalespersonName = '',
-      suppliedCategories = [],
-      suppliedBrands = [],
-      nextFollowUpIso = '',
-      followUpNote = '',
-      notes = '',
-    } = body;
-    if (!name || String(name).trim().length < 2) {
-      res.status(400).json({ error: 'نام مشتری یا تأمین‌کننده الزامی است.' });
-      return;
-    }
-    // Someone who may not decide commercial terms adds the party with standard ones, assigned to themselves.
-    const partyType = type === 'supplier' || type === 'both' ? type : 'customer';
-    let mayDecideTerms: boolean;
-    let ownCustomer: boolean;
     try {
-      const auth = assertCanEditParty(db, s, { type: partyType, assignedSalespersonId: s.userId });
-      mayDecideTerms = canSetPartyTerms(auth);
-      ownCustomer = partyType !== 'supplier' && auth.permissions.includes('sales.customer.manage');
+      res.json({ id: createPartyTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, (req.body ?? {}) as Record<string, unknown>) });
     } catch (err) {
       if (!(err instanceof HttpServiceError)) throw err;
       res.status(err.statusCode).json({ error: err.message });
-      return;
     }
-    const id = `pty_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const createdAt = todayIsoDate();
-    const nowIso = new Date().toISOString();
-    const cleanSalesId = mayDecideTerms
-      ? String(assignedSalespersonId || '').trim() || null
-      : ownCustomer ? s.userId : null;
-    let cleanSalesName = mayDecideTerms ? String(assignedSalespersonName || '').trim() || null : null;
-    if (cleanSalesId && !cleanSalesName) {
-      const u = db
-        .prepare('SELECT name FROM users WHERE id = ? AND business_id = ?')
-        .get(cleanSalesId, s.businessId) as { name: string } | undefined;
-      if (u) cleanSalesName = u.name;
-    }
-
-    const cleanCats = Array.isArray(suppliedCategories)
-      ? suppliedCategories.map((x) => String(x).trim()).filter(Boolean)
-      : [];
-    const cleanBrands = Array.isArray(suppliedBrands)
-      ? suppliedBrands.map((x) => String(x).trim()).filter(Boolean)
-      : [];
-
-    db.prepare(
-      `INSERT INTO parties (
-        id, business_id, name, type, phone, secondary_phone, contact_person, email, address, city, postal_code,
-        national_or_economic_id, credit_limit_rial, payment_terms_days, organization_type, customer_group,
-        pricing_tier, contract_discount_bps, assigned_salesperson_id, assigned_salesperson_name,
-        supplied_categories_json, supplied_brands_json, next_follow_up_iso, follow_up_note, notes,
-        version, updated_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
-    ).run(
-      id,
-      s.businessId,
-      String(name).trim(),
-      partyType,
-      String(phone).trim(),
-      String(secondaryPhone || '').trim() || null,
-      String(contactPerson || '').trim() || null,
-      String(email || '').trim() || null,
-      String(address || '').trim() || null,
-      String(city || '').trim() || null,
-      String(postalCode || '').trim() || null,
-      String(nationalOrEconomicId).trim(),
-      mayDecideTerms && Number.isSafeInteger(Number(creditLimitRial)) && Number(creditLimitRial) >= 0
-        ? Number(creditLimitRial)
-        : 0,
-      mayDecideTerms ? Math.max(0, Math.trunc(Number(paymentTermsDays) || 30)) : 30,
-      String(organizationType || 'retail'),
-      String(customerGroup || '').trim() || null,
-      mayDecideTerms ? String(pricingTier || 'standard') : 'standard',
-      mayDecideTerms ? Math.max(0, Math.min(5000, Math.trunc(Number(contractDiscountBps) || 0))) : 0,
-      cleanSalesId,
-      cleanSalesName,
-      JSON.stringify(cleanCats),
-      JSON.stringify(cleanBrands),
-      String(nextFollowUpIso || '').trim() || null,
-      String(followUpNote || '').trim() || null,
-      String(notes).trim(),
-      nowIso,
-      createdAt
-    );
-    appendAuditLog({
-      businessId: s.businessId,
-      userId: s.userId,
-      userName: s.name,
-      userRole: s.role,
-      action: 'ثبت طرف‌حساب جدید',
-      targetType: 'party',
-      targetId: id,
-      summary: `ثبت «${String(name).trim()}»`,
-    });
-    res.json({ id });
   }
 );
 
@@ -916,7 +755,6 @@ app.post(
   requirePermission('finance.check.manage'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
-    const biz = getBusinessById(s.businessId)!;
     const {
       direction = 'receivable',
       partyId,
@@ -949,82 +787,9 @@ app.post(
         method: req.method,
         path: req.path,
         execute: () => {
-          const party = db
-            .prepare('SELECT id, name FROM parties WHERE id = ? AND business_id = ?')
-            .get(String(partyId), s.businessId) as { id: string; name: string } | undefined;
-          if (!party) {
-            throw new HttpServiceError(400, 'طرف‌حساب چک یافت نشد.');
-          }
-          assertActorAmountLimit(resolveActorAuth(db, s), amt);
-          assertPeriodNotLocked(String(issueDateIso), biz.settings.lockedUntilIso);
-          const nowIso = new Date().toISOString();
-          const check: CheckRecord = {
-            id: `chk_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-            businessId: s.businessId,
-            direction: direction === 'payable' ? 'payable' : 'receivable',
-            partyId: party.id,
-            partyName: party.name,
-            sayadId: sayadCheck.normalized,
-            serialNumber: String(serialNumber || '۰۰۰۰۰۱').trim(),
-            bankName: String(bankName || 'بانک ملت').trim(),
-            amountRial: amt,
-            issueDateIso: String(issueDateIso),
-            dueDateIso: String(dueDateIso || issueDateIso),
-            status: 'in_flow',
-            notes: String(notes),
-            createdAt: nowIso,
-            updatedAt: nowIso,
-          };
-
-          db.prepare(
-            `INSERT INTO checks (id, business_id, direction, party_id, party_name, sayad_id, serial_number, bank_name, amount_rial, issue_date_iso, due_date_iso, status, endorsed_to_party_id, endorsed_to_party_name, invoice_id, notes, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)`
-          ).run(
-            check.id,
-            check.businessId,
-            check.direction,
-            check.partyId,
-            check.partyName,
-            check.sayadId,
-            check.serialNumber,
-            check.bankName,
-            check.amountRial,
-            check.issueDateIso,
-            check.dueDateIso,
-            check.status,
-            check.notes ?? '',
-            check.createdAt,
-            check.updatedAt
-          );
-
-          const journal = generateJournalForCheckReceipt(check, s.userId, nowIso);
-          db.prepare(
-            `INSERT INTO journal_entries (id, business_id, date_iso, reference_type, reference_id, description, lines_json, created_by, created_at, is_reversal, reverses_entry_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)`
-          ).run(
-            journal.id,
-            journal.businessId,
-            journal.dateIso,
-            journal.referenceType,
-            journal.referenceId,
-            journal.description,
-            JSON.stringify(journal.lines),
-            journal.createdBy,
-            journal.createdAt
-          );
-
-          insertAuditLogRow(db, {
-            businessId: s.businessId,
-            userId: s.userId,
-            userName: s.name,
-            userRole: s.role,
-            action: 'ثبت چک جدید',
-            targetType: 'check',
-            targetId: check.id,
-            summary: `چک ${check.serialNumber} به مبلغ ${formatToman(check.amountRial)} (${check.partyName})`,
-            afterJson: JSON.stringify(check),
+          const check = createCheckTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, {
+            direction, partyId, sayadId, serialNumber, bankName, amountRial: amt, issueDateIso, dueDateIso, notes,
           });
-
           return { statusCode: 200, body: { check } };
         },
       });
@@ -1046,7 +811,6 @@ app.post(
   requirePermission('finance.check.manage'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
-    const biz = getBusinessById(s.businessId)!;
     const { nextStatus, endorsedToPartyId, expectedVersion } = req.body ?? {};
     const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
 
@@ -1057,119 +821,9 @@ app.post(
         method: req.method,
         path: req.path,
         execute: () => {
-          const row = db
-            .prepare('SELECT * FROM checks WHERE id = ? AND business_id = ?')
-            .get(String(req.params.id), s.businessId) as
-            | {
-                id: string;
-                business_id: string;
-                direction: CheckRecord['direction'];
-                party_id: string;
-                party_name: string;
-                sayad_id: string;
-                serial_number: string;
-                bank_name: string;
-                amount_rial: number;
-                issue_date_iso: string;
-                due_date_iso: string;
-                status: CheckStatus;
-                notes: string;
-                version?: number;
-                created_at: string;
-                updated_at: string;
-              }
-            | undefined;
-
-          if (!row) {
-            throw new HttpServiceError(404, 'چک یافت نشد.');
-          }
-          assertActorAmountLimit(resolveActorAuth(db, s), Number(row.amount_rial), { alone: false });
-
-          const actionDateIso = todayIsoDate();
-          assertExpectedVersion(expectedVersion, row.version ?? 1, row);
-          assertPeriodNotLocked(actionDateIso, biz.settings.lockedUntilIso);
-          let endorsedName: string | undefined;
-          if (nextStatus === 'endorsed' && endorsedToPartyId) {
-            const ep = db
-              .prepare('SELECT name FROM parties WHERE id = ? AND business_id = ?')
-              .get(String(endorsedToPartyId), s.businessId) as { name: string } | undefined;
-            if (!ep) throw new HttpServiceError(404, 'طرف‌حساب گیرنده چک یافت نشد.');
-            endorsedName = ep.name;
-          }
-
-          const check: CheckRecord = {
-            id: row.id,
-            businessId: row.business_id,
-            direction: row.direction,
-            partyId: row.party_id,
-            partyName: row.party_name,
-            sayadId: row.sayad_id,
-            serialNumber: row.serial_number,
-            bankName: row.bank_name,
-            amountRial: row.amount_rial,
-            issueDateIso: row.issue_date_iso,
-            dueDateIso: row.due_date_iso,
-            status: row.status,
-            endorsedToPartyId: endorsedToPartyId ? String(endorsedToPartyId) : undefined,
-            endorsedToPartyName: endorsedName,
-            notes: row.notes,
-            version: row.version ?? 1,
-            createdAt: row.created_at,
-            updatedAt: row.updated_at,
-          };
-
-          const nowIso = new Date().toISOString();
-          postMissingRepresentationTx(db, check, actionDateIso, s.userId, nowIso);
-          const journal = generateJournalForCheckStatusChange(
-            check,
-            row.status,
-            nextStatus as CheckStatus,
-            actionDateIso,
-            s.userId,
-            nowIso
-          );
-
-          db.prepare(
-            `UPDATE checks SET status = ?, endorsed_to_party_id = ?, endorsed_to_party_name = ?, version = COALESCE(version, 1) + 1, updated_at = ? WHERE id = ? AND business_id = ?`
-          ).run(
-            String(nextStatus),
-            endorsedToPartyId ? String(endorsedToPartyId) : null,
-            endorsedName ?? null,
-            nowIso,
-            check.id,
-            s.businessId
-          );
-
-          if (journal) {
-            db.prepare(
-              `INSERT INTO journal_entries (id, business_id, date_iso, reference_type, reference_id, description, lines_json, created_by, created_at, is_reversal, reverses_entry_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)`
-            ).run(
-              journal.id,
-              journal.businessId,
-              journal.dateIso,
-              journal.referenceType,
-              journal.referenceId,
-              journal.description,
-              JSON.stringify(journal.lines),
-              journal.createdBy,
-              journal.createdAt
-            );
-          }
-
-          insertAuditLogRow(db, {
-            businessId: s.businessId,
-            userId: s.userId,
-            userName: s.name,
-            userRole: s.role,
-            action: 'تغییر وضعیت چک',
-            targetType: 'check',
-            targetId: check.id,
-            summary: `وضعیت چک ${check.serialNumber} از ${row.status} به ${nextStatus} تغییر یافت`,
-            beforeJson: JSON.stringify({ status: row.status, version: row.version ?? 1 }),
-            afterJson: JSON.stringify({ status: nextStatus, endorsedToPartyId: endorsedToPartyId ?? null }),
+          changeCheckStatusTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, {
+            checkId: String(req.params.id), nextStatus, endorsedToPartyId, expectedVersion,
           });
-
           return { statusCode: 200, body: { ok: true, status: nextStatus } };
         },
       });
@@ -1200,7 +854,6 @@ app.post(
   requirePermission('finance.expense.manage'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
-    const biz = getBusinessById(s.businessId)!;
     const { title, category = 'عمومی', amountRial, paymentSource = 'cash', dateIso = todayIsoDate(), notes = '' } =
       req.body ?? {};
     const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
@@ -1216,62 +869,8 @@ app.post(
         method: req.method,
         path: req.path,
         execute: () => {
-          assertActorAmountLimit(resolveActorAuth(db, s), amt);
-          assertPeriodNotLocked(String(dateIso), biz.settings.lockedUntilIso);
-          const nowIso = new Date().toISOString();
-          const expense: ExpenseRecord = {
-            id: `exp_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-            businessId: s.businessId,
-            title: String(title).trim(),
-            category: String(category).trim(),
-            amountRial: amt,
-            paymentSource: paymentSource === 'bank' ? 'bank' : 'cash',
-            dateIso: String(dateIso),
-            status: 'confirmed',
-            notes: String(notes),
-            createdAt: nowIso,
-          };
-          db.prepare(
-            `INSERT INTO expenses (id, business_id, title, category, amount_rial, payment_source, date_iso, status, notes, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          ).run(
-            expense.id,
-            expense.businessId,
-            expense.title,
-            expense.category,
-            expense.amountRial,
-            expense.paymentSource,
-            expense.dateIso,
-            expense.status,
-            expense.notes ?? '',
-            expense.createdAt
-          );
-          const journal = generateJournalForExpense(expense, s.userId, nowIso);
-          db.prepare(
-            `INSERT INTO journal_entries (id, business_id, date_iso, reference_type, reference_id, description, lines_json, created_by, created_at, is_reversal, reverses_entry_id)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL)`
-          ).run(
-            journal.id,
-            journal.businessId,
-            journal.dateIso,
-            journal.referenceType,
-            journal.referenceId,
-            journal.description,
-            JSON.stringify(journal.lines),
-            journal.createdBy,
-            journal.createdAt
-          );
-
-          insertAuditLogRow(db, {
-            businessId: s.businessId,
-            userId: s.userId,
-            userName: s.name,
-            userRole: s.role,
-            action: 'ثبت هزینه',
-            targetType: 'expense',
-            targetId: expense.id,
-            summary: `هزینه «${expense.title}» به مبلغ ${formatToman(expense.amountRial)}`,
-            afterJson: JSON.stringify(expense),
+          const expense = createExpenseTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, {
+            title, category, amountRial: amt, paymentSource, dateIso, notes,
           });
           return { statusCode: 200, body: { expense } };
         },
@@ -1411,213 +1010,19 @@ app.post(
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const {
-      sku = '',
-      barcode = '',
-      name,
-      unit = 'عدد',
-      purchaseUnit = '',
-      saleUnit = '',
-      unitsPerBox,
-      boxesPerCarton,
-      packagingType = '',
-      unitPriceRial = 0,
-      wholesalePriceRial,
-      institutionalPriceRial,
-      vipPriceRial,
-      costPriceRial = 0,
-      stockQty = 0,
-      minStockThreshold = 5,
-      safetyStock,
-      reorderPoint,
-      leadTimeDays = 3,
-      brand = '',
-      model = '',
-      sizeSpec = '',
-      colorSpec = '',
-      category = '',
-      subCategory = '',
-      technicalSpecs = [],
-      storageCondition = '',
-      storageLocation = '',
-      imageDataUrl,
-      variants = [],
-      similarProductIds = [],
-      substituteProductIds = [],
-      trackBatches = false,
-    } = body;
-
-    if (!name || String(name).trim().length < 2) {
-      res.status(400).json({ error: 'نام کالا الزامی است.' });
-      return;
-    }
-
-    // A service keeps no stock and has no cost of goods, whatever the form sent along.
-    const kind = parseProductKind(body.kind);
-    const isService = kind === 'service';
-    const salePrice = Number(unitPriceRial);
-    const costPrice = isService ? 0 : Number(costPriceRial);
-    const qty = isService ? 0 : Number(stockQty);
-    const minThr = isService ? 0 : Number(minStockThreshold);
-
-    if (
-      !Number.isSafeInteger(salePrice) ||
-      salePrice < 0 ||
-      !Number.isSafeInteger(costPrice) ||
-      costPrice < 0 ||
-      !Number.isSafeInteger(qty) ||
-      qty < 0 ||
-      !Number.isSafeInteger(minThr) ||
-      minThr < 0
-    ) {
-      res.status(400).json({ error: 'قیمت و تعداد کالا باید عدد صحیح نامنفی باشد.' });
-      return;
-    }
-
-    let validatedImage: string | null | undefined;
+    let image: string | null | undefined;
     try {
-      validatedImage = validateOptionalImageDataUrl(imageDataUrl);
+      image = validateOptionalImageDataUrl(body.imageDataUrl);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'تصویر کالا نامعتبر است.' });
       return;
     }
-
-    const optInt = (v: unknown): number | null => {
-      if (v === undefined || v === null || v === '') return null;
-      const n = Number(v);
-      return Number.isSafeInteger(n) && n >= 0 ? n : null;
-    };
-
-    const id = `prd_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
-    const providedSku = String(sku).trim();
-    let finalSku = providedSku;
-    const nowIso = new Date().toISOString();
-
-    const cleanSpecs = Array.isArray(technicalSpecs)
-      ? technicalSpecs
-          .map((t) => {
-            const o = (t ?? {}) as Record<string, unknown>;
-            return { key: String(o.key ?? '').trim(), value: String(o.value ?? '').trim() };
-          })
-          .filter((t) => t.key && t.value)
-      : [];
-
-    const cleanVariants = Array.isArray(variants)
-      ? variants
-          .map((v, idx) => {
-            const o = (v ?? {}) as Record<string, unknown>;
-            return {
-              id: String(o.id || `var_${idx + 1}`),
-              label: String(o.label ?? '').trim(),
-              sku: o.sku ? String(o.sku).trim() : undefined,
-              size: o.size ? String(o.size).trim() : undefined,
-              color: o.color ? String(o.color).trim() : undefined,
-            };
-          })
-          .filter((v) => v.label)
-      : [];
-
-    const cleanSim = Array.isArray(similarProductIds) ? similarProductIds.map((x) => String(x)).filter(Boolean) : [];
-    const cleanSub = Array.isArray(substituteProductIds)
-      ? substituteProductIds.map((x) => String(x)).filter(Boolean)
-      : [];
-
-    runInTransaction(db, () => {
-      if (!providedSku) {
-        // Default SKU is derived inside the transaction and probed until unused (deletions break COUNT-based numbering).
-        const countRow = db
-          .prepare('SELECT COUNT(*) as c FROM products WHERE business_id = ?')
-          .get(s.businessId) as { c: number };
-        const skuTaken = db.prepare('SELECT 1 FROM products WHERE business_id = ? AND sku = ? LIMIT 1');
-        let n = 101 + countRow.c;
-        while (skuTaken.get(s.businessId, `K-${n}`)) n += 1;
-        finalSku = `K-${n}`;
-      }
-      db.prepare(
-        `INSERT INTO products (
-          id, business_id, sku, barcode, name, unit, purchase_unit, sale_unit, units_per_box, boxes_per_carton, packaging_type,
-          unit_price_rial, wholesale_price_rial, institutional_price_rial, vip_price_rial, cost_price_rial,
-          stock_qty, min_stock_threshold, safety_stock, reorder_point, lead_time_days,
-          brand, model, size_spec, color_spec, category, sub_category, technical_specs_json,
-          storage_condition, storage_location, image_data_url, variants_json,
-          similar_product_ids_json, substitute_product_ids_json, track_batches, kind, version, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`
-      ).run(
-        id,
-        s.businessId,
-        finalSku,
-        String(barcode).trim() || null,
-        String(name).trim(),
-        String(unit).trim() || 'عدد',
-        String(purchaseUnit).trim() || null,
-        String(saleUnit).trim() || null,
-        optInt(unitsPerBox),
-        optInt(boxesPerCarton),
-        String(packagingType).trim() || null,
-        salePrice,
-        optInt(wholesalePriceRial),
-        optInt(institutionalPriceRial),
-        optInt(vipPriceRial),
-        costPrice,
-        qty,
-        minThr,
-        isService ? null : optInt(safetyStock),
-        isService ? null : (optInt(reorderPoint) ?? minThr),
-        optInt(leadTimeDays) ?? 3,
-        String(brand).trim() || null,
-        String(model).trim() || null,
-        String(sizeSpec).trim() || null,
-        String(colorSpec).trim() || null,
-        String(category).trim() || null,
-        String(subCategory).trim() || null,
-        cleanSpecs.length > 0 ? JSON.stringify(cleanSpecs) : null,
-        String(storageCondition).trim() || null,
-        String(storageLocation).trim() || null,
-        validatedImage ?? null,
-        cleanVariants.length > 0 ? JSON.stringify(cleanVariants) : null,
-        cleanSim.length > 0 ? JSON.stringify(cleanSim) : null,
-        cleanSub.length > 0 ? JSON.stringify(cleanSub) : null,
-        trackBatches && !isService ? 1 : 0,
-        kind,
-        nowIso
-      );
-
-      if (qty > 0) {
-        db.prepare(
-          `INSERT INTO stock_valuation_layers (
-            id, business_id, product_id, warehouse_id, batch_id, source_type, source_id,
-            unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
-          ) VALUES (?, ?, ?, NULL, NULL, 'opening', ?, ?, ?, ?, ?, ?)`
-        ).run(`svl_open_${id}`, s.businessId, id, id, costPrice, qty, qty, todayIsoDate(), nowIso);
-        postStockValueJournalTx(
-          db,
-          { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
-          {
-            valueDeltaRial: qty * costPrice,
-            counterAccount: '3100',
-            referenceType: 'opening',
-            referenceId: id,
-            description: `موجودی اولیه کالای «${String(name).trim()}»`,
-            dateIso: todayIsoDate(),
-          }
-        );
-      }
-
-      insertAuditLogRow(db, {
-        businessId: s.businessId,
-        userId: s.userId,
-        userName: s.name,
-        userRole: s.role,
-        action: isService ? 'تعریف خدمت جدید در کاتالوگ' : 'تعریف کالای جدید در کاتالوگ',
-        targetType: 'product',
-        targetId: id,
-        summary: isService
-          ? `خدمت «${String(name).trim()}» ثبت شد`
-          : `کالای «${String(name).trim()}» با موجودی اولیه ${qty} ${String(unit).trim() || 'عدد'} ثبت شد`,
-      });
-    });
-
-    res.json({ id, sku: finalSku, kind });
+    try {
+      res.json(createProductTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, { ...body, imageDataUrl: image }));
+    } catch (err) {
+      if (!(err instanceof HttpServiceError)) throw err;
+      res.status(err.statusCode).json({ error: err.message });
+    }
   }
 );
 
@@ -2781,7 +2186,7 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
   // Only this computer can reach the server when HOST is 127.0.0.1; the default accepts the whole network.
   const HOST = process.env.HOST || '0.0.0.0';
-  // The Windows test build serves the built client without being a production deployment (the demo stays open).
+  // The Windows test build serves the built client without being a production deployment.
   const serveBuiltClient = process.env.NODE_ENV === 'production' || process.env.BERIS_SERVE_BUILT_CLIENT === '1';
   const httpServer = http.createServer(app);
 

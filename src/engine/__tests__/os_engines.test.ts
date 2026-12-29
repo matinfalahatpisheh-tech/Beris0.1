@@ -420,6 +420,7 @@ describe('Security guards and idempotent database migrations', () => {
       '041_user_must_change_password',
       '042_product_kind',
       '043_drop_personal_ai_keys',
+      '044_stock_by_product_indexes',
     ]);
 
     const second = runMigrations(db);

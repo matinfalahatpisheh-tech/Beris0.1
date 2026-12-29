@@ -44,7 +44,8 @@ export default defineConfig(() => {
       // HTTP-security suites seed a shared SQLite database; serialize files to avoid lock races.
       fileParallelism: false,
       // Tests never talk to a model that happens to run on this computer; they start their own.
-      env: { LOCAL_AI_DISCOVERY: 'off' },
+      // The app starts with an empty database; the suites that work on the demo businesses need them seeded.
+      env: { LOCAL_AI_DISCOVERY: 'off', BERIS_DEMO_FIXTURES: '1' },
     },
     build: {
       rolldownOptions: {

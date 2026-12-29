@@ -46,17 +46,15 @@ import { runInTransaction } from './services/transaction.ts';
 
 import { runMigrations } from './migrations.ts';
 import {
+  DEMO_BUSINESS_IDS,
   ensureDefaultWarehousesAndMemoriesForBahar,
   ensureMedicalDemoBusiness,
   shouldSeedDemoFixtures,
 } from './seedMedical.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-
-const DB_PATH = path.join(DATA_DIR, 'business.db');
+/** BERIS_DB_PATH points a command-line run at another file; the app itself always uses data/business.db. */
+const DB_PATH = path.resolve(process.cwd(), process.env.BERIS_DB_PATH || path.join('data', 'business.db'));
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 export const db = new DatabaseSync(DB_PATH);
 
 const statementCache = new WeakMap<DatabaseSync, Map<string, StatementSync>>();
@@ -173,7 +171,8 @@ function ensureDefaultPoliciesAndPodsInner(targetDb: DatabaseSync, onlyBusinessI
 
     const podCount = (countPods.get(biz.id) as { c: number }).c;
 
-    if (podCount === 0) {
+    // Sample pods and handoffs carry invented amounts, so only the test fixtures get them.
+    if (podCount === 0 && shouldSeedDemoFixtures() && DEMO_BUSINESS_IDS.has(biz.id)) {
       const podSupplyId = `pod_supply_${biz.id}`;
       const podSalesId = `pod_sales_${biz.id}`;
       const buyerUser = users.find((u) => u.role === 'buyer') ?? users[0];

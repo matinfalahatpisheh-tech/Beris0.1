@@ -1,7 +1,7 @@
 import type { Express } from 'express';
+import { logPartyActivityTx } from '../services/partyService.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import type {
-  PartyActivityType,
   PartyType,
   ProductTechnicalSpec,
   ProductVariant,
@@ -633,95 +633,13 @@ export function registerMasterDataRoutes(app: Express): void {
     requireRole(['owner', 'accountant', 'salesperson', 'buyer']),
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
-      const party = db
-        .prepare('SELECT id, name, type, assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?')
-        .get(String(req.params.id), s.businessId) as
-        | { id: string; name: string; type: PartyType; assigned_salesperson_id: string | null }
-        | undefined;
-      if (!party) {
-        res.status(404).json({ error: 'طرف‌حساب یافت نشد.' });
-        return;
-      }
       try {
-        assertCanEditParty(db, s, { type: party.type, assignedSalespersonId: party.assigned_salesperson_id });
+        const id = logPartyActivityTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, String(req.params.id), req.body ?? {});
+        res.json({ id });
       } catch (err) {
         if (!(err instanceof HttpServiceError)) throw err;
         res.status(err.statusCode).json({ error: err.message });
-        return;
       }
-
-      const {
-        activityType = 'call',
-        title,
-        notes = '',
-        dateIso = todayIsoDate(),
-        nextFollowUpIso = '',
-      } = req.body ?? {};
-
-      const validTypes = new Set<PartyActivityType>([
-        'call',
-        'visit',
-        'complaint',
-        'return_note',
-        'buyer_note',
-        'follow_up',
-      ]);
-      const cleanType: PartyActivityType = validTypes.has(activityType) ? activityType : 'call';
-      if (!title || String(title).trim().length < 2) {
-        res.status(400).json({ error: 'عنوان فعالیت یا یادداشت الزامی است.' });
-        return;
-      }
-
-      const id = `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const nowIso = new Date().toISOString();
-      const cleanDate = String(dateIso || todayIsoDate());
-      const cleanNext = String(nextFollowUpIso || '').trim() || null;
-
-      db.prepare(
-        `INSERT INTO party_activities (id, business_id, party_id, activity_type, title, notes, date_iso, next_follow_up_iso, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        id,
-        s.businessId,
-        party.id,
-        cleanType,
-        String(title).trim(),
-        String(notes).trim() || null,
-        cleanDate,
-        cleanNext,
-        s.name,
-        nowIso
-      );
-
-      db.prepare(
-        `UPDATE parties SET
-          last_contact_iso = ?,
-          next_follow_up_iso = COALESCE(?, next_follow_up_iso),
-          follow_up_note = CASE WHEN ? IS NOT NULL THEN ? ELSE follow_up_note END,
-          updated_at = ?
-        WHERE id = ? AND business_id = ?`
-      ).run(
-        cleanDate,
-        cleanNext,
-        cleanNext,
-        String(title).trim(),
-        nowIso,
-        party.id,
-        s.businessId
-      );
-
-      appendAuditLog({
-        businessId: s.businessId,
-        userId: s.userId,
-        userName: s.name,
-        userRole: s.role,
-        action: 'ثبت تعامل در پرونده طرف‌حساب',
-        targetType: 'party',
-        targetId: party.id,
-        summary: `${party.name}: ${String(title).trim()}`,
-      });
-
-      res.json({ id });
     }
   );
 }

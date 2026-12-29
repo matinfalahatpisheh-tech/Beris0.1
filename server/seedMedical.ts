@@ -25,9 +25,13 @@ import type {
 import { hashPassword } from './auth.ts';
 import { runInTransaction } from './services/transaction.ts';
 
-/** Test and demo fixtures are never written into a production database. */
-export function shouldSeedDemoFixtures(environment: string | undefined = process.env.NODE_ENV): boolean {
-  return environment !== 'production';
+export const DEMO_BUSINESS_IDS: ReadonlySet<string> = new Set(['biz_bahar', 'biz_new', 'biz_medical']);
+
+/** Demo businesses exist for the automated tests, which ask for them with BERIS_DEMO_FIXTURES=1 (vite.config.ts). */
+export function shouldSeedDemoFixtures(
+  env: { BERIS_DEMO_FIXTURES?: string; NODE_ENV?: string } = process.env
+): boolean {
+  return env.BERIS_DEMO_FIXTURES === '1' && env.NODE_ENV !== 'production';
 }
 
 export function ensureDefaultWarehousesAndMemoriesForBahar(db: DatabaseSync): void {

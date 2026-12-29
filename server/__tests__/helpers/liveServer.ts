@@ -36,14 +36,23 @@ function freePort(): Promise<number> {
   });
 }
 
-export async function startLiveServer(members: MemberOptions[]): Promise<LiveServer> {
+export type BareServer = Omit<LiveServer, 'login'>;
+
+/** The server on a database nobody has touched yet. `env` replaces the production defaults; undefined removes one. */
+export async function startBareServer(env: Record<string, string | undefined> = {}): Promise<BareServer> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beris-live-'));
   const port = await freePort();
   const entry = path.resolve(process.cwd(), 'server.ts');
   let output = '';
   const child: ChildProcess = spawn(process.execPath, [entry], {
     cwd: dir,
-    env: { ...process.env, PORT: String(port), NODE_ENV: 'production', SESSION_SECRET: 'live-test-secret-0123456789' },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      NODE_ENV: 'production',
+      SESSION_SECRET: 'live-test-secret-0123456789',
+      ...env,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout?.on('data', (c) => { output += String(c); });
@@ -81,24 +90,32 @@ export async function startLiveServer(members: MemberOptions[]): Promise<LiveSer
 
   const db = new DatabaseSync(path.join(dir, 'data', 'business.db'));
   db.exec('PRAGMA busy_timeout = 5000');
-  seedTeamBusiness(db);
-  db.prepare('UPDATE businesses SET demo_unlocked = 0 WHERE id = ?').run(BIZ);
-  for (const m of members) addMember(db, { ...m, password: PASSWORD });
-
   return {
     db,
     call,
-    login: async (userId, password = PASSWORD) => {
-      const res = await call(null, 'POST', '/api/auth/login', { businessId: BIZ, phoneOrEmail: `${userId}@t`, password });
-      if (res.status !== 200) throw new Error(`login ${userId}: ${res.status} ${JSON.stringify(res.body)}`);
-      return res.body.token as string;
-    },
     stop: async () => {
       db.close();
       const exited = new Promise((r) => child.once('exit', r));
       child.kill();
       await exited;
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    },
+  };
+}
+
+export async function startLiveServer(members: MemberOptions[]): Promise<LiveServer> {
+  const server = await startBareServer();
+  const { db, call } = server;
+  seedTeamBusiness(db);
+  db.prepare('UPDATE businesses SET demo_unlocked = 0 WHERE id = ?').run(BIZ);
+  for (const m of members) addMember(db, { ...m, password: PASSWORD });
+
+  return {
+    ...server,
+    login: async (userId, password = PASSWORD) => {
+      const res = await call(null, 'POST', '/api/auth/login', { businessId: BIZ, phoneOrEmail: `${userId}@t`, password });
+      if (res.status !== 200) throw new Error(`login ${userId}: ${res.status} ${JSON.stringify(res.body)}`);
+      return res.body.token as string;
     },
   };
 }

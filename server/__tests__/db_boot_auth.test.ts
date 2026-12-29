@@ -87,8 +87,9 @@ describe('boot helpers (in-memory database)', () => {
     const first = snapshot();
     expect(first.layers).toEqual([{ id: 'svl_open_p1', remaining_qty: 7 }]);
     expect(first.policies).toHaveLength(4);
-    expect(first.pods).toHaveLength(2);
-    expect(first.handoffs).toHaveLength(2);
+    // A real business starts without sample pods and handoffs.
+    expect(first.pods).toHaveLength(0);
+    expect(first.handoffs).toHaveLength(0);
 
     dbMod.ensureOpeningValuationLayers(d);
     dbMod.ensureDefaultPoliciesAndPods(d);

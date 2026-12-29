@@ -83,8 +83,8 @@ function waitUntilListening(port: number, triesLeft = 100): Promise<boolean> {
 async function main(): Promise<void> {
   const homeDir = path.dirname(process.execPath);
   process.chdir(homeDir);
-  // A test build: the built client is served, but the demo businesses and instant demo entry stay available,
-  // so it is not marked as a production deployment. It answers this computer only unless HOST says otherwise.
+  // A test build, so it is not marked as a production deployment. An empty folder opens at business registration.
+  // It answers this computer only unless HOST says otherwise.
   process.env.BERIS_SERVE_BUILT_CLIENT = '1';
   process.env.HOST ||= '127.0.0.1';
   await unpackClient(homeDir);
