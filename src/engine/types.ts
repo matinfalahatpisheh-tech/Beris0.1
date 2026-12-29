@@ -143,9 +143,14 @@ export interface ProductTechnicalSpec {
   value: string;
 }
 
+/** A service is sold like goods but keeps no stock and has no cost of goods. */
+export type ProductKind = 'goods' | 'service';
+
 export interface Product {
   id: string;
   businessId: string;
+  /** Absent on records from before services existed: those are goods. */
+  kind?: ProductKind;
   sku: string;
   barcode?: string;
   name: string;
