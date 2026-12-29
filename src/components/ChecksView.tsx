@@ -338,7 +338,7 @@ export function ChecksView({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 justify-between md:justify-end shrink-0">
+              <div className="flex flex-wrap items-center gap-2 justify-between md:justify-end shrink-0 md:max-w-[58%]">
                 <div className="text-end me-2">
                   <div className="text-base font-bold tabular-nums">{formatToman(chk.amountRial)}</div>
                   <div className="text-[11px] text-[var(--text-secondary)]">
