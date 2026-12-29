@@ -762,7 +762,7 @@ export default function App() {
         if (subTab) nextAnalyticsSubTab = subTab as AnalyticsSubTab;
       } else if (next === 'settings') {
         nextCommandTab =
-          subTab === 'policies' ? 'policies' : subTab === 'modules' ? 'modules' : 'settings';
+          subTab === 'policies' || subTab === 'enterprise' || subTab === 'modules' ? subTab : 'settings';
       }
 
       const routeChanged =
