@@ -1896,7 +1896,8 @@ export function performThreeWayMatch(
   const seenSignatures = new Map<string, InvoiceRecord>();
 
   for (const inv of invoices) {
-    if (inv.status === 'reversed') continue;
+    // A converted quote or order is closed: the invoice made from it carries the same figures.
+    if (inv.status === 'reversed' || inv.status === 'converted') continue;
     const sig = `${inv.type}:${inv.partyId}:${inv.issueDateIso}:${inv.grandTotalRial}`;
     const prior = seenSignatures.get(sig);
     if (prior) {
