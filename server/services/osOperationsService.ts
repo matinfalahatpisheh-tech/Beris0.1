@@ -76,6 +76,23 @@ const PAYROLL_TRANSITIONS: Record<PayrollRun['status'], PayrollRun['status'][]> 
   posted: [],
 };
 
+/** Refuses to take the business away from its last active owner; only an owner could ever give it back. */
+export function assertNotLastOwner(db: DatabaseSync, businessId: string, userId: string): void {
+  const other = db
+    .prepare(
+      `SELECT 1 FROM users u
+       LEFT JOIN user_policies p ON p.user_id = u.id AND p.business_id = u.business_id
+       WHERE u.business_id = ? AND u.id <> ? AND u.role = 'owner' AND COALESCE(p.active, 1) = 1`
+    )
+    .get(businessId, userId);
+  if (!other) {
+    throw new HttpServiceError(
+      409,
+      'این حساب تنها مالک فعال کسب‌وکار است. اول یک مالک دیگر تعیین کنید، بعد نقش یا وضعیت آن را تغییر دهید.'
+    );
+  }
+}
+
 export function upsertUserPolicyTx(
   db: DatabaseSync,
   actor: LifecycleActor,
@@ -174,6 +191,10 @@ export function upsertUserPolicyTx(
             ? patch.canAccessPayroll
             : existing.canAccessPayroll === true,
     };
+
+    if (userRow.role === 'owner' && existing.active && (nextPolicy.role !== 'admin' || !nextPolicy.active)) {
+      assertNotLastOwner(db, actor.businessId, userRow.id);
+    }
 
     const nowIso = new Date().toISOString();
     db.prepare(
