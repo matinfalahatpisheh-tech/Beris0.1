@@ -30,7 +30,7 @@ import type {
 } from '../../src/engine/types.ts';
 import { buildOcrDocumentDraft, evaluateUserPolicyAction } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
-import { addToBatchTx, requireLot, takeFromBatchesTx } from './batchStockService.ts';
+import { addToBatchTx, requireLot, takeFromBatchesTx, warehouseStockQty } from './batchStockService.ts';
 import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
 import { assertMatchesOwnReceipt, assertNoReceiptConflict } from './receiptLinkService.ts';
 import { runInTransaction } from './transaction.ts';
@@ -318,13 +318,23 @@ export function selectEngineValuationPool(
   );
 }
 
-/** Outbound stock movements (sale, purchase return) must never silently clamp stock at zero. */
-function assertStockAvailable(prod: ProductRow, qty: number): void {
-  if (prod.stock_qty < qty) {
+/** Outbound stock movements (sale, purchase return) must never silently clamp stock at zero, nor push one warehouse below it. */
+function assertStockAvailable(db: DatabaseSync, prod: ProductRow, qty: number, warehouseId: string, defaultWarehouseId: string): void {
+  const inWarehouse = warehouseStockQty(db, prod.business_id, prod.id, warehouseId, defaultWarehouseId, prod.stock_qty);
+  const available = Math.max(0, Math.min(prod.stock_qty, inWarehouse));
+  if (available < qty) {
+    const warehouse = db.prepare('SELECT name FROM warehouses WHERE id = ? AND business_id = ?').get(warehouseId, prod.business_id) as
+      | { name: string }
+      | undefined;
+    const elsewhere = prod.stock_qty - available;
     throw new HttpServiceError(
       409,
-      `موجودی کالای «${prod.name}» کافی نیست (موجود: ${prod.stock_qty}، درخواستی: ${qty}). ابتدا موجودی را اصلاح یا مقدار را کم کنید.`,
-      { productId: prod.id, availableQty: prod.stock_qty, requestedQty: qty }
+      `موجودی کالای «${prod.name}» در ${warehouse ? `انبار «${warehouse.name}»` : 'انبار'} کافی نیست (موجود: ${available}، درخواستی: ${qty}). ${
+        elsewhere > 0
+          ? `${elsewhere} عدد در انبارهای دیگر است؛ انبار درست را انتخاب کنید یا ابتدا کالا را منتقل کنید.`
+          : 'ابتدا موجودی را اصلاح یا مقدار را کم کنید.'
+      }`,
+      { productId: prod.id, availableQty: available, requestedQty: qty }
     );
   }
 }
@@ -767,7 +777,7 @@ function applyConfirmedInventoryEffects(
       if (!line.productId) return;
       const prod = productsMap.get(line.productId);
       if (!prod) return;
-      assertStockAvailable(prod, line.qty);
+      assertStockAvailable(db, prod, line.qty, targetWhId, defaultWh);
 
       const lineBatchAllocs: BatchAllocationRecord[] = [];
       if (prod.track_batches === 1) {
@@ -1046,7 +1056,7 @@ function applyConfirmedInventoryEffects(
       if (!line.productId) return;
       const prod = productsMap.get(line.productId);
       if (!prod) return;
-      assertStockAvailable(prod, line.qty);
+      assertStockAvailable(db, prod, line.qty, targetWhId, defaultWh);
       if (prod.track_batches === 1) {
         for (const { batchId, lotNumber, expiryDateIso, qty } of takeFromBatchesTx(db, {
           businessId: actor.businessId,
@@ -1261,6 +1271,12 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
 
     const defaultWh = getDefaultWarehouseId(db, actor.businessId);
     const targetWhId = params.warehouseId ? String(params.warehouseId) : defaultWh;
+    if (
+      targetWhId !== defaultWh &&
+      !db.prepare('SELECT 1 FROM warehouses WHERE id = ? AND business_id = ?').get(targetWhId, actor.businessId)
+    ) {
+      throw new HttpServiceError(400, 'انبار انتخاب‌شده در این کسب‌وکار یافت نشد.');
+    }
 
     const actorPolicy = loadUserPolicyRow(db, actor.businessId, actor.userId);
     if (actorPolicy) {

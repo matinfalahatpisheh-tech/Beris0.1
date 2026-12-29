@@ -17,6 +17,7 @@ import type {
   Product,
   SourceTrace,
 } from '../engine/types.ts';
+import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 
 export type DetailPanelItem =
@@ -578,6 +579,8 @@ export function QuickActionModal({
   const [paymentMode, setPaymentMode] = useState<'credit' | 'cash' | 'bank' | 'check'>('credit');
   const [discountToman, setDiscountToman] = useState(0);
   const [lines, setLines] = useState<QuickInvoiceLine[]>([emptyQuickInvoiceLine()]);
+  const { warehouses } = useWorkspaceContext();
+  const [warehouseId, setWarehouseId] = useState('');
 
   // Check state
   const [sayadId, setSayadId] = useState('');
@@ -630,6 +633,7 @@ export function QuickActionModal({
     setPaymentMode('credit');
     setDiscountToman(0);
     setLines([emptyQuickInvoiceLine()]);
+    setWarehouseId('');
     setSayadId('');
     setSerialNumber('');
     setBankName('');
@@ -779,6 +783,7 @@ export function QuickActionModal({
         issueDateIso: today,
         dueDateIso: addDaysIso(today, paymentMode === 'credit' || paymentMode === 'check' ? dueDays : 0),
         lines: rialLines,
+        ...(warehouseId ? { warehouseId } : {}),
         invoiceDiscountRial: invPreview?.invoiceDiscountRial ?? 0,
         paidCashRial: paymentMode === 'cash' ? totalRial : 0,
         paidBankRial: paymentMode === 'bank' ? totalRial : 0,
@@ -896,6 +901,22 @@ export function QuickActionModal({
                         className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
                       />
                     </div>
+                  )}
+                  {warehouses.length > 1 && (
+                    <label className="block text-xs text-[var(--text-secondary)]">
+                      انبار
+                      <select
+                        value={warehouseId || (warehouses.find((w) => w.isDefault) ?? warehouses[0]).id}
+                        onChange={(e) => setWarehouseId(e.target.value)}
+                        className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)]"
+                      >
+                        {warehouses.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            {w.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                   )}
                   <div>
                     <label className="text-xs text-[var(--text-secondary)]">تخفیف کل فاکتور (تومان)</label>

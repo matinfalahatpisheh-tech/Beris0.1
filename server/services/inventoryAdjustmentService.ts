@@ -6,6 +6,7 @@ import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman, roundHalfUp } from '../../src/engine/money.ts';
 import type { JournalLine, StockValuationLayer } from '../../src/engine/types.ts';
 import { insertAuditLogRow } from '../db.ts';
+import { warehouseStockQty } from './batchStockService.ts';
 import {
   getBusinessRecord,
   getDefaultWarehouseId,
@@ -240,6 +241,22 @@ export function adjustStockTx(
     const product = loadProductsMap(db, actor.businessId, [p.productId]).get(p.productId);
     if (!product) throw new HttpServiceError(404, 'کالای انتخاب‌شده یافت نشد.');
     const nowIso = new Date().toISOString();
+    if (p.delta < 0 && p.allowOtherWarehouses) {
+      const inWarehouse = warehouseStockQty(
+        db,
+        actor.businessId,
+        product.id,
+        p.warehouseId,
+        getDefaultWarehouseId(db, actor.businessId),
+        product.stock_qty
+      );
+      if (inWarehouse + p.delta < 0) {
+        throw new HttpServiceError(
+          409,
+          `انبار پیش‌فرض فقط ${Math.max(0, inWarehouse)} عدد «${product.name}» دارد؛ برای کم‌کردن موجودی انبارهای دیگر، انبارگردانی همان انبار را ثبت کنید.`
+        );
+      }
+    }
 
     if (product.track_batches === 1) adjustBatchesTx(db, actor.businessId, product.id, p.warehouseId, p.delta);
 
