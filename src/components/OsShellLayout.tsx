@@ -1133,6 +1133,7 @@ export function OsShellLayout({
           noRail={isSimpleShell}
           tabsPersistent={isSimpleShell}
           pageContext={pageContext}
+          showPageShortcut={!isSimpleShell}
           roleId={activeRoleId}
           navPermissions={navPermissions}
           enabledModules={ctx.enabledModules}

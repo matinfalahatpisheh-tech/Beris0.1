@@ -533,6 +533,21 @@ button.island-row:hover:not(:disabled) { background: var(--island-fill); }
   position: absolute;
   inset: -4px;
 }
+/* The key hint is for a desk with a keyboard; it stays out of the way on phones and touch screens. */
+.island-context-kbd {
+  display: none;
+  margin-inline-start: 4px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-weight: 500;
+  direction: ltr;
+  color: inherit;
+  opacity: 0.75;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+@media (min-width: 1024px) and (pointer: fine) {
+  .island-context-kbd { display: inline-block; }
+}
 
 /* ---------- Response: feedback on pointer-down, visible focus ---------- */
 .island-press {

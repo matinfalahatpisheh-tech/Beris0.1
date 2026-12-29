@@ -136,6 +136,8 @@ export interface BerisIslandProps {
   noRail?: boolean;
   /** The current page's figure and main action, shown as a strip above the resting row. */
   pageContext?: IslandPageContext | null;
+  /** Show the Alt+N hint beside the page action (Pro mode at a desk). The shortcut itself always works. */
+  showPageShortcut?: boolean;
 }
 
 interface IslandOption {
@@ -238,6 +240,7 @@ export function BerisIsland(props: BerisIslandProps) {
     tabsPersistent = false,
     noRail = false,
     pageContext = null,
+    showPageShortcut = false,
   } = props;
 
   const tr = useCallback((fa: string, en: string) => (isEn ? en : fa), [isEn]);
@@ -350,7 +353,8 @@ export function BerisIsland(props: BerisIslandProps) {
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [isOpen, close]);
 
-  // Global shortcuts: "/" and Ctrl+K search, Ctrl+N create, Ctrl+J / Alt+A conversation.
+  // Global shortcuts: "/" and Ctrl+K search, Ctrl+N create, Alt+N this page's own action,
+  // Ctrl+J / Alt+A conversation.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const key = (event.key ?? '').toLowerCase();
@@ -364,6 +368,13 @@ export function BerisIsland(props: BerisIslandProps) {
       } else if (mod && !event.altKey && (key === 'n' || code === 'KeyN') && (!editable || insideIsland)) {
         event.preventDefault();
         go({ type: 'toggle', mode: 'create' });
+      } else if (event.altKey && !mod && (key === 'n' || code === 'KeyN')) {
+        const run = propsRef.current.pageContext?.action?.run;
+        // Not while typing, and not over an open dialog: the action would open behind it.
+        if (!run || editable || document.querySelector('[aria-modal="true"]')) return;
+        event.preventDefault();
+        if (run.type === 'scan') propsRef.current.onTriggerScanCamera?.();
+        else propsRef.current.onCreateAction?.(run.kind);
       } else if ((mod && !event.altKey && (key === 'j' || code === 'KeyJ')) || (event.altKey && !mod && (key === 'a' || code === 'KeyA'))) {
         event.preventDefault();
         go({ type: 'open', mode: 'conversation' });
@@ -1265,6 +1276,7 @@ export function BerisIsland(props: BerisIslandProps) {
                 <button
                   type="button"
                   className="island-context-action island-press"
+                  aria-keyshortcuts="Alt+N"
                   onClick={() => {
                     const run = pageContext.action!.run;
                     if (run.type === 'scan') onTriggerScanCamera?.();
@@ -1273,6 +1285,11 @@ export function BerisIsland(props: BerisIslandProps) {
                 >
                   <Plus className="w-4 h-4" strokeWidth={2.25} aria-hidden="true" />
                   <span>{pageContext.action.label}</span>
+                  {showPageShortcut && (
+                    <kbd className="island-kbd island-context-kbd" aria-hidden="true">
+                      Alt N
+                    </kbd>
+                  )}
                 </button>
               )}
             </motion.div>

@@ -62,6 +62,30 @@ describe('island page strip', () => {
     expect(screen.queryByTestId('island-page-strip')).toBeNull();
   });
 
+  it('runs the page action from the keyboard with Alt+N', () => {
+    const props = renderIsland({ pageContext: SALES });
+    fireEvent.keyDown(document.body, { key: 'n', code: 'KeyN', altKey: true });
+    expect(props.onCreateAction).toHaveBeenCalledWith('sale');
+  });
+
+  it('leaves Alt+N alone on a page without an action', () => {
+    const props = renderIsland({ pageContext: { id: 'intelligence', title: 'گزارش‌ها' } });
+    fireEvent.keyDown(document.body, { key: 'n', code: 'KeyN', altKey: true });
+    expect(props.onCreateAction).not.toHaveBeenCalled();
+  });
+
+  it('shows the shortcut beside the page action only where it is asked to', () => {
+    renderIsland({ pageContext: SALES });
+    const plain = screen.getByRole('button', { name: 'فروش جدید' });
+    expect(plain.querySelector('kbd')).toBeNull();
+    expect(plain.getAttribute('aria-keyshortcuts')).toBe('Alt+N');
+    cleanup();
+
+    renderIsland({ pageContext: SALES, showPageShortcut: true });
+    const hinted = screen.getByRole('button', { name: 'فروش جدید' });
+    expect(hinted.querySelector('kbd')?.textContent).toBe('Alt N');
+  });
+
   it('keeps persistent tabs in the surface at desktop width and marks the anchor rail-less', () => {
     renderIsland({ mobileTabs: <nav aria-label="بخش‌های اصلی" />, tabsPersistent: true, noRail: true });
     const anchor = screen.getByTestId('beris-island-anchor');
