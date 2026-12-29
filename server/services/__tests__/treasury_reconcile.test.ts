@@ -5,6 +5,7 @@ import {
   createBankAccountTx,
   getTreasuryOverview,
   importBankStatementsTx,
+  previewBankReconciliation,
   runMultiSignalReconciliationTx,
 } from '../treasuryService.ts';
 
@@ -118,5 +119,47 @@ describe('treasury reconciliation', () => {
     addPayment(db, 'pay_meli', { label: 'ملی' });
     importBankStatementsTx(db, actor, { bankAccountId: a.id, rows: [row()] });
     expect(runMultiSignalReconciliationTx(db, actor).matchedCount).toBe(0);
+  });
+});
+
+describe('reconciliation preview', () => {
+  function prepared() {
+    const db = makeDb();
+    const acc = createBankAccountTx(db, actor, { label: 'ملت' });
+    addPayment(db, 'pay_same_day', { ref: 'R-77', party: 'داروخانه نور' });
+    addPayment(db, 'pay_far', { amount: 7000, date: '2026-10-01' });
+    addPayment(db, 'pay_alone', { amount: 555 });
+    importBankStatementsTx(db, actor, {
+      bankAccountId: acc.id,
+      rows: [row({ referenceNumber: 'R-77' }), row({ amountRial: 7000 }), row({ amountRial: 42 })],
+    });
+    return db;
+  }
+
+  it('says what would match and why the rest would not, and writes nothing', () => {
+    const db = prepared();
+    const dump = () => JSON.stringify([db.prepare('SELECT * FROM bank_statements').all(), db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get()]);
+    const before = dump();
+    const preview = previewBankReconciliation(db, actor);
+    expect(dump()).toBe(before);
+    expect(preview.matches).toHaveLength(1);
+    expect(preview.matches[0]).toMatchObject({ amountRial: 1000, score: 90, payment: { id: 'pay_same_day', partyName: 'داروخانه نور' } });
+    expect(preview.matches[0].signals.join(' ')).toContain('شماره پیگیری');
+    expect(preview.matchedAmountRial).toBe(1000);
+    const reasons = Object.fromEntries(preview.unmatchedStatements.map((item) => [item.amountRial, item.reasonFa]));
+    expect(reasons[7000]).toContain('تاریخ');
+    expect(reasons[42]).toContain('مبلغ');
+    expect(preview.unmatchedPayments.map((payment) => payment.id).sort()).toEqual(['pay_alone', 'pay_far']);
+  });
+
+  it('proposes exactly what the reconcile button then does', () => {
+    const db = prepared();
+    const preview = previewBankReconciliation(db, actor);
+    const done = runMultiSignalReconciliationTx(db, actor);
+    expect(done.matches.map((m) => [m.statementId, m.paymentId, m.score])).toEqual(preview.matches.map((m) => [m.statementId, m.payment.id, m.score]));
+  });
+
+  it('is refused to someone who may not reconcile', () => {
+    expect(() => previewBankReconciliation(prepared(), { ...actor, userId: 'usr_x', role: 'salesperson' as const })).toThrow();
   });
 });
