@@ -251,7 +251,7 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
     expect(prod.stock_qty).toBe(4);
     expect(prod.reserved_qty).toBe(0);
     expect(() =>
-      reverseConfirmedInvoiceTx(mem, { actor: sales, invoiceId: invoiceDraft.invoice.id, reason: 'اصلاح' })
+      reverseConfirmedInvoiceTx(mem, { actor: accountant, invoiceId: invoiceDraft.invoice.id, reason: 'اصلاح' })
     ).toThrowError(/مرجوعی واقعی کالا/);
   });
 

@@ -95,6 +95,7 @@ import { registerWorkbookIntelligenceRoutes } from './server/routes/workbookInte
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
+  discardDraftInvoiceTx,
   HttpServiceError,
   resolveReviewItemTx,
   reverseConfirmedInvoiceTx,
@@ -815,7 +816,7 @@ app.post(
 app.post(
   '/api/invoices/:id/reverse',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requirePermission('finance.journal.reverse'),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
@@ -830,7 +831,8 @@ app.post(
           body: reverseConfirmedInvoiceTx(db, {
             actor: { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
             invoiceId: String(req.params.id),
-            reason: req.body?.reason,
+            // Always a string, so a missing reason is refused by the service.
+            reason: String(req.body?.reason ?? ''),
           }),
         }),
       });
@@ -846,37 +848,24 @@ app.post(
 );
 
 // Delete draft invoice (only drafts can be discarded; confirmed documents are reversed)
-app.delete(
-  '/api/invoices/:id',
-  requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
-  (req: AuthenticatedRequest, res) => {
-    const s = req.session!;
-    const row = db
-      .prepare('SELECT status, number FROM invoices WHERE id = ? AND business_id = ?')
-      .get(String(req.params.id), s.businessId) as { status: string; number: string } | undefined;
-    if (!row) {
-      res.status(404).json({ error: 'فاکتور یافت نشد.' });
+app.delete('/api/invoices/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  try {
+    res.json(
+      discardDraftInvoiceTx(
+        db,
+        { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+        String(req.params.id)
+      )
+    );
+  } catch (err) {
+    if (err instanceof HttpServiceError) {
+      res.status(err.statusCode).json({ error: err.message });
       return;
     }
-    if (row.status !== 'draft') {
-      res.status(400).json({ error: 'اسناد ثبت‌قطعی را نمی‌توان حذف کرد؛ از گزینه «برگردان» استفاده کنید.' });
-      return;
-    }
-    db.prepare('DELETE FROM invoices WHERE id = ? AND business_id = ?').run(String(req.params.id), s.businessId);
-    appendAuditLog({
-      businessId: s.businessId,
-      userId: s.userId,
-      userName: s.name,
-      userRole: s.role,
-      action: 'لغو پیش‌نویس',
-      targetType: 'invoice',
-      targetId: String(req.params.id),
-      summary: `لغو پیش‌نویس ${row.number}`,
-    });
-    res.json({ ok: true });
+    res.status(400).json({ error: err instanceof Error ? err.message : 'خطا در لغو پیش‌نویس.' });
   }
-);
+});
 
 // Create Check (Atomic + Idempotent)
 app.post(

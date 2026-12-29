@@ -30,6 +30,7 @@ import type {
 import { buildOcrDocumentDraft } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import {
+  assertActorPermission,
   assertActorPolicy,
   assertCanPrepareInvoice,
   authorizeInvoicePosting,
@@ -1653,6 +1654,15 @@ export function reverseConfirmedInvoiceTx(
       throw new HttpServiceError(404, 'فاکتور یافت نشد.');
     }
     const inv = JSON.parse(row.data_json) as InvoiceRecord;
+    const auth = assertActorPermission(
+      db, actor, 'finance.journal.reverse', {}, 'برگردان سند ثبت‌شده فقط با مالک یا حسابدار است.'
+    );
+    assertActorPolicy(db, actor, auth, {
+      amountRial: inv.grandTotalRial, warehouseId: inv.warehouseId, action: 'approve_posting',
+    });
+    if (reason !== undefined && String(reason).trim().length < 3) {
+      throw new HttpServiceError(400, 'ثبت دلیل برگردان فاکتور الزامی است.');
+    }
     if (inv.status !== 'confirmed') {
       throw new HttpServiceError(400, 'این فاکتور قابل برگردان نیست.');
     }
@@ -2231,5 +2241,45 @@ export function resolveReviewItemTx(
     });
 
     return { ok: true, status: isOcrPurchaseDraft ? 'draft' : 'confirmed', invoice: inv };
+  });
+}
+
+/** Drops a draft. Posted documents are never deleted; they are reversed. */
+export function discardDraftInvoiceTx(db: DatabaseSync, actor: LifecycleActor, invoiceId: string): { ok: true } {
+  return runInTransaction(db, () => {
+    const row = db
+      .prepare(
+        `SELECT i.status, i.number, i.type, i.created_by, p.assigned_salesperson_id AS seller
+         FROM invoices i LEFT JOIN parties p ON p.id = i.party_id AND p.business_id = i.business_id
+         WHERE i.id = ? AND i.business_id = ?`
+      )
+      .get(invoiceId, actor.businessId) as
+      | { status: string; number: string; type: InvoiceType; created_by: string; seller: string | null }
+      | undefined;
+    if (!row) throw new HttpServiceError(404, 'فاکتور یافت نشد.');
+    const auth = assertActorPermission(
+      db, actor, ['finance.journal.create', 'sales.invoice.create'], {}, 'نقش شما مجوز لغو پیش‌نویس را ندارد.'
+    );
+    const isOwnSale =
+      (row.type === 'sale' || row.type === 'sale_return') &&
+      (row.created_by === actor.userId || row.seller === actor.userId);
+    if (!auth.permissions.includes('finance.journal.create') && !isOwnSale) {
+      throw new HttpServiceError(403, 'فقط پیش‌نویس فروش خودتان یا مشتری تخصیص‌یافته به شما قابل لغو است.');
+    }
+    if (row.status !== 'draft') {
+      throw new HttpServiceError(400, 'اسناد ثبت‌قطعی را نمی‌توان حذف کرد؛ از گزینه «برگردان» استفاده کنید.');
+    }
+    db.prepare('DELETE FROM invoices WHERE id = ? AND business_id = ?').run(invoiceId, actor.businessId);
+    insertAuditLogRow(db, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'لغو پیش‌نویس',
+      targetType: 'invoice',
+      targetId: invoiceId,
+      summary: `لغو پیش‌نویس ${row.number}`,
+    });
+    return { ok: true };
   });
 }

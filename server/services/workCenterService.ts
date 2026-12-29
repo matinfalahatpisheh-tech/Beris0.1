@@ -1,5 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { isWarehouseAllowedFailClosed, type EffectivePermissionContext } from '../../src/engine/authorization.ts';
+import {
+  invoiceConfirmPermissions,
+  isWarehouseAllowedFailClosed,
+  type EffectivePermissionContext,
+} from '../../src/engine/authorization.ts';
 import { findExpiringBatches } from '../../src/engine/inventory.ts';
 import { jalaliDateLabel, todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
@@ -58,7 +62,13 @@ import {
   type LifecycleActor,
 } from './invoiceLifecycleService.ts';
 import { transitionPayrollRunTx } from './osOperationsService.ts';
-import { authorizeInvoicePosting, effectiveRoleOf, resolveActorAuth } from './actorAuthorization.ts';
+import {
+  assertActorPermission,
+  assertCanPrepareInvoice,
+  authorizeInvoicePosting,
+  effectiveRoleOf,
+  resolveActorAuth,
+} from './actorAuthorization.ts';
 import { canSeeAuditEntry, canSeeInvoice, canSeeReviewItem } from './recordVisibility.ts';
 import { runInTransaction } from './transaction.ts';
 import { getUserScopedWorkspaceSnapshot } from './workspaceScopeService.ts';
@@ -1373,29 +1383,12 @@ export function decideApprovalTx(
       const inv = safeJsonParse<InvoiceRecord | null>(invRow.data_json, null);
       if (!inv) throw new HttpServiceError(500, 'داده فاکتور معتبر نیست.');
 
-      if (roleId === 'warehouse' || roleId === 'hr') {
-        throw new HttpServiceError(403, 'نقش شما مجاز به تأیید فاکتور مالی نیست.');
-      }
+      assertActorPermission(
+        db, actor, invoiceConfirmPermissions(inv.type), {}, 'نقش شما مجاز به تأیید یا رد این فاکتور نیست.'
+      );
 
       if (params.decision === 'approve') {
-        const evalRes = policy
-          ? evaluateUserPolicyAction({
-              policy,
-              amountRial: inv.grandTotalRial,
-              warehouseId: inv.warehouseId,
-              action: 'approve_posting',
-            })
-          : { allowed: isPrivilegedRole(roleId), requiresSecondApprover: false };
-        if (!evalRes.allowed) {
-          throw new HttpServiceError(403, evalRes.reasonFa || 'خارج از محدوده اختیار تأیید.');
-        }
-        if (
-          inv.createdBy === actor.userId &&
-          roleId !== 'admin' &&
-          (evalRes.requiresSecondApprover || inv.grandTotalRial >= 50_000_000)
-        ) {
-          throw new HttpServiceError(403, 'تفکیک وظایف: تأیید سند مبلغ بالا توسط خود ایجادکننده مجاز نیست.');
-        }
+        // Ceiling, shift and maker-checker are enforced inside the confirm step itself.
         confirmDraftInvoiceTx(db, { actor, invoiceId: params.entityId });
         return { ok: true, statusMessage: 'فاکتور با موفقیت تأیید و ثبت قطعی شد.', newStage: 'confirmed' };
       }
@@ -1512,6 +1505,7 @@ export function decideApprovalTx(
       }
       if (params.decision === 'reject') {
         const item = safeJsonParse<OcrReviewItem | null>(rRow.data_json, null);
+        assertCanPrepareInvoice(db, actor, item?.invoiceType ?? 'sale');
         if (item) {
           item.status = 'rejected';
           db.prepare("UPDATE review_queue SET status = 'rejected', data_json = ? WHERE id = ? AND business_id = ?").run(
