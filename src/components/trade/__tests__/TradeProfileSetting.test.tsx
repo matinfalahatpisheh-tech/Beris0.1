@@ -80,6 +80,8 @@ describe('TradeProfileSetting', () => {
     expect(row?.textContent).toContain('در دست ساخت');
     const ready = screen.getByRole('switch', { name: 'کالا و انبار' }).closest('li');
     expect(ready?.textContent).not.toContain('در دست ساخت');
+    const services = screen.getByRole('switch', { name: 'خدمات' }).closest('li');
+    expect(services?.textContent).not.toContain('در دست ساخت');
   });
 
   it('only shows the choices to people who may not change them', () => {

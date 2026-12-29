@@ -253,6 +253,60 @@ describe('Phase 2A: Production Shell, Registry, Context, Palette, Quick Create &
     expect(screen.getByRole('button', { name: 'باز کردن منو' })).toBeTruthy();
   });
 
+  it('names the island action for the list on screen: a new service on the services tab', () => {
+    window.localStorage.clear();
+    const ws = makeMinimalWorkspace(false);
+    const shell = (catalogueShows: 'goods' | 'services') => (
+      <WorkspaceProvider
+        activeUser={{ id: 'u1', name: 'علی رضایی', role: 'owner' }}
+        activeRoleId="admin"
+        canSwitchDemoRole={false}
+        activeOrganization={{ id: ws.business.id, name: ws.business.name, demoUnlocked: false }}
+        warehouses={ws.warehouses}
+        enabledModules={['services']}
+      >
+        <OsShellLayout
+          activePillar="business_space"
+          activeSubTarget="inventory"
+          catalogueShows={catalogueShows}
+          onSelectPillar={() => {}}
+          businessName={ws.business.name}
+          businesses={ws.businesses}
+          activeBusinessId={ws.business.id}
+          onSwitchBusiness={() => {}}
+          userName="علی رضایی"
+          activeRoleId="admin"
+          onSwitchRole={() => {}}
+          shiftLabelFa="شیفت مجاز"
+          isInShift={true}
+          isOffline={false}
+          pendingQueueCount={0}
+          workflowBadgeCount={0}
+          financeBadgeCount={0}
+          darkMode={false}
+          onToggleDarkMode={() => {}}
+          commandInput=""
+          onCommandInputChange={() => {}}
+          onSubmitCommand={() => {}}
+          commandBusy={false}
+          isRecordingVoice={false}
+          onToggleVoice={() => {}}
+          onTriggerScanCamera={() => {}}
+          onOpenCommandPalette={() => {}}
+          onOpenQuickAdd={() => {}}
+          primaryActionLabel="ایجاد جدید"
+        >
+          <div>فهرست</div>
+        </OsShellLayout>
+      </WorkspaceProvider>
+    );
+    const { rerender } = render(shell('goods'));
+    expect(screen.getByRole('button', { name: /کالای جدید/ })).toBeTruthy();
+    rerender(shell('services'));
+    expect(screen.getByRole('button', { name: /خدمت جدید/ })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /کالای جدید/ })).toBeNull();
+  });
+
   // The Ctrl+K palette became the island's open state (same registry + permissions).
   it('Island (Ctrl+K) separates Pages and Actions, navigates with the keyboard and never writes policy directly', () => {
     // This file has no afterEach cleanup; unmount earlier shells so only one island listens for Ctrl+K.

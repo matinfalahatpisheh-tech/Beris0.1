@@ -43,6 +43,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { buildLedgerAggregate, computeLiquiditySummary, computePartyBalance } from './engine/accounting.ts';
+import { isLowStock } from './engine/inventory.ts';
 import { todayIsoDate } from './engine/jalali.ts';
 import { formatToman } from './engine/money.ts';
 import {
@@ -1839,6 +1840,7 @@ export default function App() {
         <OsShellLayout
           activePillar={activePillar}
           activeSubTarget={activeSubTarget}
+          catalogueShows={showServices ? 'services' : 'goods'}
           onSelectPillar={handleSelectPillar}
           businessName={workspace.business.name}
           businesses={workspace.businesses}
@@ -2467,9 +2469,7 @@ export default function App() {
                           showToast(i18n.t('موجودی انبار به‌روز شد ✓', 'Stock updated ✓'));
                         }}
                         onGenerateLowStockDraft={async () => {
-                          const lowItems = workspace.products.filter(
-                            (p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)
-                          );
+                          const lowItems = workspace.products.filter(isLowStock);
                           const supplier =
                             workspace.parties.find((p) => p.type === 'supplier') ?? workspace.parties[0];
                           if (!supplier || lowItems.length === 0) {
@@ -2706,7 +2706,8 @@ export default function App() {
 
                     {commandTab === 'enterprise' && (
                       <EnterpriseOpsView
-                        workspace={workspace}
+                        // Orders, receipts, dispatch and warehouse returns are for goods; services go straight on an invoice.
+                        workspace={goodsWorkspace ?? workspace}
                         authToken={token}
                         isOffline={isOffline}
                         pendingQueueCount={pendingQueueCount}

@@ -281,6 +281,25 @@ describe('Phase 2B: Intelligent Home & Role-Aware Personal Workspace', () => {
     expect(rec?.value).toBeNull();
   });
 
+  it('never counts a service as running low: it keeps no stock', () => {
+    const ws = createFixture();
+    ws.products.push({
+      id: 'srv_1',
+      businessId: 'biz_2b',
+      sku: 'SRV-1',
+      name: 'نصب دستگاه',
+      unit: 'مورد',
+      kind: 'service',
+      unitPriceRial: tomanToRial(500_000),
+      costPriceRial: 0,
+      stockQty: 0,
+      minStockThreshold: 0,
+    });
+    const lowStock = buildHomeDataBundle(ws, 'warehouse', 'all', '2026-12-19').kpis.find((k) => k.id === 'kpi_low_stock');
+    expect(lowStock?.value).toBe(1);
+    expect(lowStock?.relatedRecords.map((r) => r.id)).not.toContain('srv_1');
+  });
+
   it('scopes KPIs, alerts, and audit activities strictly across all 5 roles', () => {
     const ws = createFixture();
 

@@ -186,6 +186,8 @@ function getMobileTabsForRole(
 interface OsShellLayoutProps {
   activePillar: OsPillarId;
   activeSubTarget?: string;
+  /** Which list the catalogue page is showing, when the page knows; the island names its action after it. */
+  catalogueShows?: 'goods' | 'services';
   onSelectPillar: (pillar: OsPillarId, subTarget?: string) => void;
   businessName: string;
   businesses: Array<{ id: string; name: string; tradeSegment: string }>;
@@ -267,6 +269,7 @@ interface OsShellLayoutProps {
 export function OsShellLayout({
   activePillar,
   activeSubTarget,
+  catalogueShows,
   onSelectPillar,
   businessName,
   businesses,
@@ -565,9 +568,9 @@ export function OsShellLayout({
         : null,
       permissions: navPermissions,
       isEn,
-      catalogueHolds: servicesOnlyCatalogue ? 'services' : 'goods',
+      catalogueHolds: catalogueShows ?? (servicesOnlyCatalogue ? 'services' : 'goods'),
     });
-  }, [isSimpleShell, simpleHubOpen, primaryActionVisible, simpleTab, hubInput, activePillar, activeSubTarget, experience, navPermissions, isEn, servicesOnlyCatalogue]);
+  }, [isSimpleShell, simpleHubOpen, primaryActionVisible, simpleTab, hubInput, activePillar, activeSubTarget, experience, navPermissions, isEn, servicesOnlyCatalogue, catalogueShows]);
 
   const handleNavClick = (pillar: OsPillarId, subTarget?: string) => {
     // Map registry 'review' back to legacy App.tsx subTarget alias 'ocr' when in work_center

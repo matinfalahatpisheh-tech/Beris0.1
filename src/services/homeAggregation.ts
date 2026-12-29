@@ -8,7 +8,7 @@ import {
   performThreeWayMatch,
 } from '../engine/accounting.ts';
 import { computeAnomalyAndCollusionRadar } from '../engine/governance.ts';
-import { computeFourBucketStock, findExpiringBatches } from '../engine/inventory.ts';
+import { computeFourBucketStock, findExpiringBatches, isLowStock } from '../engine/inventory.ts';
 import { diffDaysIso, jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman } from '../engine/money.ts';
 import type { LifecycleStage, PodHandoffItem, RoleId, UserPolicy } from '../engine/osContracts.ts';
@@ -404,9 +404,7 @@ export function buildHomeDataBundle(
 
   const pendingReviews = workspace.reviewQueue.filter((r) => r.status === 'pending');
   const draftInvoices = scopedInvoices.filter((i) => i.status === 'draft');
-  const lowStockProducts = workspace.products.filter(
-    (p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)
-  );
+  const lowStockProducts = workspace.products.filter(isLowStock);
   const matchIssues = needsMatchIssues ? performThreeWayMatch(scopedInvoices, workspace.products) : [];
   const scopedBatches =
     activeWarehouseId !== 'all'

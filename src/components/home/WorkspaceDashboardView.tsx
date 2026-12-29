@@ -22,7 +22,7 @@ import {
   getCheckReminderStage,
   performThreeWayMatch,
 } from '../../engine/accounting.ts';
-import { findExpiringBatches } from '../../engine/inventory.ts';
+import { findExpiringBatches, isLowStock } from '../../engine/inventory.ts';
 import { jalaliDateLabel, todayIsoDate } from '../../engine/jalali.ts';
 import { formatToman } from '../../engine/money.ts';
 import type { RoleId } from '../../engine/osContracts.ts';
@@ -261,7 +261,7 @@ export function WorkspaceDashboardView({
   const lowStock = useMemo(
     () =>
       needs.lowStock
-        ? workspace.products.filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold))
+        ? workspace.products.filter(isLowStock)
         : [],
     [needs.lowStock, workspace.products]
   );

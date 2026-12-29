@@ -51,7 +51,7 @@ export const CAPABILITIES: readonly CapabilityDef[] = [
     en: 'Services',
     hintFa: 'فروش کار و خدمت بدون موجودی: اجرت، ویزیت، مشاوره، تعمیر',
     hintEn: 'Selling work without stock: labour, visits, consulting, repair',
-    status: 'building',
+    status: 'ready',
   },
   {
     id: 'production',

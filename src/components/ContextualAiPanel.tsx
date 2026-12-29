@@ -6,7 +6,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { computeLiquiditySummary, computePartyBalances, getCheckReminderStage } from '../engine/accounting.ts';
-import { findExpiringBatches } from '../engine/inventory.ts';
+import { findExpiringBatches, isLowStock } from '../engine/inventory.ts';
 import { todayIsoDate } from '../engine/jalali.ts';
 import { formatToman } from '../engine/money.ts';
 import type { RoleId } from '../engine/osContracts.ts';
@@ -62,9 +62,7 @@ export function ContextualAiPanel({
     const dueSoonChecks = workspace.checks.filter(
       (c) => (c.status === 'in_flow' || c.status === 'deposited') && getCheckReminderStage(c.dueDateIso, today) !== null
     );
-    const lowStock = workspace.products.filter(
-      (p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)
-    );
+    const lowStock = workspace.products.filter(isLowStock);
     const expiring = findExpiringBatches(
       workspace.batches,
       workspace.products,
