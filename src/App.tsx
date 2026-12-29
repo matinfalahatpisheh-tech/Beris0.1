@@ -1395,6 +1395,7 @@ export default function App() {
   const servicesOn = enabledModules.includes('services');
   const goodsOn = !tradeWithoutGoods;
   const [catalogueTab, setCatalogueTab] = useState<'goods' | 'services'>('goods');
+  const [serviceAddRequest, setServiceAddRequest] = useState(0);
   const workspaceProducts = workspace?.products;
   const serviceItems = useMemo(
     () => (workspaceProducts ?? []).filter((item) => item.kind === 'service'),
@@ -1649,7 +1650,15 @@ export default function App() {
     if (kind === 'party') {
       setPartyModalState({ open: true, party: null });
     } else if (kind === 'product') {
-      setProductModalState({ open: true, product: null });
+      // Where the list on screen is services (or the business keeps no goods), a new item is a service.
+      const onServices = section === 'business' && workflowTab === 'inventory' && catalogueTab === 'services';
+      if (servicesOn && (!goodsOn || onServices)) {
+        setCatalogueTab('services');
+        navigateTo('business', 'inventory');
+        setServiceAddRequest((count) => count + 1);
+      } else {
+        setProductModalState({ open: true, product: null });
+      }
     } else {
       if (kind === 'check') setCheckPrefill(null);
       if (kind === 'settlement') setInitialModalPartyId(undefined);
@@ -2408,6 +2417,8 @@ export default function App() {
                             services={serviceItems}
                             canEdit={canEditCatalogue}
                             searchQuery={deferredSearchQuery}
+                            addRequest={serviceAddRequest}
+                            onAddRequestHandled={() => setServiceAddRequest(0)}
                             onCreate={async (payload) => {
                               await apiMutate('/api/products', 'POST', payload, 'تعریف خدمت جدید');
                               showToast(i18n.t('خدمت اضافه شد ✓', 'Service added ✓'));

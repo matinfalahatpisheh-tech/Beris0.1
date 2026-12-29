@@ -120,6 +120,23 @@ describe('ServicesView', () => {
     expect((screen.getByLabelText('نام خدمت') as HTMLInputElement).value).toBe('ویزیت');
   });
 
+  it('opens the form when a new service is asked for from outside the screen', () => {
+    const props = { services: [service({})], canEdit: true, onCreate: vi.fn(async () => {}), onUpdate: vi.fn(async () => {}) };
+    const { rerender } = render(<ServicesView {...props} addRequest={0} />);
+    expect(screen.queryByLabelText('نام خدمت')).toBeNull();
+    rerender(<ServicesView {...props} addRequest={1} />);
+    expect(screen.getByLabelText('نام خدمت')).toBeTruthy();
+  });
+
+  it('reports a request as taken, so coming back to the screen later does not open the form again', () => {
+    const onAddRequestHandled = vi.fn();
+    render(
+      <ServicesView services={[]} canEdit addRequest={3} onAddRequestHandled={onAddRequestHandled} onCreate={vi.fn(async () => {})} onUpdate={vi.fn(async () => {})} />
+    );
+    expect(screen.getByLabelText('نام خدمت')).toBeTruthy();
+    expect(onAddRequestHandled).toHaveBeenCalledTimes(1);
+  });
+
   it('filters the list by the search words', () => {
     renderView([service({}), service({ id: 'srv_2', name: 'مشاوره' })], { searchQuery: 'مشاور' });
     expect(within(screen.getByRole('list', { name: 'خدمات' })).getAllByRole('listitem')).toHaveLength(1);

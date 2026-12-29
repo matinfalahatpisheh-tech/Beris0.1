@@ -1,5 +1,5 @@
 import { Pencil, Plus } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { formatToman, rialToToman, tomanToRial } from '../../engine/money.ts';
 import { formatNumberFa, persianMatch, toAsciiDigits } from '../../engine/persian.ts';
 import type { Product } from '../../engine/types.ts';
@@ -23,6 +23,10 @@ interface ServicesViewProps {
   services: readonly Product[];
   canEdit: boolean;
   searchQuery?: string;
+  /** Raised by one each time a new service is asked for from outside this screen. */
+  addRequest?: number;
+  /** Called once a request has been taken, so the owner of the count can clear it. */
+  onAddRequestHandled?: () => void;
   onCreate: (payload: ServicePayload) => Promise<void>;
   onUpdate: (service: Product, payload: ServicePayload) => Promise<void>;
 }
@@ -190,11 +194,18 @@ function ServiceForm({ editing, onCancel, onSubmit }: ServiceFormProps) {
  * The services a business sells, with their rates. A service is picked on an invoice like any
  * other item; it never has stock, so this screen has nothing about warehouses.
  */
-export function ServicesView({ services, canEdit, searchQuery = '', onCreate, onUpdate }: ServicesViewProps) {
+export function ServicesView({ services, canEdit, searchQuery = '', addRequest = 0, onAddRequestHandled, onCreate, onUpdate }: ServicesViewProps) {
   const { t } = useI18n();
   const headingId = useId();
   // 'new' while adding, a service id while editing that one, null when only the list shows.
   const [open, setOpen] = useState<string | null>(null);
+  useEffect(() => {
+    if (addRequest <= 0) return;
+    if (canEdit) setOpen('new');
+    onAddRequestHandled?.();
+    // Only a new request should run this; the callback's identity is not one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addRequest, canEdit]);
   const query = searchQuery.trim();
   const shown = useMemo(
     () =>
