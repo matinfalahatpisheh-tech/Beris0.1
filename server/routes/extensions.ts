@@ -1188,7 +1188,7 @@ export function registerExtensionRoutes(app: Express): void {
   app.post(
     '/api/contracts',
     requireAuth,
-    requireRole(['owner', 'accountant', 'salesperson']),
+    requireRole(['owner', 'accountant']),
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
       const { partyId, title, discountBps = 0, paymentTermsDays = 30, startDateIso, endDateIso, notes = '' } = req.body ?? {};

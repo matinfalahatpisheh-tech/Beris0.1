@@ -68,6 +68,7 @@ import {
 } from './server/db.ts';
 import { assertActorAmountLimit, resolveActorAuth } from './server/services/actorAuthorization.ts';
 import { requirePermission, requireRole } from './server/services/authorizationService.ts';
+import { assertCanEditParty, canSetPartyTerms } from './server/services/partyAccess.ts';
 import { getUserScopedWorkspaceSnapshot } from './server/services/workspaceScopeService.ts';
 import {
   dispatchBusinessMessage,
@@ -530,11 +531,26 @@ app.post(
       res.status(400).json({ error: 'نام مشتری یا تأمین‌کننده الزامی است.' });
       return;
     }
+    // Someone who may not decide commercial terms adds the party with standard ones, assigned to themselves.
+    const partyType = type === 'supplier' || type === 'both' ? type : 'customer';
+    let mayDecideTerms: boolean;
+    let ownCustomer: boolean;
+    try {
+      const auth = assertCanEditParty(db, s, { type: partyType, assignedSalespersonId: s.userId });
+      mayDecideTerms = canSetPartyTerms(auth);
+      ownCustomer = partyType !== 'supplier' && auth.permissions.includes('sales.customer.manage');
+    } catch (err) {
+      if (!(err instanceof HttpServiceError)) throw err;
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
     const id = `pty_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const createdAt = todayIsoDate();
     const nowIso = new Date().toISOString();
-    const cleanSalesId = String(assignedSalespersonId || '').trim() || null;
-    let cleanSalesName = String(assignedSalespersonName || '').trim() || null;
+    const cleanSalesId = mayDecideTerms
+      ? String(assignedSalespersonId || '').trim() || null
+      : ownCustomer ? s.userId : null;
+    let cleanSalesName = mayDecideTerms ? String(assignedSalespersonName || '').trim() || null : null;
     if (cleanSalesId && !cleanSalesName) {
       const u = db
         .prepare('SELECT name FROM users WHERE id = ? AND business_id = ?')
@@ -561,7 +577,7 @@ app.post(
       id,
       s.businessId,
       String(name).trim(),
-      type === 'supplier' || type === 'both' ? type : 'customer',
+      partyType,
       String(phone).trim(),
       String(secondaryPhone || '').trim() || null,
       String(contactPerson || '').trim() || null,
@@ -570,12 +586,14 @@ app.post(
       String(city || '').trim() || null,
       String(postalCode || '').trim() || null,
       String(nationalOrEconomicId).trim(),
-      Number.isSafeInteger(Number(creditLimitRial)) && Number(creditLimitRial) >= 0 ? Number(creditLimitRial) : 0,
-      Math.max(0, Math.trunc(Number(paymentTermsDays) || 30)),
+      mayDecideTerms && Number.isSafeInteger(Number(creditLimitRial)) && Number(creditLimitRial) >= 0
+        ? Number(creditLimitRial)
+        : 0,
+      mayDecideTerms ? Math.max(0, Math.trunc(Number(paymentTermsDays) || 30)) : 30,
       String(organizationType || 'retail'),
       String(customerGroup || '').trim() || null,
-      String(pricingTier || 'standard'),
-      Math.max(0, Math.min(5000, Math.trunc(Number(contractDiscountBps) || 0))),
+      mayDecideTerms ? String(pricingTier || 'standard') : 'standard',
+      mayDecideTerms ? Math.max(0, Math.min(5000, Math.trunc(Number(contractDiscountBps) || 0))) : 0,
       cleanSalesId,
       cleanSalesName,
       JSON.stringify(cleanCats),

@@ -9,6 +9,8 @@ import type {
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { requireRole } from '../services/authorizationService.ts';
 import { appendAuditLog, db } from '../db.ts';
+import { HttpServiceError } from '../services/invoiceLifecycleService.ts';
+import { assertCanEditParty, canSetPartyTerms, withoutPartyTerms } from '../services/partyAccess.ts';
 import { runInTransaction } from '../services/transaction.ts';
 import { assertExpectedVersion, validateBase64Image, VersionConflictError } from '../middleware/security.ts';
 
@@ -440,8 +442,19 @@ export function registerMasterDataRoutes(app: Express): void {
         return;
       }
 
-      const body = (req.body ?? {}) as Record<string, unknown>;
+      let body = (req.body ?? {}) as Record<string, unknown>;
       try {
+        // Before the version check: a conflict answer carries the whole record.
+        const auth = assertCanEditParty(db, s, {
+          type: existing.type as PartyType,
+          assignedSalespersonId: (existing.assigned_salesperson_id as string | null) ?? null,
+        });
+        if (!canSetPartyTerms(auth)) {
+          body = withoutPartyTerms(existing, body);
+          if (body.type !== undefined && body.type !== existing.type) {
+            throw new HttpServiceError(403, 'تغییر نوع طرف‌حساب فقط با مالک یا حسابدار است.');
+          }
+        }
         assertExpectedVersion(
           body.expectedVersion !== undefined ? Number(body.expectedVersion) : undefined,
           Number(existing.version ?? 1),
@@ -454,6 +467,10 @@ export function registerMasterDataRoutes(app: Express): void {
             serverVersion: err.serverVersion,
             serverRecord: err.serverRecord,
           });
+          return;
+        }
+        if (err instanceof HttpServiceError) {
+          res.status(err.statusCode).json({ error: err.message });
           return;
         }
         throw err;
@@ -593,10 +610,19 @@ export function registerMasterDataRoutes(app: Express): void {
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
       const party = db
-        .prepare('SELECT id, name FROM parties WHERE id = ? AND business_id = ?')
-        .get(String(req.params.id), s.businessId) as { id: string; name: string } | undefined;
+        .prepare('SELECT id, name, type, assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?')
+        .get(String(req.params.id), s.businessId) as
+        | { id: string; name: string; type: PartyType; assigned_salesperson_id: string | null }
+        | undefined;
       if (!party) {
         res.status(404).json({ error: 'طرف‌حساب یافت نشد.' });
+        return;
+      }
+      try {
+        assertCanEditParty(db, s, { type: party.type, assignedSalespersonId: party.assigned_salesperson_id });
+      } catch (err) {
+        if (!(err instanceof HttpServiceError)) throw err;
+        res.status(err.statusCode).json({ error: err.message });
         return;
       }
 
