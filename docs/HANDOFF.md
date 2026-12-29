@@ -7,7 +7,7 @@ Written for whoever (person or assistant) picks this branch up on another machin
 
 ## The branch
 
-- Repository: `mr-bayati-1378/hesabdari`. Work branch: `feature/two-modes-solo-island`, about 70 commits ahead of `main`. `main` is untouched.
+- Repository: `mr-bayati-1378/hesabdari`. Work branch: `feature/two-modes-solo-island`, about 120 commits ahead of `main`. `main` is untouched.
 - Every commit message is a plain sentence saying what changed for the user; `git log main..HEAD` reads as the changelog.
 - Nothing here has been reviewed by a second person and no pull request is open.
 
@@ -63,6 +63,16 @@ and opens the browser. It is a test build, not a production deployment
    (`src/components/catalogue/ServicesView.tsx`), never hold stock, post revenue to the new account 4200 and purchases to
    6100, and are refused by every stock operation (`server/services/catalogKindService.ts`).
 
+8. **The header and the island's look** (`src/components/OsShellLayout.tsx`, `src/components/island/`): the island is one
+   slim dark bar holding microphone, camera, upload, history, quick create, the page's figure and action, the inbox count
+   and send. The header has a search pill, a new-task button, the mode switch, commands and the bell; all of them open
+   the island, which stays the only place to type.
+9. **An empty start and the workbook importer** (`server/import/`, `scripts/import-workbook.ts`): a new database has no
+   demo business and opens at business registration, then sign-in. `npm run import:workbook` loads the distributor's
+   Excel workbook into a new business through the app's own services and writes a Persian page of differences.
+10. **Fixes from the code reading** (`docs/audits/2026-12-29-code-reading-findings.md`): the engine, home-figure and
+    interface findings, each with a test. The top of that file says which findings are fixed, half done or untouched.
+
 ## Decisions taken on the owner's behalf
 
 The owner delegated design. These are the calls most worth a second look:
@@ -80,14 +90,21 @@ The owner delegated design. These are the calls most worth a second look:
 
 ## Checked, and how
 
-- Whole suite on the last feature commit (`7f2839d`): 155 files, 917 tests passed, 2 skipped. `tsc --noEmit` clean.
-- Seen in Chrome at about 1280px, light and dark: trade section, valuation refusal, services list, add and edit a
-  service, the grouped line picker in the sale form, island labels.
-- The exe was started from an empty folder and opened to the demo home page with no console errors.
-- Not checked in a browser: posting a service sale end to end (covered by `server/services/__tests__/services_posting.test.ts`
-  against temporary databases), and the migrations on a copy of real data.
-- `desktop/entry.ts`, `scripts/build-exe.mjs`, the two CSS files of this branch and the catalogue tabs in `src/App.tsx`
+- `tsc --noEmit` is clean; the suite result is the last line of this section.
+- Seen in Chrome at about 1280px, light and dark, and at about 640px in light: the header, the island at rest, open,
+  collapsed and on the cheque page, and the cheque row's confirmation.
+- The exe (`build/exe/Beris.exe`, built from the commit before the last two) was started from its folder with the
+  imported workbook beside it: sign-in, the Simple home and the Pro dashboard opened with no errors from the app.
+- The importer was run on the real workbook: about 30,000 rows in about a minute, journals balanced, no negative stock.
+  Its differences page lists every row it left out. The owner has not reviewed that page yet.
+- Not seen in a browser: the new-task sheet, the Beris AI card in Settings, the assistant's Excel and voice buttons,
+  the period-lock, party-merge and settlement confirmations, the trial balance, photo review, the payroll note, the
+  procurement page, the quick invoice form, and any list, export or print at the size of the real data.
+- Not checked at all: a real AI model (see finding 9.7), the setup script beyond `-CheckOnly`, the migrations on a copy
+  of older real data, and a rebuild of the exe after `scripts/build-exe.mjs` learned to keep `data/`.
+- `desktop/entry.ts`, `scripts/build-exe.mjs`, the CSS files of this branch and the catalogue tabs in `src/App.tsx`
   have no automated tests.
+- Whole suite, run after the last code change of 2026-12-29 (the importer reading customer sheets by header): 189 files, 1089 tests passed, 2 skipped, none failed. Only `scripts/build-exe.mjs` and documents changed after that run.
 
 ## Not done
 
@@ -102,6 +119,13 @@ In the order they were planned:
 4. **Serials and warranty.**
    Items 2 to 4 show in Settings with a "being built" tag; switching them on changes nothing yet.
 5. Choosing the trade while creating a business (only Settings has it).
+
+From the code reading of 2026-12-29 (`docs/audits/2026-12-29-code-reading-findings.md`): the server-side groups are
+untouched (permissions checked on the server, accounting and stock, deployment), none reproduced yet. Three need the
+owner's decision first: enterprise forms take rial while the rest of the app takes toman, a delivery return may raise
+stock twice, and an accountant can move or clear the period lock. Section 9 of that file lists what turned up the same
+day and was left: the 36 MB workspace load with real data, noisy home alerts, the lock file, and that no real AI model
+has answered yet.
 
 Smaller leftovers:
 
@@ -123,7 +147,13 @@ Smaller leftovers:
 
 Not in the repository, so not on another machine:
 
-- `data/business.db` and its backups in `data/backups/` (before the audit merge and before the services migration).
-  In that demo business the trade is set to food distribution, services are switched on, and one test service exists.
-- Three finished agent worktrees under `.claude/worktrees/`, all merged; they can be removed.
-- The working ledger under `.superpowers/` and the assistant's memory files.
+- `wanted/`: the reference pictures for the header and island, and the distributor's real Excel workbook. The workbook
+  holds real names and phone numbers: it must never be committed, and nothing from it may be copied into code, tests,
+  commit messages or reports.
+- `build/exe/`: the test build with the imported workbook in `build/exe/data/` (one business, no demo data) and its
+  differences page. To move it, copy the whole folder, not only the exe.
+- `data/business.db`: still the old demo database, with a backup in `data/backups/`. The dev server on port 3000 was
+  not restarted after the server changes of 2026-12-29, so it still ran the older server code that day.
+- Finished agent worktrees under `.claude/worktrees/`, all merged; they can be removed.
+- The working ledger under `.superpowers/`. The assistant's memory files live outside the repository; a copy as of
+  2026-12-29 is in `docs/assistant-memory/`.

@@ -1,0 +1,3 @@
+- [Working preferences](user-working-preferences.md) — Persian replies, full design delegation, model-tiered agents, small monitor, live dev server
+- [Repo practicalities](beris-repo-practicalities.md) — git identity, npm not bun, CRLF, snapshot noise, local-only AI decision, real workbook privacy, merge and exe-folder traps
+- [All-trades goal](beris-all-trades-goal.md) — every trade, professional, uncluttered, customizable; paused after services on 2026-12-29; open findings in docs/audits, state in docs/HANDOFF.md
