@@ -972,7 +972,12 @@ describe('Spatial Future OS UX Components', () => {
   });
 
   it('ApprovalInboxView shows InlineDecisionTwin, Dual-Voice, and Approval Fatigue alert before confirming a high-risk draft', async () => {
-    const ws = createSpatialFixture();
+    const fixture = createSpatialFixture();
+    // High value starts at 5 million toman (HIGH_VALUE_DOCUMENT_RIAL).
+    const ws = {
+      ...fixture,
+      invoices: fixture.invoices.map((inv) => (inv.id === 'inv_draft_1' ? { ...inv, grandTotalRial: 60_000_000 } : inv)),
+    };
     const onConfirmDraft = vi.fn().mockResolvedValue(undefined);
     const now = Date.now();
 

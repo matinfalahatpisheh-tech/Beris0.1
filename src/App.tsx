@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { isHighValueDocument } from './engine/riskThresholds.ts';
 import { useSimpleSection } from './components/simple/useSimpleSection.ts';
 import { AnimatePresence, motion, MotionConfig, useReducedMotion } from 'motion/react';
 import {
@@ -908,7 +909,7 @@ export default function App() {
 
   const handleConfirmDraft = async (invoiceId: string) => {
     const targetInv = workspace?.invoices.find((i) => i.id === invoiceId);
-    const isHighRisk = Boolean(targetInv && targetInv.grandTotalRial >= 10_000_000);
+    const isHighRisk = Boolean(targetInv && isHighValueDocument(targetInv.grandTotalRial));
     await runWithFatigueGuard(isHighRisk, async () => {
       try {
         await apiMutate(`/api/invoices/${invoiceId}/confirm`, 'POST', {}, 'تأیید پیش‌نویس فاکتور');
@@ -2975,7 +2976,7 @@ export default function App() {
                 }
               };
               // Posting from here counts toward the same pause as confirming a draft from its list.
-              await runWithFatigueGuard(!asDraftOnly && total >= 10_000_000, save);
+              await runWithFatigueGuard(!asDraftOnly && isHighValueDocument(total), save);
             }}
           />
 

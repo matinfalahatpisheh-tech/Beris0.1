@@ -22,6 +22,7 @@ import { useI18n } from '../i18n/index.tsx';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { GlassCard, GlassSheet, InlineDecisionTwin } from './os/GlassPrimitives.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
+import { isHighValueDocument } from '../engine/riskThresholds.ts';
 
 export type ApprovalFilterId =
   | 'all'
@@ -113,7 +114,7 @@ export function ApprovalInboxView({
       const isOutflow = inv.type === 'purchase' || inv.type === 'sale_return';
       const overPolicyLimit = inv.grandTotalRial > approvalLimitRial;
       const overLiquid = isOutflow && inv.grandTotalRial > liquidity.totalLiquidRial;
-      const highRisk = overPolicyLimit || overLiquid || inv.grandTotalRial >= 10_000_000;
+      const highRisk = overPolicyLimit || overLiquid || isHighValueDocument(inv.grandTotalRial);
       const riskReason = overPolicyLimit
         ? t('بالاتر از سقف تأیید فردی', 'Above personal approval limit')
         : overLiquid
@@ -341,7 +342,7 @@ export function ApprovalInboxView({
     return (
       selectedDraft.grandTotalRial > approvalLimitRial ||
       (isOutflow && selectedDraft.grandTotalRial > liquidity.totalLiquidRial) ||
-      selectedDraft.grandTotalRial >= 10_000_000
+      isHighValueDocument(selectedDraft.grandTotalRial)
     );
   }, [selectedDraft, approvalLimitRial, liquidity.totalLiquidRial]);
 

@@ -59,7 +59,7 @@ const confirmThree = async (posts: unknown[]) => {
 
 describe('confirming the assistant’s drafts one after another', () => {
   it('pauses at the fourth large one, and posts it once after the person has looked again', async () => {
-    const posts = start(20_000_000);
+    const posts = start(60_000_000);
     await confirmThree(posts);
     await askAndPress('تأیید و ثبت');
     const proceed = await screen.findByRole('button', { name: 'بررسی کردم، تأیید و ثبت' });
