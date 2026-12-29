@@ -1,7 +1,8 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { EffectivePermissionContext } from '../engine/authorization.ts';
 import type { RoleId } from '../engine/osContracts.ts';
-import type { EnabledModule, UserAccount, Warehouse } from '../engine/types.ts';
+import { resolveTeamShape, resolveUiMode, type TeamShape } from '../engine/experience.ts';
+import type { EnabledModule, UiExperienceMode, UserAccount, Warehouse } from '../engine/types.ts';
 import {
   pickDefaultWorkspaceId,
   resolveAuthorizedWorkspaces,
@@ -182,6 +183,12 @@ export interface WorkspaceContextValue {
   setActiveWorkspaceId: (workspaceId: WorkspaceId) => boolean;
   can: (permission: PermissionKey) => boolean;
   uiPrefs: WorkspaceUiPreferences;
+  /** Effective Simple/Pro mode for this person: own choice, else business default, else by team shape. */
+  uiMode: UiExperienceMode;
+  /** Stores this person's own choice. Never writes business settings. */
+  setUiMode: (mode: UiExperienceMode) => void;
+  /** 'solo' when the business has at most one user account. A display lens, never a permission. */
+  teamShape: TeamShape;
   setSidebarCollapsed: (collapsed: boolean) => void;
   toggleSidebarCollapsed: () => void;
   toggleGroupExpanded: (groupId: string) => void;
@@ -213,6 +220,9 @@ const defaultWorkspaceContext: WorkspaceContextValue = {
   setActiveWorkspaceId: () => false,
   can: () => false,
   uiPrefs: makeDefaultPrefs(),
+  uiMode: 'pro',
+  setUiMode: () => {},
+  teamShape: 'team',
   setSidebarCollapsed: () => {},
   toggleSidebarCollapsed: () => {},
   toggleGroupExpanded: () => {},
@@ -240,6 +250,10 @@ interface WorkspaceProviderProps {
   warehouses: Warehouse[];
   enabledModules: EnabledModule[];
   authContext?: EffectivePermissionContext | null;
+  /** Number of user accounts in the business. Omitted (older callers, tests) means a team. */
+  userCount?: number;
+  /** The business-wide default mode from settings, if one was chosen. */
+  businessUiMode?: UiExperienceMode;
   children: ReactNode;
 }
 
@@ -264,6 +278,8 @@ export function WorkspaceProvider({
   warehouses,
   enabledModules,
   authContext,
+  userCount,
+  businessUiMode,
   children,
 }: WorkspaceProviderProps) {
   const allowLegacyPreferenceMigration = canMigrateLegacyPreferences(activeRoleId, activeUser.role);
@@ -345,6 +361,13 @@ export function WorkspaceProvider({
     [updatePrefs]
   );
 
+  const teamShape: TeamShape = userCount === undefined ? 'team' : resolveTeamShape(userCount);
+  const uiMode = resolveUiMode({
+    personal: uiPrefs.uiModeOverride,
+    businessDefault: businessUiMode,
+    teamShape,
+  });
+
   const setAccentTheme = useCallback(
     (theme: AccentThemeId) => {
       updatePrefs((prev) => ({ ...prev, accentTheme: theme }));
@@ -394,12 +417,14 @@ export function WorkspaceProvider({
   );
 
   const activeWorkspaceId = useMemo<WorkspaceId | null>(() => {
-    const preferred = uiPrefs.preferredWorkspaceId as WorkspaceId | undefined;
+    // One person runs everything: a narrower workspace chosen earlier must not lock them out.
+    const preferred =
+      teamShape === 'solo' ? undefined : (uiPrefs.preferredWorkspaceId as WorkspaceId | undefined);
     if (preferred && authorizedWorkspaces.some((w) => w.id === preferred)) {
       return preferred;
     }
     return pickDefaultWorkspaceId(authorizedWorkspaces, activeRoleId);
-  }, [uiPrefs.preferredWorkspaceId, authorizedWorkspaces, activeRoleId]);
+  }, [uiPrefs.preferredWorkspaceId, authorizedWorkspaces, activeRoleId, teamShape]);
 
   const activeWorkspaceDef = useMemo<WorkspaceDefinition | null>(
     () => authorizedWorkspaces.find((w) => w.id === activeWorkspaceId) ?? null,
@@ -436,6 +461,9 @@ export function WorkspaceProvider({
       setActiveWorkspaceId,
       can,
       uiPrefs,
+      uiMode,
+      setUiMode: setUiModeOverride,
+      teamShape,
       setSidebarCollapsed,
       toggleSidebarCollapsed,
       toggleGroupExpanded,
@@ -463,6 +491,8 @@ export function WorkspaceProvider({
       setActiveWorkspaceId,
       can,
       uiPrefs,
+      uiMode,
+      teamShape,
       setSidebarCollapsed,
       toggleSidebarCollapsed,
       toggleGroupExpanded,

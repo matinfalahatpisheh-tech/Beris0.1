@@ -1742,6 +1742,8 @@ export default function App() {
           warehouses={workspace.warehouses}
           enabledModules={enabledModules}
           authContext={workspace.authContext}
+          userCount={workspace.users.length}
+          businessUiMode={workspace.business.settings.uiMode}
         >
         <OsShellLayout
           activePillar={activePillar}
