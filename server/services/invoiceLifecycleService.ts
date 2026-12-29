@@ -1855,6 +1855,7 @@ export function reverseConfirmedInvoiceTx(
       throw new HttpServiceError(409, 'برای این فروش برگشت ثبت شده است؛ ابتدا فاکتور برگشت آن را برگردانید.');
     }
     assertPeriodNotLocked(inv.issueDateIso, biz.settings.lockedUntilIso);
+    assertPeriodNotLocked(todayIsoDate(), biz.settings.lockedUntilIso);
     const origRow = db
       .prepare('SELECT * FROM journal_entries WHERE reference_id = ? AND business_id = ? AND is_reversal = 0 LIMIT 1')
       .get(inv.id, actor.businessId) as

@@ -441,6 +441,25 @@ export function createManualJournalTx(
   });
 }
 
+/** Every table column (besides invoices and journals) that points at a party, with its copy of the name. */
+const PARTY_REFERENCES: ReadonlyArray<readonly [table: string, idColumn: string, nameColumn?: string]> = [
+  ['checks', 'party_id', 'party_name'],
+  ['checks', 'endorsed_to_party_id', 'endorsed_to_party_name'],
+  ['messages', 'party_id'],
+  ['institutional_contracts', 'party_id', 'party_name'],
+  ['payment_promises', 'party_id', 'party_name'],
+  ['party_activities', 'party_id'],
+  ['settlement_payments', 'party_id', 'party_name'],
+  ['sales_orders', 'party_id', 'party_name'],
+  ['delivery_orders', 'party_id', 'party_name'],
+  ['support_tickets', 'party_id', 'party_name'],
+  ['customer_returns', 'party_id', 'party_name'],
+  ['product_batches', 'supplier_id'],
+  ['product_suppliers', 'supplier_id', 'supplier_name'],
+  ['purchase_orders', 'supplier_id', 'supplier_name'],
+  ['goods_receipt_notes', 'supplier_id', 'supplier_name'],
+];
+
 export function mergePartiesTx(
   database: DatabaseSync,
   actor: Actor,
@@ -463,40 +482,27 @@ export function mergePartiesTx(
       updateInvoice.run(primary.id, primary.name, JSON.stringify(inv), nowIso, r.id, actor.businessId);
     }
 
+    for (const [table, idColumn, nameColumn] of PARTY_REFERENCES) {
+      database
+        .prepare(
+          `UPDATE ${table} SET ${idColumn} = ?${nameColumn ? `, ${nameColumn} = ?` : ''} WHERE business_id = ? AND ${idColumn} = ?`
+        )
+        .run(primary.id, ...(nameColumn ? [primary.name] : []), actor.businessId, duplicate.id);
+    }
+
+    // Posted entries are never rewritten: the link below tells readers whose they are now.
+    const duplicateRow = database
+      .prepare('SELECT * FROM parties WHERE id = ? AND business_id = ?')
+      .get(duplicate.id, actor.businessId);
     database
-      .prepare('UPDATE checks SET party_id = ?, party_name = ?, updated_at = ? WHERE business_id = ? AND party_id = ?')
-      .run(primary.id, primary.name, nowIso, actor.businessId, duplicate.id);
-    database
-      .prepare(
-        'UPDATE checks SET endorsed_to_party_id = ?, endorsed_to_party_name = ?, updated_at = ? WHERE business_id = ? AND endorsed_to_party_id = ?'
-      )
-      .run(primary.id, primary.name, nowIso, actor.businessId, duplicate.id);
-    database
-      .prepare('UPDATE messages SET party_id = ? WHERE business_id = ? AND party_id = ?')
+      .prepare('UPDATE party_merges SET primary_party_id = ? WHERE business_id = ? AND primary_party_id = ?')
       .run(primary.id, actor.businessId, duplicate.id);
     database
-      .prepare('UPDATE institutional_contracts SET party_id = ?, party_name = ? WHERE business_id = ? AND party_id = ?')
-      .run(primary.id, primary.name, actor.businessId, duplicate.id);
-    database
-      .prepare('UPDATE payment_promises SET party_id = ?, party_name = ? WHERE business_id = ? AND party_id = ?')
-      .run(primary.id, primary.name, actor.businessId, duplicate.id);
-
-    // Only entries whose lines mention the duplicate party id can change; filter in SQL.
-    const jRows = database
-      .prepare('SELECT id, lines_json FROM journal_entries WHERE business_id = ? AND INSTR(lines_json, ?) > 0')
-      .all(actor.businessId, JSON.stringify(duplicate.id)) as Array<{ id: string; lines_json: string }>;
-    const updateJournal = database.prepare('UPDATE journal_entries SET lines_json = ? WHERE id = ? AND business_id = ?');
-    for (const j of jRows) {
-      const lines = JSON.parse(j.lines_json) as JournalLine[];
-      let changed = false;
-      for (const line of lines) {
-        if (line.partyId === duplicate.id) {
-          line.partyId = primary.id;
-          changed = true;
-        }
-      }
-      if (changed) updateJournal.run(JSON.stringify(lines), j.id, actor.businessId);
-    }
+      .prepare(
+        `INSERT INTO party_merges (merged_party_id, business_id, primary_party_id, party_json, merged_by, merged_at_iso)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .run(duplicate.id, actor.businessId, primary.id, JSON.stringify(duplicateRow ?? duplicate), actor.userId, nowIso);
 
     database.prepare('DELETE FROM parties WHERE id = ? AND business_id = ?').run(duplicate.id, actor.businessId);
 
@@ -508,7 +514,7 @@ export function mergePartiesTx(
       action: 'ادغام طرف‌حساب تکراری',
       targetType: 'party',
       targetId: primary.id,
-      summary: `ادغام «${duplicate.name}» در پرونده «${primary.name}» با انتقال کامل فاکتورها، چک‌ها و اسناد`,
+      summary: `ادغام «${duplicate.name}» در پرونده «${primary.name}» با انتقال فاکتورها، چک‌ها، تسویه‌ها، سفارش‌ها و رسیدها؛ اسناد حسابداری ثبت‌شده تغییر نکردند`,
     });
   });
 }

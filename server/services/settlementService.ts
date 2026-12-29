@@ -2,16 +2,16 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   ACCOUNT_NAMES,
   assertJournalBalanced,
-  assertPeriodNotLocked,
   createReversalJournal,
 } from '../../src/engine/accounting.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import type { AccountCode, JournalEntry, JournalLine } from '../../src/engine/types.ts';
-import { getBusinessById, insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import { assertPostingDateOpen } from './periodLock.ts';
 import { runInTransaction } from './transaction.ts';
 
 export type PaymentInstrumentKind = 'cash' | 'bank_transfer' | 'card_pos' | 'cheque';
@@ -275,14 +275,8 @@ export function createMixedSettlementTx(
   }
 ) {
   assertFinanceRole(db, actor);
-  const biz = getBusinessById(params.partyId ? actor.businessId : actor.businessId);
-  const dateIso = params.dateIso && /^\d{4}-\d{2}-\d{2}$/.test(params.dateIso)
-    ? params.dateIso
-    : todayIsoDate();
-
-  if (biz) {
-    assertPeriodNotLocked(dateIso, biz.settings.lockedUntilIso);
-  }
+  const dateIso = params.dateIso || todayIsoDate();
+  assertPostingDateOpen(db, actor.businessId, dateIso);
 
   if (!Array.isArray(params.instruments) || params.instruments.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک روش پرداخت (نقد، بانکی، کارتخوان یا چک) الزامی است.');
@@ -582,6 +576,7 @@ export function reverseSettlementPaymentTx(
 
     const nowIso = new Date().toISOString();
     const dateIso = todayIsoDate();
+    assertPostingDateOpen(db, actor.businessId, dateIso);
 
     cancelLinkedChequesTx(db, actor, { settlementPaymentId: pay.id }, dateIso);
 

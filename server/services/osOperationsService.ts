@@ -36,6 +36,7 @@ import type {
 import { revokeAllUserSessions } from '../auth.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import { assertPostingDateOpen } from './periodLock.ts';
 import { runInTransaction } from './transaction.ts';
 
 const VALID_ROLES = new Set<RoleId>([
@@ -1002,6 +1003,7 @@ export function transitionPayrollRunTx(
     let createdJournal: JournalEntry | undefined;
 
     if (params.nextStatus === 'posted') {
+      assertPostingDateOpen(db, actor.businessId, todayIsoDate());
       const totalGross = lines.reduce(
         (s, l) => s + l.baseSalaryRial + l.overtimePayRial + l.commissionRial,
         0

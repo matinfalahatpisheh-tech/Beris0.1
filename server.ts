@@ -6,6 +6,7 @@ import compression from 'compression';
 import express from 'express';
 import {
   assertPeriodNotLocked,
+  parsePeriodLock,
   computeInvoiceTotals,
   computeLiquiditySummary,
   computePartyBalances,
@@ -2665,6 +2666,15 @@ app.post(
       inventoryValuationMethod,
     } = req.body ?? {};
     const validModules = new Set(['medical_supplies', 'hr_payroll', 'fixed_assets']);
+    let nextLock = biz.settings.lockedUntilIso;
+    if (lockedUntilIso !== undefined) {
+      try {
+        nextLock = parsePeriodLock(lockedUntilIso);
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'تاریخ قفل دوره نامعتبر است.' });
+        return;
+      }
+    }
     const updatedSettings = {
       ...biz.settings,
       enableMoadianPrep:
@@ -2673,10 +2683,7 @@ app.post(
         typeof defaultTaxRateBps === 'number' && Number.isSafeInteger(defaultTaxRateBps)
           ? defaultTaxRateBps
           : biz.settings.defaultTaxRateBps,
-      lockedUntilIso:
-        lockedUntilIso === null || typeof lockedUntilIso === 'string'
-          ? lockedUntilIso
-          : biz.settings.lockedUntilIso,
+      lockedUntilIso: nextLock,
       language: language === 'en' || language === 'fa' ? language : biz.settings.language ?? 'fa',
       currencyDisplay:
         currencyDisplay === 'rial' || currencyDisplay === 'toman'

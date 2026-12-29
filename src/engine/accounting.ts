@@ -1,4 +1,4 @@
-import { addDaysIso, diffDaysIso } from './jalali.ts';
+import { addDaysIso, diffDaysIso, isIsoDate } from './jalali.ts';
 import {
   applyBasisPoints,
   assertIntegerRial,
@@ -58,8 +58,22 @@ export const ACCOUNT_NAMES: Record<AccountCode, string> = {
   '6100': 'هزینه‌های عملیاتی',
 };
 
+/** The value of the period lock setting: a real YYYY-MM-DD date, or null for an open period. */
+export function parsePeriodLock(value: unknown): string | null {
+  if (value === null) return null;
+  if (!isIsoDate(value)) throw new Error('تاریخ قفل دوره نامعتبر است؛ تاریخ باید به‌شکل YYYY-MM-DD باشد.');
+  return value;
+}
+
 export function assertPeriodNotLocked(docDateIso: string, lockedUntilIso: string | null): void {
+  // Dates are compared as text, which is only right for exact YYYY-MM-DD.
+  if (!isIsoDate(docDateIso)) {
+    throw new Error('تاریخ سند نامعتبر است؛ تاریخ باید به‌شکل YYYY-MM-DD باشد.');
+  }
   if (!lockedUntilIso) return;
+  if (!isIsoDate(lockedUntilIso)) {
+    throw new Error('تاریخ قفل دوره مالی خوانا نیست؛ آن را در بخش حسابدار دوباره ثبت کنید.');
+  }
   if (docDateIso <= lockedUntilIso) {
     throw new Error(
       `دوره مالی تا تاریخ ${lockedUntilIso} قفل شده است و ثبت یا تغییر سند در این تاریخ مجاز نیست.`

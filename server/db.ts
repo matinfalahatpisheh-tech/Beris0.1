@@ -1637,6 +1637,24 @@ export function getWorkspaceSnapshot(
     createdAt: r.created_at,
   }));
 
+  // Entries posted for a party that was merged later are read as entries of the remaining party.
+  const mergedParties = new Map(
+    (
+      prepareCached(db, 'SELECT merged_party_id, primary_party_id FROM party_merges WHERE business_id = ?').all(businessId) as Array<{
+        merged_party_id: string;
+        primary_party_id: string;
+      }>
+    ).map((r) => [r.merged_party_id, r.primary_party_id])
+  );
+  const parseJournalLines = (json: string): JournalEntry['lines'] => {
+    const lines = JSON.parse(json) as JournalEntry['lines'];
+    if (mergedParties.size === 0) return lines;
+    return lines.map((l) => {
+      const primary = l.partyId ? mergedParties.get(l.partyId) : undefined;
+      return primary ? { ...l, partyId: primary } : l;
+    });
+  };
+
   const journalEntries = (
     prepareCached(db, 'SELECT * FROM journal_entries WHERE business_id = ? ORDER BY date_iso DESC, created_at DESC')
       .all(businessId) as Array<{
@@ -1659,7 +1677,7 @@ export function getWorkspaceSnapshot(
     referenceType: r.reference_type,
     referenceId: r.reference_id,
     description: r.description,
-    lines: JSON.parse(r.lines_json),
+    lines: parseJournalLines(r.lines_json),
     createdBy: r.created_by,
     createdAt: r.created_at,
     isReversal: r.is_reversal === 1,

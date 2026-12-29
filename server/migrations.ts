@@ -1756,6 +1756,24 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 31,
+    name: '031_party_merges',
+    run: (db) => {
+      // Posted entries keep the party they were posted for; this table says who that party is now.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS party_merges (
+          merged_party_id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          primary_party_id TEXT NOT NULL,
+          party_json TEXT NOT NULL,
+          merged_by TEXT NOT NULL,
+          merged_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_party_merges_primary ON party_merges(business_id, primary_party_id);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {
