@@ -247,7 +247,7 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
                 <div key={tk.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="font-bold">{tk.number}</span> · {tk.subject}
-                    <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                    <div className="text-[12px] text-[var(--text-secondary)] tabular-nums">
                       {tk.partyName || t('داخلی', 'Internal')} · {tk.priority} · {tk.status}
                       {tk.slaDueIso ? ` · SLA: ${tk.slaDueIso}` : ''}
                     </div>
@@ -296,7 +296,7 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
               {data?.returns.map((ret) => (
                 <div key={ret.id} className="py-2">
                   <span className="font-bold">{ret.number}</span> · {ret.partyName} · {formatToman(ret.totalReturnRial)}
-                  <div className="text-[11px] text-[var(--text-secondary)]">
+                  <div className="text-[12px] text-[var(--text-secondary)]">
                     {ret.status} · {ret.reason} — {t('برای آزادسازی به تب تدارکات/QC بروید', 'Release from Procurement/QC tab')}
                   </div>
                 </div>

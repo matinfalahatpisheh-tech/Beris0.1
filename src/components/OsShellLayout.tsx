@@ -57,7 +57,7 @@ import {
   getRoleAccent,
   resolveEffectiveAccent,
 } from '../lib/workspaceTheme.ts';
-import { BerisIsland, type IslandAttentionQueue, type IslandNotification } from './island/BerisIsland.tsx';
+import { BerisIsland, ISLAND_HEADER_SLOT_ID, type IslandAttentionQueue, type IslandNotification } from './island/BerisIsland.tsx';
 import { requestIslandOpen } from './island/islandModel.ts';
 import type { CommandIntent, GlobalSearchResultItem } from './island/searchTypes.ts';
 import { requestNewTask } from './workcenter/newTaskRequest.ts';
@@ -649,7 +649,7 @@ export function OsShellLayout({
                       <div className="text-[13px] font-bold leading-tight truncate tracking-tight">
                         {isLtr ? 'Beris' : 'بریس'}
                       </div>
-                      <div className="text-[10.5px] text-[var(--text-secondary)] truncate">{businessName}</div>
+                      <div className="text-[12px] text-[var(--text-secondary)] truncate">{businessName}</div>
                     </div>
                   )}
                 </button>
@@ -760,7 +760,7 @@ export function OsShellLayout({
                         </span>
                         {!railCollapsed && groupBadge > 0 && (
                           <span
-                            className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+                            className={`text-[12px] font-semibold tabular-nums shrink-0 ${
                               isGroupActive ? 'text-[var(--brand-primary)]' : 'text-[var(--text-secondary)]'
                             }`}
                           >
@@ -817,7 +817,7 @@ export function OsShellLayout({
                                 <span className="truncate">{itemLabel}</span>
                               </span>
                               {itemBadge > 0 && (
-                                <span className="text-[10px] font-bold tabular-nums text-[var(--brand-gold)] shrink-0">
+                                <span className="text-[12px] font-bold tabular-nums text-[var(--brand-gold)] shrink-0">
                                   {fmtNum(itemBadge)}
                                 </span>
                               )}
@@ -836,14 +836,14 @@ export function OsShellLayout({
           <div className="space-y-2.5 pt-3 border-t border-[var(--border-hairline)] shrink-0">
             {!railCollapsed && canSwitchRole && (
               <label className="block space-y-1">
-                <span className="text-[10.5px] text-[var(--text-secondary)] px-1 block">
+                <span className="text-[12px] text-[var(--text-secondary)] px-1 block">
                   {tr('پیش‌نمایش نقش (دمو)', 'Demo Role Preview')}
                 </span>
                 <select
                   aria-label={tr('تغییر میز کار نقش', 'Switch active role workspace')}
                   value={activeRoleId}
                   onChange={(e) => onSwitchRole(e.target.value as RoleId)}
-                  className="w-full min-h-[38px] px-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] font-medium cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/20"
+                  className="w-full min-h-[38px] px-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[12px] font-medium cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/20"
                 >
                   {ROLE_SELECTOR_GROUPS.map((group) => (
                     <optgroup key={group.id} label={isEn ? group.labelEn : group.labelFa}>
@@ -876,8 +876,9 @@ export function OsShellLayout({
                   <div className="min-w-0">
                     <div className="font-semibold truncate">{userName}</div>
                     <div
-                      className="text-[11px] truncate font-medium"
-                      style={{ color: activeRoleSwatch }}
+                      className="text-[12px] truncate font-medium"
+                      // Light accents are fills; as text they need the darker ink step to read at 4.5:1.
+                      style={{ color: darkMode ? activeRoleSwatch : `color-mix(in srgb, ${activeRoleSwatch} 74%, #000)` }}
                     >
                       {ROLE_WORKSPACES[activeRoleId]?.titleFa ?? shiftLabelFa}
                     </div>
@@ -1005,39 +1006,10 @@ export function OsShellLayout({
                 </button>
               </div>
 
-              {/* CENTER: the search pill. It is a way in, not a second field: it opens the island's search. */}
+              {/* CENTER: the island's slot. On a desk the island renders into it (one capsule: status, search,
+                  this page's figure and action). Phones and Simple mode keep the island at the bottom. */}
               <div className="flex-1 min-w-0 flex justify-center">
-                <button
-                  type="button"
-                  hidden={isSimpleShell}
-                  onClick={() => requestIslandOpen('open-search')}
-                  aria-keyshortcuts="/ Control+K"
-                  title={`${isSolo ? '' : `${shiftLabelFa} · `}${isOffline ? tr('آفلاین', 'Offline') : tr('متصل و آنلاین', 'Connected online')}`}
-                  className="hidden md:flex w-full max-w-[560px] h-11 ps-4 pe-1.5 rounded-full items-center gap-2.5 cursor-text text-start header-search-pill"
-                >
-                  <Search className="w-4 h-4 shrink-0 text-[var(--text-secondary)]" strokeWidth={1.75} aria-hidden="true" />
-                  <span className="flex-1 min-w-0 truncate text-[13px] text-[var(--text-secondary)]">
-                    {tr('جستجوی مشتری، فاکتور، کالا، چک یا وظیفه…', 'Search customers, invoices, items, cheques or tasks…')}
-                  </span>
-                  <kbd aria-hidden="true" className="hidden lg:inline-flex h-6 min-w-6 px-1.5 items-center justify-center rounded-md text-[11px] font-medium text-[var(--text-secondary)] bg-[var(--bg-surface-muted)]">
-                    /
-                  </kbd>
-                  <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 tabular-nums bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]">
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        (isSolo ? !isOffline : isInShift) ? 'bg-[var(--status-success)]' : 'bg-[var(--status-warning)]'
-                      }`}
-                    />
-                    <span className="hidden xl:inline">
-                      {isSolo ? (isOffline ? tr('آفلاین', 'Offline') : tr('آنلاین', 'Online')) : shiftLabelFa}
-                    </span>
-                    {isOffline ? (
-                      <WifiOff className="w-3 h-3 shrink-0 xl:hidden" aria-hidden="true" />
-                    ) : (
-                      <Wifi className="w-3 h-3 shrink-0 xl:hidden" aria-hidden="true" />
-                    )}
-                  </span>
-                </button>
+                <div id={ISLAND_HEADER_SLOT_ID} hidden={isSimpleShell} className="hidden md:block w-full max-w-[600px] min-w-0" />
               </div>
 
               {/* LEFT (RTL end): Quiet Utility Controls Pill + Notifications */}
@@ -1062,7 +1034,7 @@ export function OsShellLayout({
                       onClick={onToggleLanguage}
                       aria-label={tr('تغییر زبان رابط کاربری', 'Toggle interface language')}
                       title={isEn ? 'فارسی' : 'English'}
-                      className="h-8 px-2 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center gap-1 shrink-0 cursor-pointer text-[10.5px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                      className="h-8 px-2 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center gap-1 shrink-0 cursor-pointer text-[12px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
                     >
                       <Languages className="w-3.5 h-3.5" />
                       <span className="hidden xl:inline">{isEn ? 'FA' : 'EN'}</span>
@@ -1097,7 +1069,7 @@ export function OsShellLayout({
                         </div>
                         <div className="space-y-1.5 text-[var(--text-secondary)] tabular-nums">
                           <div className="flex justify-between">
-                            <span>{tr('جست‌وجو در نوار پایین', 'Search in the bottom island')}</span>
+                            <span>{tr('جست‌وجو و فرمان', 'Search and commands')}</span>
                             <kbd className="font-semibold text-[var(--text-primary)] px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)]">/ · Ctrl + K</kbd>
                           </div>
                           <div className="flex justify-between">
@@ -1118,20 +1090,6 @@ export function OsShellLayout({
                   </div>
                 </div>
 
-                {/* Bell: the same attention panel as the island's inbox button. */}
-                <button
-                  type="button"
-                  onClick={() => requestIslandOpen('attention')}
-                  aria-label={tr('اعلان‌ها', 'Notifications')}
-                  title={tr('اعلان‌ها و موارد نیازمند توجه', 'Notifications and items needing attention')}
-                  className="hidden md:flex relative w-10 h-10 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
-                >
-                  <Bell className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-                  {effectiveWorkBadge + notificationCount > 0 && (
-                    <span aria-hidden="true" className="absolute top-2 end-2.5 w-2 h-2 rounded-full bg-[var(--brand-primary)] ring-2 ring-[var(--bg-surface-solid)]" />
-                  )}
-                </button>
-
                 {/* Mobile Profile & Context Sheet Trigger */}
                 <button
                   type="button"
@@ -1147,7 +1105,7 @@ export function OsShellLayout({
             {/* Quiet desktop context bar: active breadcrumb + warehouse selector + AI Authority Contract */}
             <div
               hidden={isSimpleShell && simpleHubOpen && ctx.activeWarehouseId === 'all'}
-              className="hidden md:flex items-center justify-between gap-4 px-2 text-[10.5px] text-[var(--text-secondary)]"
+              className="hidden md:flex items-center justify-between gap-4 px-2 text-[12px] text-[var(--text-secondary)]"
             >
               <div className="flex items-center gap-2 min-w-0 truncate">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)] truncate">
@@ -1159,6 +1117,27 @@ export function OsShellLayout({
                     {pillarTitle && pillarTitle !== pageTitle ? `${pillarTitle} / ${pageTitle}` : pageTitle}
                   </span>
                 </span>
+                {!isSolo && shiftLabelFa && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0 tabular-nums">
+                      <span
+                        aria-hidden="true"
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${isInShift ? 'bg-[var(--status-success)]' : 'bg-[var(--status-warning)]'}`}
+                      />
+                      {shiftLabelFa}
+                    </span>
+                  </>
+                )}
+                {isOffline && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1 shrink-0 text-[var(--status-warning)]">
+                      <WifiOff className="w-3 h-3" aria-hidden="true" />
+                      {tr('آفلاین', 'Offline')}
+                    </span>
+                  </>
+                )}
                 {hasProvider && ctx.warehouses.length > 1 && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -1168,7 +1147,7 @@ export function OsShellLayout({
                         aria-label={tr('انتخاب انبار فعال', 'Select active warehouse')}
                         value={ctx.activeWarehouseId}
                         onChange={(e) => ctx.setActiveWarehouseId(e.target.value)}
-                        className="bg-transparent text-[10.5px] text-[var(--text-primary)] focus:outline-none cursor-pointer"
+                        className="bg-transparent text-[12px] text-[var(--text-primary)] focus:outline-none cursor-pointer"
                       >
                         <option value="all">{tr('همه انبارها', 'All warehouses')}</option>
                         {ctx.warehouses.map((w) => (
@@ -1181,12 +1160,6 @@ export function OsShellLayout({
                   </>
                 )}
               </div>
-              <span className="truncate shrink-0">
-                {tr(
-                  'قرارداد اختیار هوش مصنوعی: فقط پیش‌نویس و تحلیل می‌سازد · ثبت قطعی و پرداخت فقط با تأیید انسانی',
-                  'AI Authority Contract: drafts and analysis only · ledger posting and payments require human approval'
-                )}
-              </span>
             </div>
           </div>
           <div
@@ -1275,7 +1248,7 @@ export function OsShellLayout({
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => handleNavClick(tab.pillar, tab.subTarget)}
-                    className={`island-press min-h-[48px] rounded-[20px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium relative cursor-pointer ${
+                    className={`island-press min-h-[48px] rounded-[20px] flex flex-col items-center justify-center gap-0.5 text-[12px] font-medium relative cursor-pointer ${
                       active
                         ? 'bg-[var(--island-fill-active)] text-[var(--island-fg)] font-semibold'
                         : 'text-[var(--island-fg-muted)]'
@@ -1284,7 +1257,7 @@ export function OsShellLayout({
                     <Icon className="w-[18px] h-[18px]" strokeWidth={1.75} />
                     <span className="truncate max-w-full px-1">{tab.label}</span>
                     {(tab.badge ?? 0) > 0 && !active && (
-                      <span className="absolute top-1 end-3 text-[10px] font-semibold text-[var(--island-gold)] tabular-nums">
+                      <span className="absolute top-1 end-3 text-[12px] font-semibold text-[var(--island-gold)] tabular-nums">
                         {fmtNum(tab.badge!)}
                       </span>
                     )}
@@ -1307,7 +1280,7 @@ export function OsShellLayout({
         maxWidthClass="max-w-[360px]"
       >
         <nav className="space-y-3" aria-label={tr('منوی عملیات سریع', 'Quick operations menu')}>
-          <p className="px-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+          <p className="px-1 text-[12px] leading-relaxed text-[var(--text-secondary)]">
             {tr('فقط مسیرهای اصلی و مجاز نقش شما در موبایل نمایش داده می‌شود.', 'Only essential, permitted destinations for your role are shown on mobile.')}
           </p>
           <div className="grid grid-cols-1 gap-2">
@@ -1376,7 +1349,7 @@ export function OsShellLayout({
             <div className="text-xs font-bold text-[var(--brand-primary)]">
               {tr('محیط میدانی موبایل', 'Mobile field workspace')}
             </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-secondary)]">
               {tr('در موبایل، بریس روی عملیات اصلی نقش شما تمرکز می‌کند. امکانات حرفه‌ای و مدیریتی از نسخه دسکتاپ در دسترس‌اند.', 'On mobile, Beris focuses on your role’s essential actions. Full professional and management tools remain available on desktop.')}
             </p>
           </div>
@@ -1415,7 +1388,7 @@ export function OsShellLayout({
               <div className="space-y-3">
                 {ROLE_SELECTOR_GROUPS.map((group) => (
                   <section key={group.id} className="space-y-1.5">
-                    <h3 className="px-1 text-[10px] font-semibold text-[var(--text-secondary)]">
+                    <h3 className="px-1 text-[12px] font-semibold text-[var(--text-secondary)]">
                       {isEn ? group.labelEn : group.labelFa}
                     </h3>
                     <div className="grid grid-cols-1 gap-1.5">

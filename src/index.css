@@ -3,28 +3,30 @@
 
 :root {
   --bg-canvas: #F2F2F7;
-  --bg-surface: rgba(255, 255, 255, 0.76);
+  --bg-surface: rgba(255, 255, 255, 0.94);
   --bg-surface-solid: #FFFFFF;
   --bg-surface-muted: rgba(118, 118, 128, 0.12);
   --bg-glass: rgba(255, 255, 255, 0.74);
   --bg-glass-strong: rgba(255, 255, 255, 0.84);
   --header-frost: rgba(242, 242, 247, 0.82);
   --header-fade: rgba(242, 242, 247, 0.72);
-  --border-hairline: rgba(15, 23, 42, 0.08);
+  --border-hairline: rgba(15, 23, 42, 0.16);
+  /* Edges of fields and other controls: 3:1 against the surface (WCAG 1.4.11, non-text contrast). */
+  --border-control: rgba(15, 23, 42, 0.42);
   --border-specular: rgba(255, 255, 255, 0.7);
   --text-primary: #111318;
-  --text-secondary: #5C6270;
-  --text-tertiary: #686E7C;
-  --brand-primary: #0B877A;
+  --text-secondary: #5B616E;
+  --text-tertiary: #5B606C;
+  --brand-primary: #0B8478;
   --brand-primary-hover: #086F64;
   --brand-primary-soft: rgba(11, 135, 122, 0.12);
   --backdrop-glow-a: rgba(11, 135, 122, 0.11);
   --backdrop-glow-b: rgba(185, 130, 30, 0.06);
-  --brand-gold: #B9821E;
+  --brand-gold: #9B6D19;
   --brand-gold-soft: rgba(185, 130, 30, 0.12);
-  --status-success: #1E7E45;
-  --status-warning: #A36100;
-  --status-danger: #C03025;
+  --status-success: #1A6E3C;
+  --status-warning: #8B5200;
+  --status-danger: #B12C22;
   --shadow-glass: 0 1px 2px rgba(15, 23, 42, 0.04), 0 12px 32px rgba(15, 23, 42, 0.07);
   --shadow-float: 0 8px 30px rgba(15, 23, 42, 0.10), 0 1px 3px rgba(15, 23, 42, 0.05);
 
@@ -41,7 +43,7 @@
   --radius-pill: 999px;
 
   /* Elevation: two levels only */
-  --shadow-resting: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px rgba(15, 23, 42, 0.06);
+  --shadow-resting: 0 1px 2px rgba(15, 23, 42, 0.07), 0 8px 24px rgba(15, 23, 42, 0.09);
   --shadow-floating: 0 4px 16px rgba(15, 23, 42, 0.08), 0 28px 64px -18px rgba(15, 23, 42, 0.24);
   --edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 
@@ -82,6 +84,7 @@
   --header-frost: rgba(8, 9, 14, 0.80);
   --header-fade: rgba(8, 9, 14, 0.68);
   --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-control: rgba(255, 255, 255, 0.36);
   --border-specular: rgba(255, 255, 255, 0.12);
   --text-primary: #F5F6FA;
   --text-secondary: #98A0B3;
@@ -105,7 +108,7 @@
 
 /* Distinct subtle workspace / custom accent palettes */
 [data-accent="teal"] {
-  --brand-primary: #0B877A;
+  --brand-primary: #0B8478;
   --brand-primary-hover: #086F64;
   --brand-primary-soft: rgba(11, 135, 122, 0.12);
   --backdrop-glow-a: rgba(11, 135, 122, 0.11);
@@ -137,7 +140,7 @@
 }
 
 [data-accent="emerald"] {
-  --brand-primary: #059669;
+  --brand-primary: #04865E;
   --brand-primary-hover: #047857;
   --brand-primary-soft: rgba(5, 150, 105, 0.12);
   --backdrop-glow-a: rgba(5, 150, 105, 0.11);
@@ -153,7 +156,7 @@
 }
 
 [data-accent="sky"] {
-  --brand-primary: #0284C7;
+  --brand-primary: #027CBB;
   --brand-primary-hover: #0369A1;
   --brand-primary-soft: rgba(2, 132, 199, 0.12);
   --backdrop-glow-a: rgba(2, 132, 199, 0.12);
@@ -550,7 +553,7 @@ body {
 /* Tactile circular send button (iOS / Dynamic Island style) */
 .ai-send-btn {
   transition:
-    transform 180ms cubic-bezier(0.28, 1.28, 0.42, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 200ms ease,
     color 200ms ease,
     box-shadow 200ms ease;
@@ -741,7 +744,7 @@ body {
 .mission-control-mark {
   width: 28px; height: 28px; border-radius: 10px;
   display: inline-flex; align-items: center; justify-content: center;
-  color: var(--brand-primary);
+  color: var(--brand-ink);
   background: color-mix(in srgb, var(--brand-primary) 10%, var(--bg-surface-solid));
 }
 .mission-control-panel {
@@ -770,14 +773,14 @@ body {
 .mission-priority-row:active, .mission-alert-row:active { opacity: 0.85; }
 .mission-action-link {
   display: inline-flex; align-items: center; gap: 4px; color: var(--brand-primary);
-  font-size: 11px; font-weight: 600; white-space: nowrap;
+  font-size: 12px; font-weight: 600; white-space: nowrap;
   transition: opacity 150ms ease;
 }
 .mission-action-link:hover { opacity: 0.78; }
 .mission-confidence {
   margin-inline-start: auto;
   color: var(--text-secondary);
-  font-size: 11px; font-weight: 500;
+  font-size: 12px; font-weight: 500;
 }
 
 /* Mac-like window material: layered translucency is reserved for floating windows. */
@@ -1079,3 +1082,58 @@ body {
   }
 }
 
+
+/* Accessibility floor (WCAG 2.2 AA, Apple HIG, Material): readable accent text, readable labels on
+   accent fills in both themes, and pointer targets that are never smaller than 28px (44px on touch).
+   Fills keep the accent itself; text uses an "ink" step of the same hue that reads at 4.5:1 or better
+   on white, on the canvas and on the accent's own soft tint. */
+:root,
+[data-accent] {
+  --brand-ink: color-mix(in srgb, var(--brand-primary) 74%, #000);
+  --brand-gold-ink: color-mix(in srgb, var(--brand-gold) 74%, #000);
+  --text-on-brand: #fff;
+}
+.dark,
+.dark [data-accent],
+[data-accent].dark {
+  /* Dark accents are light colours: they already read as text, and labels on them must be dark. */
+  --brand-ink: var(--brand-primary);
+  --brand-gold-ink: var(--brand-gold);
+  --text-on-brand: #04110F;
+}
+.text-\[var\(--brand-primary\)\],
+.hover\:text-\[var\(--brand-primary\)\]:hover {
+  color: var(--brand-ink);
+}
+.text-\[var\(--brand-gold\)\],
+.hover\:text-\[var\(--brand-gold\)\]:hover {
+  color: var(--brand-gold-ink);
+}
+.dark :is(.bg-\[var\(--brand-primary\)\], .bg-\[var\(--brand-gold\)\]):is(.text-white, :has(> .text-white)),
+.dark :is(.bg-\[var\(--brand-primary\)\], .bg-\[var\(--brand-gold\)\]) > .text-white {
+  color: var(--text-on-brand);
+}
+
+@layer base {
+  /* Height only: an explicit minimum width would switch off a flex item's automatic minimum and let
+     labelled buttons shrink under their own text. Square icon buttons get their width below. */
+  :where(button, [role="button"], [role="tab"], [role="switch"], select, summary) {
+    min-block-size: 28px;
+  }
+  :where(button, [role="button"]):where(.w-5, .w-6, .w-7, .size-5, .size-6, .size-7) {
+    min-inline-size: 28px;
+  }
+  @media (pointer: coarse) {
+    :where(button, [role="button"], [role="tab"], [role="switch"], select, summary) {
+      min-block-size: 44px;
+    }
+    :where(button, [role="button"]):where(.w-5, .w-6, .w-7, .w-8, .w-9, .w-10, .size-5, .size-6, .size-7, .size-8, .size-9, .size-10) {
+      min-inline-size: 44px;
+    }
+  }
+}
+
+/* Field edges: a text field, select or text area must be findable by its outline, not by its fill alone. */
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea):is(.border, [class*="border-["]) {
+  border-color: var(--border-control);
+}

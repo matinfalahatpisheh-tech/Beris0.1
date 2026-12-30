@@ -279,7 +279,7 @@ export function AiAdvisorDrawer({
                 </div>
                 <div className="min-w-0">
                   <div className="font-bold text-sm truncate">دستیار هوشمند کسب‌وکار</div>
-                  <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                  <div className="text-[12px] text-[var(--text-secondary)] truncate">
                     اعداد از موتور قطعی · هیچ عددی حدس زده نمی‌شود
                   </div>
                 </div>
@@ -324,7 +324,7 @@ export function AiAdvisorDrawer({
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-xs font-bold">حافظه شخصی من</p>
-                    <p className="text-[10px] text-[var(--text-secondary)] mt-0.5">
+                    <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
                       فقط برای حساب خودت · حداکثر ۱۰۰ مورد
                     </p>
                   </div>
@@ -332,7 +332,7 @@ export function AiAdvisorDrawer({
                     type="button"
                     onClick={() => void refreshPersonalMemories()}
                     disabled={loadingMemories}
-                    className="text-[10px] px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] hover:bg-[var(--bg-surface)] disabled:opacity-50"
+                    className="text-[12px] px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] hover:bg-[var(--bg-surface)] disabled:opacity-50"
                   >
                     تازه‌سازی
                   </button>
@@ -352,7 +352,7 @@ export function AiAdvisorDrawer({
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="text-xs font-semibold break-words">{memory.title}</p>
-                            <p className="text-[9px] text-[var(--text-secondary)]">
+                            <p className="text-[12px] text-[var(--text-secondary)]">
                               {memory.memoryType === 'workflow' ? 'روش کار' : memory.memoryType === 'role_context' ? 'زمینه نقش' : 'ترجیح شخصی'}
                             </p>
                           </div>
@@ -366,7 +366,7 @@ export function AiAdvisorDrawer({
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                        <p className="text-[11px] leading-5 text-[var(--text-secondary)] whitespace-pre-wrap break-words">{memory.content}</p>
+                        <p className="text-[12px] leading-5 text-[var(--text-secondary)] whitespace-pre-wrap break-words">{memory.content}</p>
                       </article>
                     ))}
                   </div>
@@ -379,15 +379,15 @@ export function AiAdvisorDrawer({
               <div className="text-xs font-semibold text-[var(--text-secondary)]">پایش خودکار الان ({workspace.business.name})</div>
               <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
                 <div className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
-                  <div className="text-[11px] text-[var(--text-secondary)]">نقد و بانک</div>
+                  <div className="text-[12px] text-[var(--text-secondary)]">نقد و بانک</div>
                   <div className="font-bold text-[var(--brand-primary)] mt-0.5">{formatToman(liquidity.totalLiquidRial)}</div>
                 </div>
                 <div className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
-                  <div className="text-[11px] text-[var(--text-secondary)]">سود عملیاتی</div>
+                  <div className="text-[12px] text-[var(--text-secondary)]">سود عملیاتی</div>
                   <div className="font-bold mt-0.5">{formatToman(pnl.operatingProfitRial)}</div>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)] tabular-nums">
+              <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-secondary)] tabular-nums">
                 <span className="inline-flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5 text-[var(--status-success)]" />
                   {toPersianDigits(balances.filter((b) => b.netReceivableRial > 0).length)} بدهکار
@@ -414,7 +414,7 @@ export function AiAdvisorDrawer({
                     onClose();
                     onNavigate('review');
                   }}
-                  className="px-3 py-1.5 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  className="px-3 py-1.5 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Camera className="w-3.5 h-3.5" />
                   <span>عکس فاکتور</span>
@@ -425,7 +425,7 @@ export function AiAdvisorDrawer({
                     onClose();
                     onOpenQuickAction('check');
                   }}
-                  className="px-3 py-1.5 rounded-full bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                  className="px-3 py-1.5 rounded-full bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                 >
                   <CreditCard className="w-3.5 h-3.5" />
                   <span>ثبت چک</span>
@@ -436,7 +436,7 @@ export function AiAdvisorDrawer({
                     onClose();
                     onOpenQuickAction('settlement');
                   }}
-                  className="px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11px] font-medium cursor-pointer"
+                  className="px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] font-medium cursor-pointer"
                 >
                   دریافت / پرداخت وجه
                 </button>
@@ -482,7 +482,7 @@ export function AiAdvisorDrawer({
                     >
                       {m.text}
                       {m.providerName && (
-                        <div className="text-[10px] text-[var(--text-secondary)] mt-1.5">
+                        <div className="text-[12px] text-[var(--text-secondary)] mt-1.5">
                           {m.providerName}
                         </div>
                       )}
@@ -559,7 +559,7 @@ export function AiAdvisorDrawer({
                         onClose();
                         await onApplyUserPolicy(parsed.userId, parsed.patch, parsed.summaryFa);
                       }}
-                      className="w-full py-2 px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[11px] font-semibold cursor-pointer text-start"
+                      className="w-full py-2 px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[12px] font-semibold cursor-pointer text-start"
                     >
                       اعمال سیاست: {parsed.summaryFa}
                     </button>
@@ -574,7 +574,7 @@ export function AiAdvisorDrawer({
                     onClose();
                     await onRunCommand(txt);
                   }}
-                  className="w-full py-1.5 rounded-lg bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-[11px] font-medium cursor-pointer"
+                  className="w-full py-1.5 rounded-lg bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-[12px] font-medium cursor-pointer"
                 >
                   تبدیل این جمله به پیش‌نویس فاکتور / هزینه ←
                 </button>

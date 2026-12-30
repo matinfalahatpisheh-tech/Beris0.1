@@ -55,7 +55,7 @@ export function UniversalContextInspector({
       {item && (
         <div data-testid="universal-context-inspector" className="space-y-4">
           <div className="rounded-2xl bg-[var(--bg-surface-muted)] border border-[var(--border-hairline)] p-4">
-            <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+            <div className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)]">
               <FileText className="w-3.5 h-3.5" />
               <span>{tr('اطلاعات پایه رکورد', 'Record overview')}</span>
             </div>
@@ -76,7 +76,7 @@ export function UniversalContextInspector({
               </div>
               <div className="flex items-center justify-between gap-4 px-3.5 py-3">
                 <span className="text-xs text-[var(--text-secondary)]">{tr('شناسه', 'Record ID')}</span>
-                <code className="text-[11px] text-[var(--text-primary)]" dir="ltr">{item.recordId}</code>
+                <code className="text-[12px] text-[var(--text-primary)]" dir="ltr">{item.recordId}</code>
               </div>
               {item.meta && (
                 <div className="flex items-start justify-between gap-4 px-3.5 py-3">
@@ -92,7 +92,7 @@ export function UniversalContextInspector({
               <Search className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
               {tr('مرز اطلاعات این پیش‌نمایش', 'Preview data boundary')}
             </div>
-            <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">
               {tr(
                 'این پنل فقط فیلدهایی را نشان می‌دهد که موتور جست‌وجوی مجاز برای این کاربر برگردانده است. جزئیات مالی، اسناد مرتبط و تاریخچه فقط پس از ورود به ماژول مقصد و طبق سطح دسترسی همان کاربر قابل مشاهده‌اند.',
                 'This panel shows only fields returned by the permission-scoped search for this user. Financial details, linked documents and history are available only inside the destination workspace and subject to the same user permissions.'

@@ -57,7 +57,7 @@ export function PrototypeAiPanel({
                   <Sparkles className="w-4 h-4 text-[var(--brand-primary)]" />
                   <span>دستیار هوشمند (نمایشی)</span>
                 </h2>
-                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
                   آگاه از صفحه فعلی · هیچ API واقعی فراخوانی نمی‌شود
                 </p>
               </div>
@@ -72,7 +72,7 @@ export function PrototypeAiPanel({
             </div>
 
             {activeContext && (
-              <div className="px-5 py-2 bg-[var(--brand-primary-soft)]/50 border-b border-[var(--border-hairline)] text-[11px] text-[var(--brand-primary)]">
+              <div className="px-5 py-2 bg-[var(--brand-primary-soft)]/50 border-b border-[var(--border-hairline)] text-[12px] text-[var(--brand-primary)]">
                 زمینه فعال: {'id' in activeContext ? activeContext.id : activeContext.kind}
               </div>
             )}
@@ -94,7 +94,7 @@ export function PrototypeAiPanel({
                     </div>
                   )}
                   {msg.sources && msg.sources.length > 0 && (
-                    <div className="pt-2 border-t border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]">
+                    <div className="pt-2 border-t border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)]">
                       منابع: {msg.sources.join(' · ')}
                     </div>
                   )}
@@ -125,7 +125,7 @@ export function PrototypeAiPanel({
                     key={q}
                     type="button"
                     onClick={() => dispatch({ type: 'ASK_AI', prompt: q, activeContext })}
-                    className="min-h-[34px] px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-primary)] whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-muted)] cursor-pointer"
+                    className="min-h-[34px] px-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] whitespace-nowrap shrink-0 hover:bg-[var(--bg-surface-muted)] cursor-pointer"
                   >
                     {q}
                   </button>

@@ -188,8 +188,8 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     const island = screen.getByTestId('beris-island');
     const searchInput = screen.getByRole('combobox', { name: 'جست‌وجو یا پرسش از بریس' });
     const voice = screen.getByRole('button', { name: 'دستور صوتی' });
-    expect(header.contains(voice)).toBe(false);
-    expect(header.contains(searchInput)).toBe(false);
+    // On a desk the island is the capsule in the header: search and voice live there, once.
+    expect(header.contains(island)).toBe(true);
     expect(island.contains(voice)).toBe(true);
     expect(island.contains(searchInput)).toBe(true);
 
@@ -198,7 +198,8 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     expect(island.contains(screen.getByRole('option', { name: /اسکن فاکتور با دوربین/ }))).toBe(true);
     expect(island.contains(screen.getByRole('option', { name: /بارگذاری تصویر یا PDF/ }))).toBe(true);
     expect(island.contains(screen.getByRole('tab', { name: 'گفتگو با بریس' }))).toBe(true);
-    expect(header.querySelector('[role="tab"]')).toBeNull();
+    // Every tab in the header belongs to the island: the header has no tab strip of its own.
+    for (const tab of header.querySelectorAll('[role="tab"]')) expect(island.contains(tab)).toBe(true);
   });
 
   it('hides Quick Create button completely for restricted read-only users', () => {
@@ -470,7 +471,8 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     // One input, in the island; the top bar keeps the Simple/Pro toggle but no search and no create button.
     const islandInput = screen.getByRole('combobox', { name: 'جست‌وجو یا پرسش از بریس' }) as HTMLInputElement;
     expect(island.contains(islandInput)).toBe(true);
-    expect(header.contains(islandInput)).toBe(false);
+    expect(header.contains(island)).toBe(true);
+    expect(screen.getAllByRole('combobox', { name: 'جست‌وجو یا پرسش از بریس' })).toHaveLength(1);
     expect(header.contains(screen.getByRole('button', { name: 'تغییر به نمای ساده' }))).toBe(true);
     expect(header.querySelectorAll('[aria-label="ثبت سریع"]').length).toBe(0);
 

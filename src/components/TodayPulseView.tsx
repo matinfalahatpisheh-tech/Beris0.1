@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ChevronDown,
   Activity,
   AlertTriangle,
   ArrowLeft,
@@ -31,7 +32,7 @@ import {
   monthlyNetSalesRial,
   performThreeWayMatch,
 } from '../engine/accounting.ts';
-import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
+import { jalaliDateLabel, jalaliLongLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman } from '../engine/money.ts';
 import type { PodHandoffItem, RoleId } from '../engine/osContracts.ts';
 import { toPersianDigits } from '../engine/persian.ts';
@@ -56,6 +57,7 @@ import { OnboardingGuideCard } from './experience/OnboardingGuideCard.tsx';
 import { GlassCard, GlassSheet, InlineDecisionTwin } from './os/GlassPrimitives.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 import { AdaptiveMissionControl } from './home/AdaptiveMissionControl.tsx';
+import { CalmHome } from './home/CalmHome.tsx';
 
 export type QuickActionKind =
   | 'sale'
@@ -200,6 +202,23 @@ export function TodayPulseView({
   const [taskAssigneeId, setTaskAssigneeId] = useState(workspace.users[0]?.id ?? '');
   const [taskBusy, setTaskBusy] = useState(false);
   const { run, isBusy } = useAsyncAction();
+  // The calm home shows three cards; the detailed sections wait behind one disclosure and remember the choice.
+  const [detailsOpen, setDetailsOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem('beris.home.details') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleDetails = () =>
+    setDetailsOpen((open) => {
+      try {
+        window.localStorage.setItem('beris.home.details', open ? '0' : '1');
+      } catch {
+        /* private mode: the choice lasts for this visit only */
+      }
+      return !open;
+    });
 
   const isNewBusiness =
     workspace.invoices.length === 0 &&
@@ -375,7 +394,7 @@ export function TodayPulseView({
         <GlassCard as="section" className="girih-subtle-bg p-4 sm:p-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+              <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">
                 <span>{isEn ? formatDate(today) : jalaliDateLabel(today)}</span>
                 <span aria-hidden="true">·</span>
                 <span>
@@ -429,7 +448,7 @@ export function TodayPulseView({
         <section aria-label={t('عملیات سریع', 'Quick actions')} className="space-y-2.5">
           <div className="flex items-center justify-between gap-2 px-1">
             <h2 className="text-sm font-bold">{t('عملیات سریع', 'Quick actions')}</h2>
-            <span className="text-[10px] text-[var(--text-secondary)]">
+            <span className="text-[12px] text-[var(--text-secondary)]">
               {t('ویژه نقش شما', 'For your role')}
             </span>
           </div>
@@ -471,7 +490,7 @@ export function TodayPulseView({
         <GlassCard as="section" className="space-y-2.5" aria-label={t('کارهای مستقیم شما', 'Your assigned work')}>
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-bold">{myWorkTitle ?? t('کارهای من', 'My work')}</h2>
-            <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+            <span className="text-[12px] text-[var(--text-secondary)] tabular-nums">
               {isEn ? personalTodayItems.length : toPersianDigits(personalTodayItems.length)}
             </span>
           </div>
@@ -494,9 +513,9 @@ export function TodayPulseView({
                 >
                   <span className="min-w-0">
                     <span className="block text-xs font-semibold truncate">{item.titleFa}</span>
-                    <span className="block text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{item.metaFa}</span>
+                    <span className="block text-[12px] text-[var(--text-secondary)] truncate mt-0.5">{item.metaFa}</span>
                   </span>
-                  <span className="shrink-0 text-[11px] font-semibold text-[var(--brand-primary)]">
+                  <span className="shrink-0 text-[12px] font-semibold text-[var(--brand-primary)]">
                     {t('بازکردن', 'Open')}
                   </span>
                 </button>
@@ -530,11 +549,11 @@ export function TodayPulseView({
                 >
                   <span className="min-w-0">
                     <span className="block text-xs font-semibold">{isEn ? alert.titleEn : alert.titleFa}</span>
-                    <span className="block mt-0.5 text-[11px] text-[var(--text-secondary)] line-clamp-2">
+                    <span className="block mt-0.5 text-[12px] text-[var(--text-secondary)] line-clamp-2">
                       {isEn ? alert.reasonEn : alert.reasonFa}
                     </span>
                   </span>
-                  <span className="shrink-0 text-[10px] font-semibold text-[var(--brand-primary)]">
+                  <span className="shrink-0 text-[12px] font-semibold text-[var(--brand-primary)]">
                     {t('بررسی', 'Review')}
                   </span>
                 </button>
@@ -546,9 +565,32 @@ export function TodayPulseView({
     );
   }
 
+  // A business with nothing posted yet keeps its setup guide in view; everyone else starts calm.
+  const calm = fullView;
+  const showDetails = !calm || detailsOpen || isNewBusiness;
+
   return (
     <div className="space-y-5">
       {/* Pulse Hero */}
+      {calm ? (
+        <CalmHome
+          greeting={isEn ? `Welcome back, ${userName}` : `${getPersianGreeting()}، ${userName}`}
+          dateLabel={isEn ? formatDate(today) : jalaliLongLabel(today)}
+          roleLabel={activeWorkspaceDef ? (isEn ? activeWorkspaceDef.labelEn : activeWorkspaceDef.labelFa) : roleTitle}
+          asOfIso={today}
+          isEn={isEn}
+          priorities={bundle.priorities}
+          kpis={bundle.kpis}
+          insights={bundle.insights}
+          activities={bundle.activities}
+          invoices={workspace.invoices}
+          onOpenTarget={onOpenPillar}
+          onOpenAllAttention={() => onOpenPillar('workflow', 'approvals')}
+          onScan={onOpenQuickScan}
+          onInspectKpi={(kpi) => setInspector({ kind: 'kpi', kpi })}
+          onInspectInsight={(insight) => setInspector({ kind: 'insight', insight })}
+        />
+      ) : (
       <GlassCard as="section" className="p-6 sm:p-7">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-1.5 min-w-0">
@@ -627,7 +669,16 @@ export function TodayPulseView({
           </div>
         </div>
       </GlassCard>
+      )}
 
+      {calm && (
+        <button type="button" className="calm-details-toggle" aria-expanded={showDetails} aria-controls="home-details" onClick={toggleDetails}>
+          <span>{showDetails ? t('نمایش کمتر', 'Show less') : t('نمایش جزئیات بیشتر', 'Show more detail')}</span>
+          <ChevronDown className="w-4 h-4" aria-hidden="true" />
+        </button>
+      )}
+      {showDetails && (
+      <div id="home-details" className="space-y-5">
       <AdaptiveMissionControl
         priorities={bundle.priorities}
         alerts={bundle.alerts}
@@ -644,7 +695,7 @@ export function TodayPulseView({
           <h2 className="text-xs font-semibold text-[var(--text-secondary)]">
             {t('نبض کسب‌وکار', 'Business Pulse')}
           </h2>
-          <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+          <span className="text-[12px] text-[var(--text-secondary)] tabular-nums">
             {t('برای مشاهده فرمول و منبع روی هر شاخص کلیک کنید', 'Select any metric for formula & source trace')}
           </span>
         </div>
@@ -700,7 +751,7 @@ export function TodayPulseView({
                 <div className={`font-bold tabular-nums leading-tight ${valueTone}`}>
                   {displayValue}
                 </div>
-                <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5 tabular-nums">
+                <div className="text-[12px] text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5 tabular-nums">
                   <span>{isEn ? kpi.periodLabelEn : kpi.periodLabelFa}</span>
                   {kpi.comparison && (
                     <>
@@ -762,9 +813,9 @@ export function TodayPulseView({
               >
                 <span className="min-w-0">
                   <span className="block text-xs font-semibold truncate">{item.titleFa}</span>
-                  <span className="block text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{item.metaFa}</span>
+                  <span className="block text-[12px] text-[var(--text-secondary)] truncate mt-0.5">{item.metaFa}</span>
                 </span>
-                <span className="text-[11px] text-[var(--brand-primary)] shrink-0">{t('بازکردن', 'Open')}</span>
+                <span className="text-[12px] text-[var(--brand-primary)] shrink-0">{t('بازکردن', 'Open')}</span>
               </button>
             ))}
           </div>
@@ -822,7 +873,7 @@ export function TodayPulseView({
                   <div className="text-xs font-semibold text-[var(--text-primary)]">
                     {isEn ? alert.titleEn : alert.titleFa}
                   </div>
-                  <div className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                  <div className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
                     {isEn ? alert.reasonEn : alert.reasonFa}
                   </div>
                 </div>
@@ -986,7 +1037,7 @@ export function TodayPulseView({
                       {isEn ? act.reasonEn : act.reasonFa}
                     </div>
                     {!isSimple && (
-                      <div className="text-[11px] text-[var(--text-secondary)] mt-1 flex flex-wrap items-center gap-1.5 tabular-nums">
+                      <div className="text-[12px] text-[var(--text-secondary)] mt-1 flex flex-wrap items-center gap-1.5 tabular-nums">
                         <span className={`font-medium ${severityTextClass(act.severity)}`}>
                           {severityLabel(act.severity)}
                         </span>
@@ -1023,7 +1074,7 @@ export function TodayPulseView({
             <h2 className="text-base font-bold">
               {t('استدلال دوگانه تصمیم کلیدی', 'Key Decision Reasoning')}
             </h2>
-            <span className="text-[11px] text-[var(--text-secondary)]">
+            <span className="text-[12px] text-[var(--text-secondary)]">
               {t('پیش از تأیید نهایی', 'Before posting')}
             </span>
           </div>
@@ -1122,7 +1173,7 @@ export function TodayPulseView({
                 <Bot className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
                 <span>{t('هوشمندی بریس', 'Beris Intelligence')}</span>
               </h2>
-              <span className="text-[11px] text-[var(--text-secondary)]">
+              <span className="text-[12px] text-[var(--text-secondary)]">
                 {t('تفکیک مشاهده واقعی و پیشنهاد', 'Facts vs suggestions')}
               </span>
             </div>
@@ -1139,7 +1190,7 @@ export function TodayPulseView({
                     </span>
                     {ins.suggestedActionFa}
                   </p>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)]">
                     <span>{isEn ? ins.confidenceNoteEn : ins.confidenceNoteFa}</span>
                     <button
                       type="button"
@@ -1162,7 +1213,7 @@ export function TodayPulseView({
                   <Activity className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
                   <span>{t('رویدادهای اخیر کسب‌وکار', 'Business Activity')}</span>
                 </h2>
-                <span className="text-[11px] text-[var(--text-secondary)]">
+                <span className="text-[12px] text-[var(--text-secondary)]">
                   {t('منبع: لاگ ممیزی', 'Audit Log')}
                 </span>
               </div>
@@ -1179,7 +1230,7 @@ export function TodayPulseView({
                         {ev.titleFa}
                       </div>
                       <div className="text-[var(--text-secondary)] truncate">{ev.summary}</div>
-                      <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5 tabular-nums">
+                      <div className="text-[12px] text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5 tabular-nums">
                         <span>{ev.actorName}</span>
                         <span aria-hidden="true">·</span>
                         <span>{ev.actorType === 'ai' ? t('هوش مصنوعی', 'AI') : t('کاربر', 'Human')}</span>
@@ -1316,7 +1367,7 @@ export function TodayPulseView({
                   <div key={pol.userId} className="py-2.5 flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="font-semibold truncate">{pol.fullName}</div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">
+                      <div className="text-[12px] text-[var(--text-secondary)]">
                         {toPersianDigits(pol.shift.startTime)}–{toPersianDigits(pol.shift.endTime)} · سقف{' '}
                         {formatToman(pol.approvalLimitRial)}
                       </div>
@@ -1425,6 +1476,9 @@ export function TodayPulseView({
             ))}
           </div>
         </GlassCard>
+      )}
+
+      </div>
       )}
 
       {/* Contextual Side Panel for KPIs, Priorities, Alerts, and Insights */}

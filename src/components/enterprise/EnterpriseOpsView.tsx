@@ -790,7 +790,7 @@ export function EnterpriseOpsView({
                       <div>
                         <span className="font-bold">{pr.number}</span>
                         <span className="text-[var(--text-secondary)]"> · {pr.requestedByName} · {formatToman(pr.estimatedTotalRial)}</span>
-                        <div className="text-[11px] text-[var(--text-secondary)]">{pr.status}</div>
+                        <div className="text-[12px] text-[var(--text-secondary)]">{pr.status}</div>
                       </div>
                       {procurement.permissions.canApprove && pr.status === 'pending_approval' && (
                         <button
@@ -824,7 +824,7 @@ export function EnterpriseOpsView({
                       <div className="min-w-0">
                         <span className="font-bold">{po.number}</span>
                         <span className="text-[var(--text-secondary)]"> · {po.supplierName} · {formatToman(po.totalAmountRial)}</span>
-                        <div className="text-[11px] text-[var(--text-secondary)]">
+                        <div className="text-[12px] text-[var(--text-secondary)]">
                           {po.status} · {t('بدون افزایش موجودی قبل از GRN', 'No stock impact until GRN')}
                         </div>
                       </div>
@@ -832,7 +832,7 @@ export function EnterpriseOpsView({
                         <button
                           type="button"
                           onClick={() => openGoodsReceipt(po)}
-                          className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <PackageCheck className="w-3.5 h-3.5" />
                           {t('ثبت رسید', 'Receive')}
@@ -855,12 +855,12 @@ export function EnterpriseOpsView({
                 <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-2.5">
                   <div>
                     <div className="text-xs font-semibold">{t('کنترل سه‌طرفه سفارش، رسید و فاکتور', 'PO · GRN · Supplier invoice control')}</div>
-                    <p className="text-[10px] mt-1 text-[var(--text-secondary)]">
+                    <p className="text-[12px] mt-1 text-[var(--text-secondary)]">
                       {t('فقط اسناد یک تأمین‌کننده قابل انتخاب هستند. تلورانس پیش‌فرض اختلاف قیمت ۱٪ است.', 'Only documents from the same supplier can be selected. Default price tolerance is 1%.')}
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <label className="space-y-1 text-[10px] text-[var(--text-secondary)]">
+                    <label className="space-y-1 text-[12px] text-[var(--text-secondary)]">
                       <span>{t('سفارش خرید (PO)', 'Purchase order (PO)')}</span>
                       <select
                         aria-label="سفارش خرید برای تطبیق"
@@ -879,7 +879,7 @@ export function EnterpriseOpsView({
                         ))}
                       </select>
                     </label>
-                    <label className="space-y-1 text-[10px] text-[var(--text-secondary)]">
+                    <label className="space-y-1 text-[12px] text-[var(--text-secondary)]">
                       <span>{t('رسید کالا (GRN)', 'Goods receipt (GRN)')}</span>
                       <select
                         aria-label="رسید کالا برای تطبیق"
@@ -894,7 +894,7 @@ export function EnterpriseOpsView({
                         ))}
                       </select>
                     </label>
-                    <label className="space-y-1 text-[10px] text-[var(--text-secondary)]">
+                    <label className="space-y-1 text-[12px] text-[var(--text-secondary)]">
                       <span>{t('فاکتور تأمین‌کننده', 'Supplier invoice')}</span>
                       <select
                         aria-label="فاکتور تأمین‌کننده برای تطبیق"
@@ -914,17 +914,17 @@ export function EnterpriseOpsView({
                     </label>
                   </div>
                   {selectedMatchOrder && availableMatchInvoices.length === 0 && (
-                    <p className="text-[10px] text-[var(--text-secondary)]">
+                    <p className="text-[12px] text-[var(--text-secondary)]">
                       {t('برای این تأمین‌کننده هنوز فاکتور خرید قابل تطبیقی در فضای کاری وجود ندارد.', 'No eligible supplier invoice is available for this supplier.')}
                     </p>
                   )}
                   {selectedMatchOrder && availableMatchGrns.length === 0 && (
-                    <p className="text-[10px] text-[var(--text-secondary)]">
+                    <p className="text-[12px] text-[var(--text-secondary)]">
                       {t('رسیدِ قابل تطبیقی برای این سفارش وجود ندارد؛ رسیدهای دارای کنترل کیفیت باز تا تعیین تکلیف قابل انتخاب نیستند.', 'No eligible receipt is available. Receipts with pending quality checks cannot be selected.')}
                     </p>
                   )}
                   <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                    <span className="text-[10px] text-[var(--text-secondary)]">
+                    <span className="text-[12px] text-[var(--text-secondary)]">
                       {t('مقایسه خودکار تعداد فیزیکی دریافت، تعداد فاکتور و قیمت واحد با تلورانس ۱٪', 'Compares physical received quantity, invoiced quantity and unit prices with 1% tolerance')}
                     </span>
                     <button
@@ -938,7 +938,7 @@ export function EnterpriseOpsView({
                     </button>
                   </div>
                   {matchError && (
-                    <p role="alert" className="rounded-lg border border-[var(--status-danger)]/35 bg-[var(--status-danger)]/10 p-2.5 text-[11px] text-[var(--status-danger)]">
+                    <p role="alert" className="rounded-lg border border-[var(--status-danger)]/35 bg-[var(--status-danger)]/10 p-2.5 text-[12px] text-[var(--status-danger)]">
                       {matchError}
                     </p>
                   )}
@@ -1081,7 +1081,7 @@ export function EnterpriseOpsView({
                         )}
                       </div>
                       {m.discrepancies.slice(0, 4).map((item, index) => (
-                        <p key={index} className="ps-2 border-s-2 border-[var(--status-danger)]/50 text-[10px] leading-relaxed text-[var(--status-danger)]">
+                        <p key={index} className="ps-2 border-s-2 border-[var(--status-danger)]/50 text-[12px] leading-relaxed text-[var(--status-danger)]">
                           {item.detailFa}
                         </p>
                       ))}
@@ -1186,7 +1186,7 @@ export function EnterpriseOpsView({
                         {' · '}{t('کل:', 'Total:')} {formatToman(p.totalAmountRial)}
                         {' · '}{t('آزاد:', 'Unalloc:')} {formatToman(p.unallocatedAmountRial)}
                       </span>
-                      <div className="text-[11px] text-[var(--text-secondary)]">{p.status} · {p.dateIso}</div>
+                      <div className="text-[12px] text-[var(--text-secondary)]">{p.status} · {p.dateIso}</div>
                     </div>
                     {settlements.canReverse && p.status === 'posted' && (
                       <ConfirmAction
@@ -1541,7 +1541,7 @@ export function EnterpriseOpsView({
                 <section key={line.productId} className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <strong className="text-xs">{line.productName}</strong>
-                    <span className="text-[10px] text-[var(--text-secondary)]">
+                    <span className="text-[12px] text-[var(--text-secondary)]">
                       {t('سفارش:', 'Ordered:')} {fmtNum(line.qty)} · {t('قبلاً دریافت:', 'Received:')} {fmtNum(receivedBefore)} · {t('مانده:', 'Remaining:')} {fmtNum(remainingQty)}
                     </span>
                   </div>
@@ -1553,7 +1553,7 @@ export function EnterpriseOpsView({
                       ['unitCostRial', t('بهای واحد (ریال)', 'Unit cost (Rial)')],
                     ] as const).map(([key, label]) => (
                       <label key={key} className="block space-y-1">
-                        <span className="text-[10px] text-[var(--text-secondary)]">{label}</span>
+                        <span className="text-[12px] text-[var(--text-secondary)]">{label}</span>
                         <input
                           type="number"
                           min={0}
@@ -1578,7 +1578,7 @@ export function EnterpriseOpsView({
                         ] as const
                       ).map(([key, label, type]) => (
                         <label key={key} className="block space-y-1 sm:col-span-2">
-                          <span className="text-[10px] text-[var(--text-secondary)]">{label}</span>
+                          <span className="text-[12px] text-[var(--text-secondary)]">{label}</span>
                           <input
                             type={type}
                             value={values[key] ?? ''}
@@ -1596,7 +1596,7 @@ export function EnterpriseOpsView({
               );
             })}
 
-            <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">
               {t(
                 'ثبت رسید اتمیک است. اگر یکی از مقادیر از مانده سفارش بیشتر باشد یا تأمین‌کننده/انبار با سفارش یکی نباشد، هیچ بخشی ثبت نمی‌شود. اقلام قرنطینه تا تأیید کنترل کیفیت قابل فروش نیستند.',
                 'Receipt posting is atomic. If any line exceeds the remaining order quantity or the supplier/warehouse does not match the PO, nothing is posted. Quarantined units remain unavailable until quality approval.'

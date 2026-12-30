@@ -153,7 +153,7 @@ export function WorkCenterDetailPanel({
 
           {/* Transparent priority & SLA explanation */}
           <section className="space-y-2 pb-4 border-b border-[var(--border-hairline)]">
-            <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+            <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
               {t('دلیل اولویت و وضعیت SLA', 'Priority Rationale & SLA')}
             </div>
             <p className="text-[var(--text-primary)] leading-relaxed">{item.priorityReasonFa}</p>
@@ -171,7 +171,7 @@ export function WorkCenterDetailPanel({
                 {t('مسئول فعلی', 'Owner')}: {item.currentOwnerName}
               </span>
             </div>
-            <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+            <div className="text-[12px] text-[var(--text-secondary)] tabular-nums">
               {t('ثبت', 'Created')}: {jalaliDateLabel(item.createdAtIso.slice(0, 10))}
               {item.dueDateIso ? ` · ${t('موعد', 'Due')}: ${jalaliDateLabel(item.dueDateIso.slice(0, 10))}` : ''}
             </div>
@@ -181,7 +181,7 @@ export function WorkCenterDetailPanel({
           {item.kind === 'task' && item.task && (
             <div className="space-y-4">
               <section className="space-y-1.5">
-                <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
                   {t('شرح وظیفه', 'Task Description')}
                 </div>
                 <p className="text-[var(--text-primary)] leading-relaxed whitespace-pre-wrap">
@@ -200,11 +200,11 @@ export function WorkCenterDetailPanel({
               </section>
 
               <section className="space-y-2.5 pt-3 border-t border-[var(--border-hairline)]">
-                <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
                   {t('اقدام‌های مجاز', 'Allowed Actions')}
                 </div>
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--text-secondary)]">
+                  <span className="text-[12px] text-[var(--text-secondary)]">
                     {t('یادداشت / دلیل (برای لغو یا ثبت مانع الزامی است)', 'Note / Reason (required for cancel or block)')}
                   </span>
                   <textarea
@@ -253,7 +253,7 @@ export function WorkCenterDetailPanel({
 
               {item.task.history.length > 0 && (
                 <section className="space-y-2 pt-3 border-t border-[var(--border-hairline)]">
-                  <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                  <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
                     {t('تاریخچه وظیفه', 'Task History')}
                   </div>
                   <div className="divide-y divide-[var(--border-hairline)]">
@@ -263,7 +263,7 @@ export function WorkCenterDetailPanel({
                           {h.action} · {h.actorName}
                         </div>
                         {h.reason && <div className="text-[var(--text-secondary)]">{h.reason}</div>}
-                        <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                        <div className="text-[12px] text-[var(--text-secondary)] tabular-nums">
                           {jalaliDateLabel(h.atIso.slice(0, 10))}
                         </div>
                       </div>
@@ -278,17 +278,17 @@ export function WorkCenterDetailPanel({
           {item.kind === 'approval' && item.approval && (
             <div className="space-y-4">
               <section className="space-y-2">
-                <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
                   {t('خلاصه درخواست و اثر عملیاتی', 'Request & Impact Summary')}
                 </div>
                 <div className="grid grid-cols-2 gap-3 text-xs tabular-nums">
                   <div>
-                    <div className="text-[11px] text-[var(--text-secondary)]">{t('درخواست‌کننده', 'Requester')}</div>
+                    <div className="text-[12px] text-[var(--text-secondary)]">{t('درخواست‌کننده', 'Requester')}</div>
                     <div className="font-semibold text-[var(--text-primary)] mt-0.5">{item.approval.requesterName}</div>
                   </div>
                   {typeof item.approval.amountRial === 'number' && (
                     <div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">{t('مبلغ / اثر مالی', 'Amount / Impact')}</div>
+                      <div className="text-[12px] text-[var(--text-secondary)]">{t('مبلغ / اثر مالی', 'Amount / Impact')}</div>
                       <div className="font-semibold text-[var(--text-primary)] mt-0.5">
                         {formatToman(item.approval.amountRial)}
                       </div>
@@ -302,7 +302,7 @@ export function WorkCenterDetailPanel({
               </section>
 
               <section className="space-y-2 pt-3 border-t border-[var(--border-hairline)]">
-                <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
                   {t('انطباق با سیاست و پیامد تصمیم', 'Policy Check & Outcomes')}
                 </div>
                 <div
@@ -329,7 +329,7 @@ export function WorkCenterDetailPanel({
 
               <section className="space-y-2.5 pt-3 border-t border-[var(--border-hairline)]">
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--text-secondary)]">
+                  <span className="text-[12px] text-[var(--text-secondary)]">
                     {t('دلیل رد یا درخواست اصلاح (الزامی برای رد/اصلاح)', 'Reason for reject or changes (required)')}
                   </span>
                   <textarea
@@ -403,7 +403,7 @@ export function WorkCenterDetailPanel({
                 </div>
 
                 {!item.approval.canApprove && item.approval.blockedReasonFa && (
-                  <div className="flex items-start gap-2 text-[11px] text-[var(--status-warning)] pt-1">
+                  <div className="flex items-start gap-2 text-[12px] text-[var(--status-warning)] pt-1">
                     <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{item.approval.blockedReasonFa}</span>
                   </div>
@@ -416,7 +416,7 @@ export function WorkCenterDetailPanel({
           {item.kind === 'handoff' && item.handoff && (
             <div className="space-y-4">
               <section className="space-y-1.5">
-                <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
                   {t('اطلاعات تحویل کار', 'Handoff Context')}
                 </div>
                 <div className="text-[var(--text-primary)] font-medium">
@@ -536,7 +536,7 @@ export function WorkCenterDetailPanel({
 
               {item.handoff.history.length > 0 && (
                 <section className="space-y-2 pt-3 border-t border-[var(--border-hairline)]">
-                  <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                  <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
                     {t('تاریخچه انتقال', 'Handoff Trail')}
                   </div>
                   <div className="divide-y divide-[var(--border-hairline)]">
@@ -546,7 +546,7 @@ export function WorkCenterDetailPanel({
                           {h.action} · {h.actorName}
                         </div>
                         {h.reason && <div className="text-[var(--text-secondary)]">{h.reason}</div>}
-                        <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                        <div className="text-[12px] text-[var(--text-secondary)] tabular-nums">
                           {jalaliDateLabel(h.atIso.slice(0, 10))}
                         </div>
                       </div>
@@ -561,7 +561,7 @@ export function WorkCenterDetailPanel({
           {item.kind === 'ai_mission' && item.mission && (
             <div className="space-y-4">
               <section className="space-y-1.5">
-                <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
                   {t('هدف مأموریت و موتور اجرا', 'Mission Goal & Runtime')}
                 </div>
                 <p className="text-[var(--text-primary)] leading-relaxed">{item.mission.goal}</p>
@@ -579,7 +579,7 @@ export function WorkCenterDetailPanel({
               )}
 
               <section className="space-y-1.5 pt-3 border-t border-[var(--border-hairline)]">
-                <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                <div className="text-[12px] font-semibold text-[var(--text-secondary)]">
                   {t('مراحل اجراشده', 'Executed Steps')}
                 </div>
                 <div className="divide-y divide-[var(--border-hairline)]">
@@ -638,7 +638,7 @@ export function WorkCenterDetailPanel({
           {item.kind === 'notification' && item.notification && (
             <div className="space-y-3">
               <p className="text-[var(--text-primary)] leading-relaxed">{item.notification.body}</p>
-              <div className="text-[11px] text-[var(--text-secondary)]">
+              <div className="text-[12px] text-[var(--text-secondary)]">
                 {t(
                   'این مورد فقط اطلاع‌رسانی است و به‌صورت خودکار وظیفه یا تأیید محسوب نمی‌شود.',
                   'This is informational only and is never automatically treated as a task or approval.'

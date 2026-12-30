@@ -294,7 +294,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
             <GlassCard className="p-4 space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-[10px] text-[var(--text-secondary)]">{t('تحلیل انجام شد', 'Analysis complete')}</p>
+                  <p className="text-[12px] text-[var(--text-secondary)]">{t('تحلیل انجام شد', 'Analysis complete')}</p>
                   <h3 className="font-bold text-base mt-1 truncate">{result.sourceName}</h3>
                   <p className="text-xs text-[var(--text-secondary)] mt-1 leading-6">{interpretation?.summaryFa}</p>
                 </div>
@@ -308,7 +308,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                   [t('فرمول‌های ناسازگار', 'Unsupported'), evidence?.unsupportedFormulaCount ?? 0],
                 ].map(([label, value]) => (
                   <div key={String(label)} className="rounded-xl bg-[var(--bg-canvas)] p-3">
-                    <p className="text-[10px] text-[var(--text-secondary)]">{label}</p>
+                    <p className="text-[12px] text-[var(--text-secondary)]">{label}</p>
                     <p className="text-lg font-bold tabular-nums mt-1">{formatCount(Number(value))}</p>
                   </div>
                 ))}
@@ -316,11 +316,11 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
               {interpretation?.businessDomains?.length ? (
                 <div className="flex flex-wrap gap-1.5">
                   {interpretation.businessDomains.map((domain) => (
-                    <span key={domain} className="px-2.5 py-1 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[10px] font-semibold">{domain}</span>
+                    <span key={domain} className="px-2.5 py-1 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[12px] font-semibold">{domain}</span>
                   ))}
                 </div>
               ) : null}
-              <p className="text-[10px] text-[var(--text-secondary)]">{result.providerName} · {t('هیچ ردیفی وارد بریس نشده است.', 'No rows were imported.')}</p>
+              <p className="text-[12px] text-[var(--text-secondary)]">{result.providerName} · {t('هیچ ردیفی وارد بریس نشده است.', 'No rows were imported.')}</p>
             </GlassCard>
 
             {interpretation?.workflows?.length ? (
@@ -331,10 +331,10 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                     <div key={workflow.name + index} className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-xs font-bold">{workflow.name}</p>
-                        <span className="text-[10px] text-[var(--text-secondary)]">{formatCount(Math.round(workflow.confidence * 100))}٪</span>
+                        <span className="text-[12px] text-[var(--text-secondary)]">{formatCount(Math.round(workflow.confidence * 100))}٪</span>
                       </div>
                       <p className="text-xs text-[var(--text-secondary)] leading-5">{workflow.description}</p>
-                      <p className="text-[10px] text-[var(--text-tertiary)]">{workflow.sourceSheets.join(' · ')}</p>
+                      <p className="text-[12px] text-[var(--text-tertiary)]">{workflow.sourceSheets.join(' · ')}</p>
                     </div>
                   ))}
                 </div>
@@ -354,7 +354,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                       </div>
                       <div className="text-end shrink-0">
                         <p className="text-xs font-bold tabular-nums">{formatCount(sheet.estimatedDataRows)}</p>
-                        <p className="text-[9px] text-[var(--text-secondary)]">{t('ردیف داده', 'data rows')}</p>
+                        <p className="text-[12px] text-[var(--text-secondary)]">{t('ردیف داده', 'data rows')}</p>
                       </div>
                     </div>
                     {meaning?.rowMeaning && <p className="text-xs leading-5 text-[var(--text-secondary)]">{meaning.rowMeaning}</p>}
@@ -370,31 +370,31 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                                   {t('ناحیه', 'Region')} {region.startColumn}:{region.endColumn}
                                   {regionMeaning?.businessRole ? ' · ' + regionMeaning.businessRole : ''}
                                 </p>
-                                <span className="text-[10px] text-[var(--text-secondary)] tabular-nums">
+                                <span className="text-[12px] text-[var(--text-secondary)] tabular-nums">
                                   {formatCount(region.estimatedDataRows)} {t('ردیف', 'rows')}
                                 </span>
                               </div>
-                              {regionMeaning?.rowMeaning && <p className="text-[11px] leading-5 text-[var(--text-secondary)]">{regionMeaning.rowMeaning}</p>}
-                              {regionMeaning?.description && <p className="text-[11px] leading-5">{regionMeaning.description}</p>}
+                              {regionMeaning?.rowMeaning && <p className="text-[12px] leading-5 text-[var(--text-secondary)]">{regionMeaning.rowMeaning}</p>}
+                              {regionMeaning?.description && <p className="text-[12px] leading-5">{regionMeaning.description}</p>}
                               {regionMeaning?.columns?.length ? (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                                   {regionMeaning.columns.slice(0, 12).map((column) => (
                                     <div key={column.column} className="rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2">
-                                      <p className="text-[10px] font-bold">{column.column} · {column.canonicalField}</p>
-                                      <p className="text-[10px] text-[var(--text-secondary)] mt-0.5">{column.explanation}</p>
+                                      <p className="text-[12px] font-bold">{column.column} · {column.canonicalField}</p>
+                                      <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{column.explanation}</p>
                                     </div>
                                   ))}
                                 </div>
                               ) : (
-                                <p className="text-[10px] text-[var(--text-secondary)]">{t('برای این ناحیه نگاشت مطمئنی پیدا نشد.', 'No reliable mapping was found for this region.')}</p>
+                                <p className="text-[12px] text-[var(--text-secondary)]">{t('برای این ناحیه نگاشت مطمئنی پیدا نشد.', 'No reliable mapping was found for this region.')}</p>
                               )}
                               {region.sampleRows.slice(0, 1).map((row) => (
-                                <p key={row.rowNumber} className="text-[9px] leading-5 text-[var(--text-tertiary)]">
+                                <p key={row.rowNumber} className="text-[12px] leading-5 text-[var(--text-tertiary)]">
                                   {t('نمونه ماسک‌شده', 'Masked sample')} · {row.values.slice(0, 5).map((cell) => cell.column + ': ' + cell.value).join(' · ')}
                                 </p>
                               ))}
                               {region.warnings.map((warning, index) => (
-                                <p key={index} className="text-[10px] text-[var(--status-warning)]">{warning}</p>
+                                <p key={index} className="text-[12px] text-[var(--status-warning)]">{warning}</p>
                               ))}
                             </div>
                           );
@@ -404,21 +404,21 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                         {meaning.columns.slice(0, 12).map((column) => (
                           <div key={column.column} className="rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2">
-                            <p className="text-[10px] font-bold">{column.column} · {column.canonicalField}</p>
-                            <p className="text-[10px] text-[var(--text-secondary)] mt-0.5">{column.explanation}</p>
+                            <p className="text-[12px] font-bold">{column.column} · {column.canonicalField}</p>
+                            <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{column.explanation}</p>
                           </div>
                         ))}
                       </div>
                     ) : (
-                      <p className="text-[10px] text-[var(--text-secondary)]">{t('نگاشت معنایی قابل اتکایی برای این شیت تشخیص داده نشد.', 'No reliable semantic mapping was detected for this sheet.')}</p>
+                      <p className="text-[12px] text-[var(--text-secondary)]">{t('نگاشت معنایی قابل اتکایی برای این شیت تشخیص داده نشد.', 'No reliable semantic mapping was detected for this sheet.')}</p>
                     )}
                     {sheet.formulaCount > 0 && (
-                      <p className="text-[10px] text-[var(--text-secondary)]">
+                      <p className="text-[12px] text-[var(--text-secondary)]">
                         {t('فرمول', 'Formulas')}: {formatCount(sheet.formulaCount)}
                         {sheet.unsupportedFormulaCount > 0 ? ' · ' + t('نیازمند بازسازی', 'requires rebuilding') + ': ' + formatCount(sheet.unsupportedFormulaCount) : ''}
                       </p>
                     )}
-                    {meaning?.relationships?.length ? <p className="text-[10px] text-[var(--text-secondary)]">{t('ارتباط‌ها', 'Relationships')}: {meaning.relationships.join(' · ')}</p> : null}
+                    {meaning?.relationships?.length ? <p className="text-[12px] text-[var(--text-secondary)]">{t('ارتباط‌ها', 'Relationships')}: {meaning.relationships.join(' · ')}</p> : null}
                   </GlassCard>
                 );
               })}
@@ -433,8 +433,8 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                 {interpretation.dataRisks.map((risk, index) => (
                   <div key={risk.sheetName + risk.issue + index} className="border-b border-[var(--border-hairline)] last:border-0 pb-2 last:pb-0 space-y-1">
                     <p className="text-xs font-bold">{risk.sheetName ? risk.sheetName + ' · ' : ''}{risk.issue}</p>
-                    <p className="text-[11px] text-[var(--text-secondary)]">{risk.evidence}</p>
-                    <p className="text-[11px] text-[var(--brand-primary)]">{risk.recommendedCheck}</p>
+                    <p className="text-[12px] text-[var(--text-secondary)]">{risk.evidence}</p>
+                    <p className="text-[12px] text-[var(--brand-primary)]">{risk.recommendedCheck}</p>
                   </div>
                 ))}
               </GlassCard>
@@ -453,7 +453,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
               <GlassCard className="p-4 space-y-2">
                 <h3 className="text-xs font-bold text-[var(--status-warning)]">{t('هشدارهای تحلیل', 'Analysis warnings')}</h3>
                 {interpretation.warnings.slice(0, 20).map((warning, index) => (
-                  <p key={index} className="text-[10px] text-[var(--text-secondary)] leading-5">• {warning}</p>
+                  <p key={index} className="text-[12px] text-[var(--text-secondary)] leading-5">• {warning}</p>
                 ))}
               </GlassCard>
             ) : null}

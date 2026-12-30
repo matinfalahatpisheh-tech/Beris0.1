@@ -346,7 +346,7 @@ export function AiCommandCenterPanel({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <span className={`px-3 py-1 rounded-full text-[11px] font-semibold ${stateMeta.colorClass}`}>
+            <span className={`px-3 py-1 rounded-full text-[12px] font-semibold ${stateMeta.colorClass}`}>
               {stateMeta.label}
             </span>
             <div className="flex items-center p-1 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
@@ -422,7 +422,7 @@ export function AiCommandCenterPanel({
                   جستجوی سریع کسب‌وکار
                 </button>
               </div>
-              <span className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1">
+              <span className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1">
                 <Lock className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
                 {mode === 'search'
                   ? 'حالت فقط‌خواندنی (سطح ۰) — بدون تغییر داده'
@@ -501,7 +501,7 @@ export function AiCommandCenterPanel({
                   <span>{execFeedback.message}</span>
                 </div>
                 {execFeedback.verificationNote && (
-                  <p className="text-[11px] text-[var(--text-secondary)]">{execFeedback.verificationNote}</p>
+                  <p className="text-[12px] text-[var(--text-secondary)]">{execFeedback.verificationNote}</p>
                 )}
                 {execFeedback.type === 'success' && execFeedback.createdType && (
                   <button
@@ -534,7 +534,7 @@ export function AiCommandCenterPanel({
                           ? 'درخواست متوقف شد'
                           : 'نتیجه تحلیل و برنامه‌ریزی'}
                     </span>
-                    <span className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                    <span className="text-[12px] text-[var(--text-secondary)] tabular-nums">
                       {result.providerMode === 'online' ? 'آنلاین' : 'محلی قطعی'} · {toPersianDigits(result.latencyMs)} ms
                     </span>
                   </div>
@@ -542,7 +542,7 @@ export function AiCommandCenterPanel({
                   {result.warnings.length > 0 && (
                     <div className="space-y-1 pt-1">
                       {result.warnings.map((w) => (
-                        <p key={w} className="text-[11px] text-[var(--status-warning)] flex items-center gap-1.5">
+                        <p key={w} className="text-[12px] text-[var(--status-warning)] flex items-center gap-1.5">
                           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                           <span>{w}</span>
                         </p>
@@ -556,7 +556,7 @@ export function AiCommandCenterPanel({
                   <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3">
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-bold">{result.readResult.titleFa}</h3>
-                      <span className="text-[11px] text-[var(--status-success)] flex items-center gap-1">
+                      <span className="text-[12px] text-[var(--status-success)] flex items-center gap-1">
                         <ShieldCheck className="w-3.5 h-3.5" />
                         فقط‌خواندنی · {result.readResult.toolId}
                       </span>
@@ -573,7 +573,7 @@ export function AiCommandCenterPanel({
                               <div className="font-semibold">
                                 {String(item.name ?? item.title ?? item.partyName ?? item.number ?? `مورد ${toPersianDigits(idx + 1)}`)}
                               </div>
-                              <div className="text-[11px] text-[var(--text-secondary)]">
+                              <div className="text-[12px] text-[var(--text-secondary)]">
                                 {item.dueDateJalali ? `سررسید: ${String(item.dueDateJalali)}` : ''}
                                 {item.serialNumber ? ` · سریال: ${String(item.serialNumber)}` : ''}
                                 {typeof item.stockQty === 'number'
@@ -615,7 +615,7 @@ export function AiCommandCenterPanel({
                           .slice(0, 8)
                           .map(([k, v]) => (
                             <div key={k} className="p-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
-                              <div className="text-[10px] text-[var(--text-secondary)] truncate">{k}</div>
+                              <div className="text-[12px] text-[var(--text-secondary)] truncate">{k}</div>
                               <div className="font-bold tabular-nums mt-0.5">{String(v)}</div>
                             </div>
                           ))}
@@ -636,15 +636,15 @@ export function AiCommandCenterPanel({
                         >
                           <div className="space-y-1">
                             <div className="font-semibold flex items-center gap-2">
-                              <span className="w-5 h-5 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[10px] flex items-center justify-center font-bold">
+                              <span className="w-5 h-5 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[12px] flex items-center justify-center font-bold">
                                 {toPersianDigits(i + 1)}
                               </span>
                               <span>{step.titleFa}</span>
-                              <code className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                              <code className="text-[12px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
                                 {step.toolRef}
                               </code>
                             </div>
-                            <p className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5">
+                            <p className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1.5">
                               {step.permissionCheck.allowed ? (
                                 <ShieldCheck className="w-3.5 h-3.5 text-[var(--status-success)] shrink-0" />
                               ) : (
@@ -654,10 +654,10 @@ export function AiCommandCenterPanel({
                             </p>
                           </div>
                           <div className="flex items-center gap-1.5">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                            <span className="px-2 py-0.5 rounded-full text-[12px] bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
                               سطح {toPersianDigits(step.riskLevel)}
                             </span>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]">
+                            <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]">
                               {step.status === 'awaiting_approval'
                                 ? 'منتظر تأیید'
                                 : step.status === 'completed'
@@ -678,7 +678,7 @@ export function AiCommandCenterPanel({
                   <div className="p-4 sm:p-5 rounded-2xl bg-[var(--bg-surface)] border-2 border-[var(--brand-primary)]/40 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-sm font-bold text-[var(--brand-primary)]">{result.preview.titleFa}</h3>
-                      <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-[var(--brand-gold-soft)] text-[var(--status-warning)] font-semibold">
+                      <span className="text-[12px] px-2.5 py-0.5 rounded-full bg-[var(--brand-gold-soft)] text-[var(--status-warning)] font-semibold">
                         پیش‌نویس قابل ویرایش — هنوز ثبت نشده است
                       </span>
                     </div>
@@ -785,7 +785,7 @@ export function AiCommandCenterPanel({
                   >
                     <div className="space-y-0.5 min-w-0">
                       <div className="font-bold truncate">{m.title}</div>
-                      <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-2">
+                      <div className="text-[12px] text-[var(--text-secondary)] flex items-center gap-2">
                         <span>{m.agentName}</span>
                         <span>·</span>
                         <span className="flex items-center gap-1">
@@ -794,7 +794,7 @@ export function AiCommandCenterPanel({
                         </span>
                       </div>
                     </div>
-                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                    <span className="px-2.5 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
                       {m.status}
                     </span>
                   </div>
@@ -824,23 +824,23 @@ export function AiCommandCenterPanel({
               <>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                   <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
-                    <div className="text-[11px] text-[var(--text-secondary)]">کل رویدادها</div>
+                    <div className="text-[12px] text-[var(--text-secondary)]">کل رویدادها</div>
                     <div className="text-lg font-bold tabular-nums mt-1">{toPersianDigits(metrics.totalEvents)}</div>
                   </div>
                   <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
-                    <div className="text-[11px] text-[var(--text-secondary)]">اجراهای تأییدشده</div>
+                    <div className="text-[12px] text-[var(--text-secondary)]">اجراهای تأییدشده</div>
                     <div className="text-lg font-bold tabular-nums mt-1 text-[var(--status-success)]">
                       {toPersianDigits(metrics.totalExecutions)}
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
-                    <div className="text-[11px] text-[var(--text-secondary)]">تزریق دستور مسدودشده</div>
+                    <div className="text-[12px] text-[var(--text-secondary)]">تزریق دستور مسدودشده</div>
                     <div className="text-lg font-bold tabular-nums mt-1 text-[var(--status-warning)]">
                       {toPersianDigits(metrics.totalInjectionsBlocked)}
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
-                    <div className="text-[11px] text-[var(--text-secondary)]">میانگین تأخیر</div>
+                    <div className="text-[12px] text-[var(--text-secondary)]">میانگین تأخیر</div>
                     <div className="text-lg font-bold tabular-nums mt-1">
                       {toPersianDigits(metrics.avgLatencyMs)} ms
                     </div>

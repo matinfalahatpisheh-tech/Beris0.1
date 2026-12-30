@@ -118,7 +118,7 @@ export function PolicyManagerView({
                 key={sample}
                 type="button"
                 onClick={() => setText(sample)}
-                className="px-3 py-1.5 rounded-full bg-[var(--bg-surface-muted)] hover:bg-[var(--brand-primary-soft)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--brand-primary)] transition-colors cursor-pointer"
+                className="px-3 py-1.5 rounded-full bg-[var(--bg-surface-muted)] hover:bg-[var(--brand-primary-soft)] text-[12px] text-[var(--text-secondary)] hover:text-[var(--brand-primary)] transition-colors cursor-pointer"
               >
                 {sample}
               </button>

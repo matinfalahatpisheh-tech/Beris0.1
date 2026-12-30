@@ -1846,6 +1846,43 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 45,
+    name: '045_business_structure',
+    run: (db) => {
+      // First-run setup: offices (branches), the office a warehouse belongs to, and where each person
+      // works. A person can be in several offices and answer for several warehouses.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS offices (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          location TEXT NOT NULL DEFAULT '',
+          activities TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_offices_business ON offices(business_id);
+        CREATE TABLE IF NOT EXISTS office_staff (
+          business_id TEXT NOT NULL,
+          office_id TEXT NOT NULL,
+          employee_id TEXT NOT NULL,
+          PRIMARY KEY (office_id, employee_id)
+        );
+        CREATE TABLE IF NOT EXISTS warehouse_staff (
+          business_id TEXT NOT NULL,
+          warehouse_id TEXT NOT NULL,
+          employee_id TEXT NOT NULL,
+          PRIMARY KEY (warehouse_id, employee_id)
+        );
+        CREATE TABLE IF NOT EXISTS structure_staff (
+          business_id TEXT NOT NULL,
+          employee_id TEXT NOT NULL,
+          PRIMARY KEY (business_id, employee_id)
+        );
+      `);
+      db.exec('ALTER TABLE warehouses ADD COLUMN office_id TEXT');
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {

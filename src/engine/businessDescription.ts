@@ -1,0 +1,68 @@
+/**
+ * First-run setup, the free-text way in: the owner describes the business in a sentence or two and this
+ * reads what it can (trade, number of offices, warehouses and people). It only proposes: the owner sees
+ * every value in the setup form and corrects it before anything is saved. What it could not read is
+ * returned in `missing`, so the form asks for exactly that and nothing else.
+ */
+import { normalizePersianText, toAsciiDigits } from './persian.ts';
+import { TRADES } from './trades.ts';
+
+export type SetupQuestion = 'trade' | 'offices' | 'warehouses' | 'people';
+
+export interface BusinessDescriptionReading {
+  tradeId?: string;
+  offices?: number;
+  warehouses?: number;
+  people?: number;
+  missing: SetupQuestion[];
+}
+
+const NUMBER_WORDS: Record<string, number> = {
+  یک: 1, یه: 1, دو: 2, سه: 3, چهار: 4, پنج: 5, شش: 6, شیش: 6, هفت: 7, هشت: 8, نه: 9, ده: 10,
+  یازده: 11, دوازده: 12, پانزده: 15, بیست: 20, سی: 30, چهل: 40, پنجاه: 50,
+};
+/** Branches, warehouses and staff of a small business; a larger figure next to the word is something else. */
+const MAX_COUNT = 500;
+
+const OFFICE_WORDS = 'شعبه|شعبات|دفتر|دفاتر|فروشگاه|مغازه|نمایندگی';
+const WAREHOUSE_WORDS = 'انبار|سردخانه';
+const PEOPLE_WORDS = 'کارمند|کارمندان|پرسنل|نیرو|نفر|کارگر|همکار';
+
+function countBefore(text: string, nouns: string): number | undefined {
+  const number = `(\\d+|${Object.keys(NUMBER_WORDS).join('|')})`;
+  // "۲ شعبه", "دو تا انبار", "۱۲ نفر کارمند"
+  const match = text.match(new RegExp(`(?:^|\\s)${number}\\s*(?:تا\\s+|عدد\\s+|نفر\\s+|باب\\s+)?(?:${nouns})`));
+  if (!match) return undefined;
+  const value = /^\d+$/.test(match[1]) ? Number(match[1]) : NUMBER_WORDS[match[1]];
+  return value >= 1 && value <= MAX_COUNT ? value : undefined;
+}
+
+function findTrade(text: string): string | undefined {
+  let best: { id: string; length: number } | undefined;
+  for (const trade of TRADES) {
+    if (trade.id === 'general') continue;
+    const words = normalizePersianText(`${trade.fa} ${trade.keywords ?? ''}`)
+      .split(/[\s،,]+/)
+      .filter((word) => word.length >= 3 && word !== 'فروش' && word !== 'لوازم');
+    for (const word of words) {
+      if (text.includes(word) && (!best || word.length > best.length)) best = { id: trade.id, length: word.length };
+    }
+  }
+  return best?.id;
+}
+
+export function readBusinessDescription(input: string): BusinessDescriptionReading {
+  const text = normalizePersianText(toAsciiDigits(input ?? '')).replace(/[.،,؛;!؟?]/g, ' ');
+  const reading: BusinessDescriptionReading = {
+    tradeId: text.trim() ? findTrade(text) : undefined,
+    offices: countBefore(text, OFFICE_WORDS),
+    warehouses: countBefore(text, WAREHOUSE_WORDS),
+    people: countBefore(text, PEOPLE_WORDS),
+    missing: [],
+  };
+  if (!reading.tradeId) reading.missing.push('trade');
+  if (reading.offices === undefined) reading.missing.push('offices');
+  if (reading.warehouses === undefined) reading.missing.push('warehouses');
+  if (reading.people === undefined) reading.missing.push('people');
+  return reading;
+}

@@ -670,7 +670,7 @@ export function AssistantWorkspaceView({
           </button>
           <span
             title={aiStatus.reason || aiStatus.model}
-            className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full ${
+            className={`inline-flex items-center gap-1.5 text-[12px] font-medium px-2.5 py-1 rounded-full ${
               aiStatus.mode === 'online' && !aiStatus.fallbackUsed
                 ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
                 : 'bg-[var(--brand-gold-soft)] text-[var(--brand-gold)]'
@@ -809,7 +809,7 @@ export function AssistantWorkspaceView({
               <Brain className="w-4 h-4 text-[var(--brand-primary)]" />
               <h2 className="text-sm font-bold">{t('حافظه اختصاصی کسب‌وکار', 'Business Memory')}</h2>
             </div>
-            <span className="text-[11px] text-[var(--text-secondary)]">
+            <span className="text-[12px] text-[var(--text-secondary)]">
               {workspace.aiMemories.length} {t('قانون', 'rules')}
             </span>
           </div>
@@ -886,7 +886,7 @@ export function AssistantWorkspaceView({
                     </button>
                   </div>
                   <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{mem.content}</p>
-                  <div className="text-[10px] text-[var(--text-secondary)]">
+                  <div className="text-[12px] text-[var(--text-secondary)]">
                     {mem.scope} · {formatDate(mem.updatedAt)}
                   </div>
                 </div>
@@ -959,7 +959,7 @@ const MessageBubble = memo(function MessageBubble({
         <div className="whitespace-pre-line">{m.text}</div>
 
         {m.toolsUsed && m.toolsUsed.length > 0 && (
-          <div className="mt-2.5 pt-2 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+          <div className="mt-2.5 pt-2 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
             <Wrench className="w-3 h-3 text-[var(--brand-primary)]" />
             <span>{t('ابزارهای اجراشده:', 'Verified tools:')}</span>
             {m.toolsUsed.map((tool) => (
@@ -996,7 +996,7 @@ const MessageBubble = memo(function MessageBubble({
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 <span>{t('ایجاد پیش‌نویس در سیستم (بدون ثبت قطعی)', 'Create Draft Only')}</span>
               </button>
-              <span className="text-[11px] text-[var(--text-secondary)]">
+              <span className="text-[12px] text-[var(--text-secondary)]">
                 {t(
                   'ثبت نهایی فقط پس از بازبینی انسانی در ماژول فروش/خرید انجام می‌شود.',
                   'Final posting requires human review inside Sales/Purchases.'
@@ -1022,7 +1022,7 @@ const MessageBubble = memo(function MessageBubble({
         )}
       </div>
       {m.providerName && (
-        <span className="text-[10px] text-[var(--text-secondary)] mt-1 px-1 inline-flex items-center gap-1">
+        <span className="text-[12px] text-[var(--text-secondary)] mt-1 px-1 inline-flex items-center gap-1">
           <button
             type="button"
             onClick={() => onToggleSpeaking(m.id, m.text)}

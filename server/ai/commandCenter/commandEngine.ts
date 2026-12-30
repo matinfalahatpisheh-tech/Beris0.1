@@ -21,6 +21,7 @@ import type {
   CommandDraftPreview,
   CommandObservabilitySummary,
 } from './types.ts';
+import { roleLabelFa } from '../../../src/engine/auditText.ts';
 
 function genId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -548,7 +549,7 @@ export async function planAiCommand(
           labelFa: 'مسئول انجام',
           type: 'select',
           value: String(draftPayload.assigneeId),
-          options: ctx.teamSummary.map((u) => ({ value: u.id, labelFa: `${u.name} (${u.role})` })),
+          options: ctx.teamSummary.map((u) => ({ value: u.id, labelFa: `${u.name} (${roleLabelFa(u.role)})` })),
         },
         {
           key: 'priority',
@@ -743,7 +744,7 @@ export async function planAiCommand(
           value: String(draftPayload.assignedToUserId),
           options: [
             { value: '', labelFa: '— بدون تعیین فرد مشخص —' },
-            ...ctx.teamSummary.map((u) => ({ value: u.id, labelFa: `${u.name} (${u.role})` })),
+            ...ctx.teamSummary.map((u) => ({ value: u.id, labelFa: `${u.name} (${roleLabelFa(u.role)})` })),
           ],
         },
         { key: 'contextNote', labelFa: 'یادداشت تحویل', type: 'textarea', value: String(draftPayload.contextNote) },

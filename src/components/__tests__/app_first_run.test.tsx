@@ -67,8 +67,48 @@ describe('opening the app', () => {
     type('شماره موبایل یا ایمیل', '09120000000');
     type('رمز عبور', 'right-1');
     fireEvent.click(screen.getByRole('button', { name: 'ساخت و ورود' }));
+    // A new business is asked to describe itself first; the setup can be left for later.
+    expect(await screen.findByRole('heading', { name: 'فروشگاه الف را معرفی کنید' })).toBeTruthy();
+    expect(screen.queryByTestId('active-business')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'بعداً انجام می‌دهم' }));
     expect((await screen.findByTestId('active-business')).textContent).toBe('فروشگاه الف');
     expect(calls(mock, '/api/auth/demo-enter')).toHaveLength(0);
+  });
+
+  it('walks a new owner from a sentence about the business to a saved structure', async () => {
+    const mock = serve([]);
+    render(<App />);
+    await screen.findByRole('heading', { name: 'ساخت کسب‌وکار' });
+    type('نام کسب‌وکار', 'فروشگاه الف');
+    type('نام مالک', 'مالک');
+    type('شماره موبایل یا ایمیل', '09120000000');
+    type('رمز عبور', 'right-1');
+    fireEvent.click(screen.getByRole('button', { name: 'ساخت و ورود' }));
+    await screen.findByRole('heading', { name: 'فروشگاه الف را معرفی کنید' });
+
+    type('توضیح کسب‌وکار', 'سوپرمارکت دارم با یک انبار و ۲ کارمند');
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه' }));
+    // What the sentence said is in the form; what it did not say is asked for.
+    expect((screen.getByLabelText('صنف کسب‌وکار') as HTMLSelectElement).value).toBe('supermarket');
+    expect(screen.getByText(/تعداد دفتر و شعبه/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه' }));
+    expect((screen.getAllByLabelText('نام')[0] as HTMLInputElement).value).toBe('انبار ۱');
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه' }));
+    const names = screen.getAllByLabelText('نام و نام خانوادگی');
+    expect(names).toHaveLength(2);
+    fireEvent.change(names[0], { target: { value: 'سارا' } });
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'انبار ۱' })[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'ادامه' }));
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ورود به برنامه' }));
+
+    expect((await screen.findByTestId('active-business')).textContent).toBe('فروشگاه الف');
+    const sent = JSON.parse(String(calls(mock, '/api/setup/structure')[0][1]!.body));
+    expect(sent.offices.map((o: { name: string }) => o.name)).toEqual(['دفتر مرکزی']);
+    expect(sent.warehouses).toHaveLength(1);
+    // The person left without a name is not sent; the named one carries the warehouse link.
+    expect(sent.people).toHaveLength(1);
+    expect(sent.people[0].warehouseKeys).toEqual([sent.warehouses[0].key]);
+    expect(JSON.parse(String(calls(mock, '/api/settings')[0][1]!.body)).trade.id).toBe('supermarket');
   });
 
   it('asks for the password of the only business and says when it is wrong', async () => {

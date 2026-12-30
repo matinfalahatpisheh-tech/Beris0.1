@@ -49,6 +49,7 @@ import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } fr
 import { assertMatchesOwnReceipt, assertNoReceiptConflict } from './receiptLinkService.ts';
 import { assertReturnSource, hasConfirmedReturns, resolveReturnSource } from './returnLinkService.ts';
 import { runInTransaction } from './transaction.ts';
+import { docKindLabelFa } from '../../src/engine/auditText.ts';
 
 export interface LifecycleActor {
   userId: string;
@@ -1466,7 +1467,7 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       userId: actor.userId,
       userName: actor.name,
       userRole: actor.role,
-      action: finalConfirmNow ? 'ثبت قطعی فاکتور' : `ایجاد پیش‌نویس ${cleanDocKind}`,
+      action: finalConfirmNow ? 'ثبت قطعی فاکتور' : `ایجاد پیش‌نویس ${docKindLabelFa(cleanDocKind)}`,
       targetType: 'invoice',
       targetId: record.id,
       summary: `${record.number} برای ${record.partyName} به مبلغ ${formatToman(record.grandTotalRial)}${noEntryNote(record)}`,

@@ -494,7 +494,7 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
               <FileSpreadsheet className="w-4 h-4 text-[var(--brand-primary)]" />
               {t('ورود گروهی صورت‌حساب بانکی (CSV)', 'Bulk bank statement import (CSV)')}
             </h3>
-            <button type="button" onClick={() => void handleLoadStatementHistory()} disabled={statementHistoryBusy} className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] cursor-pointer disabled:opacity-50">
+            <button type="button" onClick={() => void handleLoadStatementHistory()} disabled={statementHistoryBusy} className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[12px] cursor-pointer disabled:opacity-50">
               {statementHistoryBusy ? t('در حال بارگذاری...', 'Loading...') : t('تاریخچه ورود بانکی', 'Bank import history')}
             </button>
           </div>
@@ -504,14 +504,14 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
               <span>{statementFileBusy ? t('در حال اعتبارسنجی...', 'Validating...') : t('انتخاب فایل CSV', 'Choose CSV file')}</span>
               <input type="file" accept=".csv,text/csv,.txt,text/plain" className="hidden" disabled={statementFileBusy} onChange={(event) => void handlePrepareStatementFile(event)} />
             </label>
-            <span className="text-[11px] text-[var(--text-secondary)]">{t('ستون‌های تاریخ، مبلغ و در صورت وجود جهت، شماره پیگیری، طرف‌حساب و شرح پشتیبانی می‌شوند. تاریخ شمسی یا میلادی.', 'Date and amount columns are required; direction, reference number, counterparty and description are optional. Jalali or Gregorian dates.')}</span>
+            <span className="text-[12px] text-[var(--text-secondary)]">{t('ستون‌های تاریخ، مبلغ و در صورت وجود جهت، شماره پیگیری، طرف‌حساب و شرح پشتیبانی می‌شوند. تاریخ شمسی یا میلادی.', 'Date and amount columns are required; direction, reference number, counterparty and description are optional. Jalali or Gregorian dates.')}</span>
           </div>
           {statementStage && (
             <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="font-semibold text-xs truncate">{statementSourceName}</div>
-                  <div className="text-[10px] text-[var(--text-secondary)]">{statementStage.batchId}</div>
+                  <div className="text-[12px] text-[var(--text-secondary)]">{statementStage.batchId}</div>
                 </div>
                 <span className={statementStage.status === 'committed' ? 'text-[var(--status-success)] text-xs font-semibold' : 'text-[var(--status-warning)] text-xs font-semibold'}>
                   {statementStage.status === 'committed' ? t('ثبت‌شده', 'Committed') : t('در انتظار تأیید', 'Awaiting confirmation')}
@@ -525,14 +525,14 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
                   [t('نامعتبر', 'Invalid'), statementStage.invalidRows],
                 ].map(([label, value]) => (
                   <div key={String(label)} className="rounded-xl bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] p-2.5">
-                    <div className="text-[10px] text-[var(--text-secondary)]">{label}</div>
+                    <div className="text-[12px] text-[var(--text-secondary)]">{label}</div>
                     <div className="text-lg font-bold tabular-nums">{fmtNum(Number(value))}</div>
                   </div>
                 ))}
               </div>
               <div className="max-h-64 overflow-y-auto divide-y divide-[var(--border-hairline)]">
                 {statementStage.previewRows.slice(0, 60).map((row) => (
-                  <div key={row.rowIndex} className="py-2 text-[11px] space-y-1">
+                  <div key={row.rowIndex} className="py-2 text-[12px] space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate">{fmtNum(row.rowIndex)} · {row.name || t('بدون شرح', 'No description')}</span>
                       <span className={row.status === 'ready' ? 'text-[var(--status-success)]' : row.status === 'duplicate' ? 'text-[var(--brand-gold)]' : 'text-[var(--status-danger)]'}>
@@ -565,7 +565,7 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
               {statementHistory.length === 0 ? <div className="text-xs text-[var(--text-secondary)]">{t('بسته‌ای در تاریخچه وجود ندارد.', 'No batches in history.')}</div> : statementHistory.map((batch) => (
                 <button key={batch.batchId} type="button" disabled={statementHistoryBusy} onClick={() => void handleResumeStatementBatch(batch.batchId)} className="w-full rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-2.5 flex items-center justify-between gap-2 text-start">
                   <span className="min-w-0 truncate text-xs">{batch.sourceName} · {fmtNum(batch.totalRows)} {t('ردیف', 'rows')}</span>
-                  <span className={batch.status === 'committed' ? 'text-[var(--status-success)] text-[11px]' : 'text-[var(--status-warning)] text-[11px]'}>{batch.status === 'committed' ? t('ثبت‌شده', 'Committed') : t('ناتمام', 'Incomplete')}</span>
+                  <span className={batch.status === 'committed' ? 'text-[var(--status-success)] text-[12px]' : 'text-[var(--status-warning)] text-[12px]'}>{batch.status === 'committed' ? t('ثبت‌شده', 'Committed') : t('ناتمام', 'Incomplete')}</span>
                 </button>
               ))}
             </div>
@@ -599,7 +599,7 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
                       {st.referenceNumber ? ` · #${st.referenceNumber}` : ''}
                     </span>
                   </div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
+                  <div className="text-[12px] text-[var(--text-secondary)]">
                     {st.status === 'matched'
                       ? `${t('تطبیق‌شده با امتیاز', 'Matched score')} ${fmtNum(st.matchScore)} — ${st.matchExplanation.join('، ')}`
                       : t('در انتظار تطبیق', 'Unmatched')}

@@ -148,7 +148,7 @@ export default function IslandAttention({
                 <span className="flex-1 min-w-0 text-start">
                   <span className="block text-[13px] font-medium">{notification.title}</span>
                   <span className="block text-[12px] island-text-muted leading-relaxed">{notification.body}</span>
-                  <span className="block mt-1 text-[11px] island-text-faint tabular-nums">
+                  <span className="block mt-1 text-[12px] island-text-faint tabular-nums">
                     {new Date(notification.createdAtIso).toLocaleString(isEn ? 'en-US' : 'fa-IR')}
                   </span>
                 </span>

@@ -343,7 +343,7 @@ export function PhotoReviewView({
                 );
               })}
             </div>
-            <p className="text-[11px] text-[var(--text-secondary)]">
+            <p className="text-[12px] text-[var(--text-secondary)]">
               با انتخاب هر فیلد یا کادر روی تصویر، بخش متناظر به‌صورت هم‌زمان برجسته می‌شود.
             </p>
           </div>
@@ -449,6 +449,7 @@ export function PhotoReviewView({
               </div>
               <input
                 type="date"
+                aria-label="تاریخ صدور سند"
                 value={currentIssueDateIso}
                 onFocus={() => setFocusedFieldKey('issueDateIso')}
                 onChange={(e) => setEditedIssueDateIso(e.target.value)}
@@ -456,7 +457,7 @@ export function PhotoReviewView({
                 className="w-full min-h-[40px] px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
               />
               {dateMissing && activeItem.status === 'pending' && (
-                <p role="status" className="text-[11px] text-[var(--status-warning)]">
+                <p role="status" className="text-[12px] text-[var(--status-warning)]">
                   تاریخ فاکتور روی سند خوانده نشد؛ برای ثبت باید آن را خودتان وارد کنید.
                 </p>
               )}
@@ -478,7 +479,7 @@ export function PhotoReviewView({
                 {activeItem.invoiceType === 'purchase' ? 'ردیف‌های فاکتور خرید · تطبیق با کاتالوگ' : 'ردیف‌های استخراج‌شده'}
               </div>
               {activeItem.invoiceType === 'purchase' && (
-                <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
                   پیشنهادهای کاتالوگ فقط راهنما هستند. هر کالا باید توسط شما انتخاب شود؛ تأیید این فاکتور صرفاً پیش‌نویس خرید می‌سازد و موجودی را تغییر نمی‌دهد.
                 </p>
               )}
@@ -529,7 +530,7 @@ export function PhotoReviewView({
                       />
                       {activeItem.invoiceType === 'purchase' && (
                         <div className="sm:col-span-3 space-y-1">
-                          <label className="text-[11px] text-[var(--text-secondary)]">تطبیق با کالای ثبت‌شده در بریس</label>
+                          <label className="text-[12px] text-[var(--text-secondary)]">تطبیق با کالای ثبت‌شده در بریس</label>
                           <select
                             value={line.productId ?? ''}
                             disabled={activeItem.status !== 'pending'}
@@ -563,17 +564,18 @@ export function PhotoReviewView({
                             </optgroup>
                           </select>
                           {line.productId ? (
-                            <span className="text-[10px] text-[var(--status-success)]">کالا انتخاب شد</span>
+                            <span className="text-[12px] text-[var(--status-success)]">کالا انتخاب شد</span>
                           ) : (
-                            <span className="text-[10px] text-[var(--status-warning)]">برای ساخت پیش‌نویس خرید، این ردیف باید به یک کالا متصل شود.</span>
+                            <span className="text-[12px] text-[var(--status-warning)]">برای ساخت پیش‌نویس خرید، این ردیف باید به یک کالا متصل شود.</span>
                           )}
                         </div>
                       )}
                       <div>
-                        <label className="text-[11px] text-[var(--text-secondary)]">تعداد ({line.unit})</label>
+                        <label className="text-[12px] text-[var(--text-secondary)]">تعداد ({line.unit})</label>
                         <input
                           type="number"
                           min={1}
+                          aria-label={`تعداد (${line.unit})`}
                           value={line.qty}
                           disabled={activeItem.status !== 'pending'}
                           onFocus={() => setFocusedFieldKey(fieldKey)}
@@ -586,10 +588,11 @@ export function PhotoReviewView({
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="text-[11px] text-[var(--text-secondary)]">فی واحد (تومان)</label>
+                        <label className="text-[12px] text-[var(--text-secondary)]">فی واحد (تومان)</label>
                         <input
                           type="number"
                           min={0}
+                          aria-label="فی واحد (تومان)"
                           value={rialToToman(line.unitPriceRial)}
                           disabled={activeItem.status !== 'pending'}
                           onFocus={() => setFocusedFieldKey(fieldKey)}
@@ -645,7 +648,7 @@ export function PhotoReviewView({
             {activeItem.status === 'pending' && (
               <>
                 {activeItem.invoiceType === 'purchase' && (
-                <p className="text-[11px] text-[var(--text-secondary)]">
+                <p className="text-[12px] text-[var(--text-secondary)]">
                   پس از تأیید، فاکتور به‌صورت پیش‌نویس مالی ذخیره می‌شود. ورود تعداد و ارزش موجودی فقط با رسید کالا (GRN) انجام خواهد شد.
                 </p>
               )}

@@ -346,7 +346,7 @@ export function DailyClosingSheet({
             {/* Key Daily Operational Counters */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums">
               <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/65 p-3">
-                <div className="text-[11px] text-[var(--text-secondary)]">
+                <div className="text-[12px] text-[var(--text-secondary)]">
                   {t('تکمیل امروز', 'Completed')}
                 </div>
                 <div className="text-xl font-bold text-[var(--status-success)] mt-0.5">
@@ -354,7 +354,7 @@ export function DailyClosingSheet({
                 </div>
               </div>
               <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/65 p-3">
-                <div className="text-[11px] text-[var(--text-secondary)]">
+                <div className="text-[12px] text-[var(--text-secondary)]">
                   {t('عقب‌افتاده / باز', 'Overdue / Open')}
                 </div>
                 <div className="text-xl font-bold text-[var(--status-danger)] mt-0.5">
@@ -366,7 +366,7 @@ export function DailyClosingSheet({
                 </div>
               </div>
               <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/65 p-3">
-                <div className="text-[11px] text-[var(--text-secondary)]">
+                <div className="text-[12px] text-[var(--text-secondary)]">
                   {t('تأیید و OCR', 'Approvals & OCR')}
                 </div>
                 <div className="text-xl font-bold text-[var(--brand-gold)] mt-0.5">
@@ -378,7 +378,7 @@ export function DailyClosingSheet({
                 </div>
               </div>
               <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/65 p-3">
-                <div className="text-[11px] text-[var(--text-secondary)]">
+                <div className="text-[12px] text-[var(--text-secondary)]">
                   {t('ریسک‌های باز', 'Open Risks')}
                 </div>
                 <div className="text-xl font-bold text-[var(--text-primary)] mt-0.5">
@@ -426,7 +426,7 @@ export function DailyClosingSheet({
                         <div className="font-semibold text-[var(--text-primary)] truncate">
                           {task.title}
                         </div>
-                        <div className="text-[11px] text-[var(--text-secondary)]">
+                        <div className="text-[12px] text-[var(--text-secondary)]">
                           {task.isOverdue
                             ? t('عقب‌افتاده', 'Overdue')
                             : t('در جریان', 'Open')}
@@ -508,7 +508,7 @@ export function DailyClosingSheet({
                       <div className="font-semibold text-[var(--text-primary)]">
                         {isEn ? risk.titleEn : risk.titleFa}
                       </div>
-                      <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                      <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
                         {isEn ? risk.detailEn : risk.detailFa}
                       </div>
                     </button>
@@ -558,7 +558,7 @@ export function DailyClosingSheet({
                 className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-none focus:border-[var(--brand-primary)]"
               />
               {brief.savedLog && (
-                <div className="text-[11px] text-[var(--status-success)]">
+                <div className="text-[12px] text-[var(--status-success)]">
                   {t('آخرین ثبت ذخیره شده در سرور است.', 'Latest closing note is saved on the server.')}
                 </div>
               )}

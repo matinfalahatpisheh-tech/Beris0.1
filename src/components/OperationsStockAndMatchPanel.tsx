@@ -183,7 +183,7 @@ export function OperationsStockAndMatchPanel({
             <h2 className="text-sm font-bold text-[var(--text-primary)]">
               {t('تفکیک چهارگانه موجودی انبار', '4-Bucket Stock Visibility')}
             </h2>
-            <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+            <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
               {t(
                 'موجودی واقعی = فیزیکی − رزروشده فروش − قرنطینه (به‌علاوه پیگیری واحدهای در راه خرید)',
                 'Available to Sell = On Hand − Reserved − Quarantined (plus In-Transit tracking)'

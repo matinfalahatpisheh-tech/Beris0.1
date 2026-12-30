@@ -531,13 +531,13 @@ export function ApprovalInboxView({
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="text-sm font-bold text-[var(--text-primary)]">{item.title}</h2>
-                        <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        <span className="text-[12px] font-medium text-[var(--text-secondary)]">
                           · {item.stageLabel}
                         </span>
                       </div>
                       <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{item.subtitle}</p>
                       {item.riskReason && (
-                        <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--status-warning)]">
+                        <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--status-warning)]">
                           {item.lockedManual ? (
                             <Lock className="w-3.5 h-3.5 shrink-0" />
                           ) : (
@@ -551,7 +551,7 @@ export function ApprovalInboxView({
 
                   {typeof item.amountRial === 'number' && (
                     <div className="text-end shrink-0 tabular-nums">
-                      <div className="text-[11px] text-[var(--text-secondary)]">{t('مبلغ', 'Amount')}</div>
+                      <div className="text-[12px] text-[var(--text-secondary)]">{t('مبلغ', 'Amount')}</div>
                       <div className="text-sm font-bold text-[var(--text-primary)]">
                         {formatToman(item.amountRial)}
                       </div>
@@ -782,7 +782,7 @@ export function ApprovalInboxView({
                 </div>
               </div>
 
-              <div className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+              <div className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
                 {t(
                   'پس از کلیک روی «تأیید و ثبت قطعی»، سند از مرحله draft به posted منتقل و ردپای ممیزی ثبت می‌شود.',
                   'Clicking Confirm & Post transitions this record from draft to posted and records an immutable audit trail.'

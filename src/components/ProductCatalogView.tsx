@@ -627,7 +627,7 @@ export function ProductCatalogView({
           <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-bold text-sm">مقایسه سریع استعلام‌های ثبت‌شده</div>
-              <span className="text-[10px] text-[var(--text-secondary)]">
+              <span className="text-[12px] text-[var(--text-secondary)]">
                 اعتبار استعلام: حداکثر ۳۰ روز · {toPersianDigits(quoteComparison.currentQuotes.length)} معتبر
               </span>
             </div>
@@ -640,12 +640,12 @@ export function ProductCatalogView({
                     : null;
                   return (
                     <div key={item.key} className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3 min-w-0">
-                      <div className="text-[10px] text-[var(--text-secondary)]">{item.title}</div>
+                      <div className="text-[12px] text-[var(--text-secondary)]">{item.title}</div>
                       {item.quote ? (
                         <>
                           <div className="font-bold mt-1 truncate">{item.quote.supplierName}</div>
                           <div className="text-sm font-bold text-[var(--brand-primary)] mt-1 tabular-nums">{item.value}</div>
-                          <div className="text-[10px] text-[var(--text-secondary)] mt-1">
+                          <div className="text-[12px] text-[var(--text-secondary)] mt-1">
                             استعلام {toPersianDigits(age ?? 0)} روز قبل
                           </div>
                         </>
@@ -664,13 +664,13 @@ export function ProductCatalogView({
 
             {(quoteComparison.staleQuotes.length > 0 || quoteComparison.invalidQuotes.length > 0) && (
               <div className="space-y-1.5 border-t border-[var(--border-hairline)] pt-3">
-                <div className="text-[11px] font-semibold text-[var(--status-warning)]">
+                <div className="text-[12px] font-semibold text-[var(--status-warning)]">
                   نیازمند بازبینی یا استعلام مجدد ({toPersianDigits(quoteComparison.staleQuotes.length + quoteComparison.invalidQuotes.length)})
                 </div>
                 {quoteComparison.assessments
                   .filter((assessment) => assessment.status !== 'current')
                   .map((assessment) => (
-                    <div key={assessment.quote.id} className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                    <div key={assessment.quote.id} className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
                       <span className="font-medium">{assessment.quote.supplierName}</span>
                       <span className="text-[var(--text-secondary)]">
                         {assessment.status === 'stale' ? 'استعلام قدیمی' : 'اطلاعات نامعتبر'} · {assessment.reasonFa}
@@ -680,7 +680,7 @@ export function ProductCatalogView({
               </div>
             )}
 
-            <p className="text-[10px] leading-5 text-[var(--text-secondary)]">
+            <p className="text-[12px] leading-5 text-[var(--text-secondary)]">
               مقایسه فقط بر اساس قیمت، زمان تأمین و مهلت تسویه ثبت‌شده است؛ هزینه حمل، کیفیت، موجودی قطعی و اعتبار تأمین‌کننده در این رتبه‌بندی محاسبه نمی‌شود. این پیشنهاد جایگزین تأیید سفارش خرید نیست.
             </p>
           </div>
@@ -711,7 +711,7 @@ export function ProductCatalogView({
               className="p-3 rounded-2xl bg-[var(--bg-canvas)] grid grid-cols-1 sm:grid-cols-6 gap-2 items-end"
             >
               <div className="sm:col-span-2">
-                <label className="text-[11px] text-[var(--text-secondary)]">افزودن / به‌روزرسانی تأمین‌کننده</label>
+                <label className="text-[12px] text-[var(--text-secondary)]">افزودن / به‌روزرسانی تأمین‌کننده</label>
                 <select
                   value={linkSupplierId}
                   onChange={(e) => setLinkSupplierId(e.target.value)}
@@ -725,7 +725,7 @@ export function ProductCatalogView({
                 </select>
               </div>
               <div>
-                <label className="text-[11px] text-[var(--text-secondary)]">قیمت استعلام (تومان)</label>
+                <label className="text-[12px] text-[var(--text-secondary)]">قیمت استعلام (تومان)</label>
                 <input
                   type="number"
                   min={0}
@@ -736,7 +736,7 @@ export function ProductCatalogView({
                 />
               </div>
               <div>
-                <label className="text-[11px] text-[var(--text-secondary)]">MOQ / زمان (روز)</label>
+                <label className="text-[12px] text-[var(--text-secondary)]">MOQ / زمان (روز)</label>
                 <div className="flex gap-1 mt-1">
                   <input
                     type="number"
@@ -757,7 +757,7 @@ export function ProductCatalogView({
                 </div>
               </div>
               <div>
-                <label className="text-[11px] text-[var(--text-secondary)]">تسویه (روز) / اصلی</label>
+                <label className="text-[12px] text-[var(--text-secondary)]">تسویه (روز) / اصلی</label>
                 <div className="flex items-center gap-2 mt-1">
                   <input
                     type="number"
@@ -846,14 +846,14 @@ export function ProductCatalogView({
                           {inv.type === 'purchase' ? 'خرید' : inv.type === 'sale' ? 'فروش' : 'مرجوعی'} {inv.number}
                         </span>{' '}
                         · <span className="text-[var(--text-secondary)]">{inv.partyName}</span>
-                        <div className="text-[11px] text-[var(--text-secondary)]">{jalaliDateLabel(inv.issueDateIso)}</div>
+                        <div className="text-[12px] text-[var(--text-secondary)]">{jalaliDateLabel(inv.issueDateIso)}</div>
                       </div>
                       {line && (
                         <div className="text-left">
                           <div className="font-bold">
                             {toPersianDigits(line.qty)} {line.unit}
                           </div>
-                          <div className="text-[11px] text-[var(--text-secondary)]">{formatToman(line.unitPriceRial)}</div>
+                          <div className="text-[12px] text-[var(--text-secondary)]">{formatToman(line.unitPriceRial)}</div>
                         </div>
                       )}
                     </div>
@@ -1068,7 +1068,7 @@ export function ProductCatalogView({
                 </div>
 
                 {primarySup && (
-                  <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1 truncate">
+                  <div className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1 truncate">
                     <Building2 className="w-3 h-3 shrink-0" />
                     <span className="truncate">تأمین‌کننده اصلی: {primarySup.supplierName}</span>
                   </div>

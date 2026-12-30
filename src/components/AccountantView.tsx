@@ -302,6 +302,7 @@ export function AccountantView({
               <Unlock className="w-4 h-4 text-[var(--status-success)]" />
               <input
                 type="date"
+                aria-label="تاریخ قفل دوره"
                 value={lockInput}
                 onChange={(e) => setLockInput(e.target.value)}
                 className="text-xs bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded-lg px-2 py-1"
@@ -498,7 +499,7 @@ export function AccountantView({
                 <div className="font-semibold text-sm flex items-center gap-2">
                   <span>{entry.description}</span>
                   {entry.isReversal && (
-                    <span className="text-[11px] px-2 py-0.5 rounded bg-red-500/12 text-[var(--status-danger)]">
+                    <span className="text-[12px] px-2 py-0.5 rounded bg-red-500/12 text-[var(--status-danger)]">
                       سند برگردان
                     </span>
                   )}
@@ -684,17 +685,17 @@ export function AccountantView({
                   >
                     <div>
                       <div className="font-semibold">{item.bank.desc}</div>
-                      <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">{item.bank.dateText}</div>
+                      <div className="text-[12px] text-[var(--text-secondary)] tabular-nums">{item.bank.dateText}</div>
                     </div>
                     <div className="text-end tabular-nums">
                       <div className="font-bold">{formatToman(item.bank.signedRial)}</div>
                       {item.ledger ? (
-                        <div className="text-[11px] text-[var(--status-success)] inline-flex items-center gap-1">
+                        <div className="text-[12px] text-[var(--status-success)] inline-flex items-center gap-1">
                           <CheckCircle2 className="w-3 h-3" />
                           <span>تطبیق با: {item.ledger.description}</span>
                         </div>
                       ) : (
-                        <div className="text-[11px] text-[var(--status-warning)]">مغایرت (در دفتر یافت نشد)</div>
+                        <div className="text-[12px] text-[var(--status-warning)]">مغایرت (در دفتر یافت نشد)</div>
                       )}
                     </div>
                   </div>
@@ -809,14 +810,14 @@ export function AccountantView({
                       <div className="font-semibold flex items-center gap-2">
                         <span>{s.label}</span>
                         <span
-                          className={`text-[11px] font-medium ${
+                          className={`text-[12px] font-medium ${
                             active ? 'text-[var(--status-success)]' : 'text-[var(--status-danger)]'
                           }`}
                         >
                           {s.revoked ? 'لغو شده' : expired ? 'منقضی شده' : 'فعال ✓'}
                         </span>
                       </div>
-                      <div className="text-[11px] text-[var(--text-secondary)] tabular-nums truncate">
+                      <div className="text-[12px] text-[var(--text-secondary)] tabular-nums truncate">
                         انقضا: {jalaliDateLabel(s.expiresAt)} · {url}
                       </div>
                     </div>

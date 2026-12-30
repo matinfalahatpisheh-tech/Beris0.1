@@ -277,7 +277,7 @@ export function InvoicesListView({
                       {inv.status === 'confirmed' ? 'ثبت قطعی' : inv.status === 'draft' ? 'پیش‌نویس' : inv.status === 'converted' ? 'تبدیل‌شده به فاکتور' : 'برگردان شده'}
                     </span>
                     {(inv.type === 'sale_return' || inv.type === 'purchase_return') && (
-                      <span className="text-[11px] px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/10">
+                      <span className="text-[12px] px-2 py-0.5 rounded-md bg-black/5 dark:bg-white/10">
                         برگشتی
                       </span>
                     )}
@@ -306,7 +306,7 @@ export function InvoicesListView({
                 <div className="flex items-center gap-3 shrink-0">
                   <div className="text-left tabular-nums">
                     <div className="text-base font-bold">{formatToman(inv.grandTotalRial)}</div>
-                    <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1 justify-end">
+                    <div className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1 justify-end">
                       <span>مانده: {formatToman(invoiceOpenBalanceRial(inv))}</span>
                       <SourceTraceButton trace={inv.trace} onInspect={onInspectTrace} />
                     </div>

@@ -1072,7 +1072,7 @@ export function QuickActionModal({
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label className="text-[11px] text-[var(--text-secondary)]">تعداد ({l.unit})</label>
+                          <label className="text-[12px] text-[var(--text-secondary)]">تعداد ({l.unit})</label>
                           <input
                             type="number"
                             min={1}
@@ -1086,7 +1086,7 @@ export function QuickActionModal({
                           />
                         </div>
                         <div>
-                          <label className="text-[11px] text-[var(--text-secondary)]">فی واحد (تومان)</label>
+                          <label className="text-[12px] text-[var(--text-secondary)]">فی واحد (تومان)</label>
                           <input
                             type="number"
                             min={0}
@@ -1101,7 +1101,7 @@ export function QuickActionModal({
                         </div>
                         {needsLot(l) && (
                           <>
-                            <label className="text-[11px] text-[var(--text-secondary)]">
+                            <label className="text-[12px] text-[var(--text-secondary)]">
                               شماره لات
                               <input
                                 type="text"
@@ -1110,7 +1110,7 @@ export function QuickActionModal({
                                 className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm text-[var(--text-primary)]"
                               />
                             </label>
-                            <label className="text-[11px] text-[var(--text-secondary)]">
+                            <label className="text-[12px] text-[var(--text-secondary)]">
                               تاریخ انقضا
                               <input
                                 type="date"
@@ -1125,7 +1125,7 @@ export function QuickActionModal({
                     </div>
                   ))}
                   {hasUnpickedLine && (
-                    <p className="text-[11px] text-[var(--status-warning)]">
+                    <p className="text-[12px] text-[var(--status-warning)]">
                       {products.length === 0
                         ? 'ابتدا کالا تعریف کنید؛ ثبت فاکتور بدون کالای واقعی ممکن نیست.'
                         : 'برای هر ردیف، یک کالا از فهرست انتخاب کنید.'}
@@ -1181,7 +1181,7 @@ export function QuickActionModal({
                           )}
                         </div>
                         {impactSim.alternativeSuggestionFa && (
-                          <div className="p-2.5 rounded-xl bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-[11px] leading-relaxed">
+                          <div className="p-2.5 rounded-xl bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-[12px] leading-relaxed">
                             {impactSim.alternativeSuggestionFa}
                           </div>
                         )}
@@ -1248,7 +1248,7 @@ export function QuickActionModal({
                 <div className="font-semibold">
                   مشخصات این چک از تصویر استخراج شد — لطفاً پیش از ثبت قطعی بررسی و تأیید کنید:
                 </div>
-                <div className="text-[11px] opacity-90 tabular-nums">
+                <div className="text-[12px] opacity-90 tabular-nums">
                   اطمینان مبلغ: {toPersianDigits(Math.round((prefillCheck.amountConfidence ?? 0.7) * 100))}٪ · اطمینان صیاد:{' '}
                   {toPersianDigits(Math.round((prefillCheck.sayadConfidence ?? 0.7) * 100))}٪
                 </div>
@@ -1728,13 +1728,13 @@ export function QuickActionModal({
               <div className="font-bold text-[var(--text-primary)]">میانبرهای صفحه کلید و حرکت سریع</div>
               <div className="flex items-center justify-between">
                 <span>جست‌وجوی سریع و دستور همه‌جانبه</span>
-                <kbd className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono text-[11px] text-[var(--text-primary)]">
+                <kbd className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono text-[12px] text-[var(--text-primary)]">
                   Ctrl + K
                 </kbd>
               </div>
               <div className="flex items-center justify-between">
                 <span>بستن پنجره یا منوی باز</span>
-                <kbd className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono text-[11px] text-[var(--text-primary)]">
+                <kbd className="px-2 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] font-mono text-[12px] text-[var(--text-primary)]">
                   Esc
                 </kbd>
               </div>

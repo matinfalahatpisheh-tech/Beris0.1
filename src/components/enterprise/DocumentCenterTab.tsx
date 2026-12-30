@@ -148,24 +148,24 @@ export function DocumentCenterTab({ data, authToken, onSuccess, onError }: Props
                       v{fmtNum(doc.currentVersion)} · {doc.category}
                     </span>
                     {doc.accessScope === 'restricted' && (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-[var(--status-danger)] font-medium">
+                      <span className="inline-flex items-center gap-1 text-[12px] text-[var(--status-danger)] font-medium">
                         <Lock className="w-3 h-3" />
                         {t('محرمانه', 'Restricted')}
                       </span>
                     )}
                     {doc.isExpiringSoon && (
-                      <span className="text-[11px] text-[var(--status-warning)] font-semibold">
+                      <span className="text-[12px] text-[var(--status-warning)] font-semibold">
                         {t('نزدیک به انقضا:', 'Expiring soon:')} {doc.expiresAtIso}
                       </span>
                     )}
                   </div>
                   {doc.referenceUrlOrCode && (
-                    <span className="text-[11px] text-[var(--text-secondary)]">{doc.referenceUrlOrCode}</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">{doc.referenceUrlOrCode}</span>
                   )}
                 </div>
 
                 {doc.versionHistory.length > 0 && (
-                  <div className="text-[11px] text-[var(--text-secondary)] space-y-0.5">
+                  <div className="text-[12px] text-[var(--text-secondary)] space-y-0.5">
                     {doc.versionHistory.slice(-3).map((v) => (
                       <div key={v.version}>
                         v{fmtNum(v.version)} · {v.byName}: {v.note}

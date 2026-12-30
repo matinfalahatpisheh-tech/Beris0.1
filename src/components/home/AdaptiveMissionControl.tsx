@@ -68,11 +68,11 @@ export function AdaptiveMissionControl({
               {tr('مرکز فرمان امروز', 'Today mission control')}
             </h2>
           </div>
-          <p className="text-[11px] text-[var(--text-secondary)] mt-1">
+          <p className="text-[12px] text-[var(--text-secondary)] mt-1">
             {tr('مهم‌ترین اتفاق‌ها و تصمیم‌های این فضای کاری، بدون شلوغ‌کاری.', 'The most important signals and decisions in this workspace, without the noise.')}
           </p>
         </div>
-        <div className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums">
+        <div className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] tabular-nums">
           <span>{tr('اولویت‌ها', 'Priorities')}: {topPriorities.length}</span>
           <span aria-hidden="true">·</span>
           <span>{tr('هشدارها', 'Alerts')}: {topAlerts.length}</span>
@@ -97,7 +97,7 @@ export function AdaptiveMissionControl({
                 <Clock3 className="w-4 h-4 text-[var(--brand-primary)]" />
                 {tr('نیازمند توجه', 'Needs attention')}
               </h3>
-              <span className="text-[11px] text-[var(--text-secondary)]">{tr('بر اساس اولویت عملیاتی', 'Ranked by operational priority')}</span>
+              <span className="text-[12px] text-[var(--text-secondary)]">{tr('بر اساس اولویت عملیاتی', 'Ranked by operational priority')}</span>
             </div>
             {topPriorities.length === 0 ? (
               <p className="text-xs text-[var(--text-secondary)] py-3">{tr('اولویت بازی وجود ندارد.', 'No open priorities.')}</p>
@@ -119,7 +119,7 @@ export function AdaptiveMissionControl({
                       <span className="block text-[12px] leading-relaxed text-[var(--text-secondary)] mt-0.5">
                         {isEn ? item.reasonEn : item.reasonFa}
                       </span>
-                      <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                      <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
                         <span>{isEn ? item.ownerLabelEn : item.ownerLabelFa}</span>
                         <span aria-hidden="true">·</span>
                         <span>{isEn ? item.sourceLabelEn : item.sourceLabelFa}</span>
@@ -143,7 +143,7 @@ export function AdaptiveMissionControl({
               </h3>
               {alerts.length > 0 && (
                 <span
-                  className="text-[11px] font-semibold text-[var(--status-danger)] tabular-nums"
+                  className="text-[12px] font-semibold text-[var(--status-danger)] tabular-nums"
                   aria-label={tr(`${alerts.length} هشدار ثبت‌شده`, `${alerts.length} active alerts`)}
                 >
                   {alerts.length}
@@ -211,7 +211,7 @@ export function AdaptiveMissionControl({
             <div className="flex items-center gap-2 mb-3">
               <Activity className="w-4 h-4 text-[var(--text-secondary)]" />
               <h3 className="text-[13px] font-semibold">{tr('تازه‌ترین فعالیت', 'Recent activity')}</h3>
-              <span className="text-[11px] text-[var(--text-secondary)] ms-auto">{tr('از گزارش ممیزی', 'From audit log')}</span>
+              <span className="text-[12px] text-[var(--text-secondary)] ms-auto">{tr('از گزارش ممیزی', 'From audit log')}</span>
             </div>
             {recentActivities.length === 0 ? (
               <p className="text-xs text-[var(--text-secondary)]">{tr('فعالیتی در محدوده دسترسی شما ثبت نشده است.', 'No permitted activity yet.')}</p>
@@ -221,7 +221,7 @@ export function AdaptiveMissionControl({
                   <div key={event.id} className="py-2.5 first:pt-0.5 last:pb-0.5">
                     <div className="text-[13px] font-semibold truncate text-[var(--text-primary)]">{event.titleFa}</div>
                     <div className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">{event.summary}</div>
-                    <div className="text-[11px] text-[var(--text-secondary)] mt-1 flex flex-wrap gap-1.5 tabular-nums">
+                    <div className="text-[12px] text-[var(--text-secondary)] mt-1 flex flex-wrap gap-1.5 tabular-nums">
                       <span>{event.actorName}</span>
                       <span aria-hidden="true">·</span>
                       <span>{event.actorType === 'ai' ? tr('هوش مصنوعی', 'AI') : event.actorType === 'system' ? tr('سیستم', 'System') : tr('کاربر', 'User')}</span>

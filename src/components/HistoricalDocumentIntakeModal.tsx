@@ -584,7 +584,7 @@ export function HistoricalDocumentIntakeModal({
       maxWidthClass="max-w-[920px]"
       footer={
         <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div className="text-[11px] text-[var(--text-secondary)]">
+          <div className="text-[12px] text-[var(--text-secondary)]">
             {selected ? `${toPersianDigits(selected.analysis.records.length)} ردیف · ${confidenceLabel(selected.analysis.overallConfidence)} اطمینان کلی` : t('هنوز سندی تحلیل نشده است.', 'No document analyzed yet.')}
           </div>
           <div className="flex flex-wrap justify-end gap-2">
@@ -670,7 +670,7 @@ export function HistoricalDocumentIntakeModal({
                 className={`shrink-0 max-w-[240px] rounded-xl border px-3 py-2 text-start transition ${selected?.intakeId === item.intakeId ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)]/40' : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)]'}`}
               >
                 <span className="block truncate text-xs font-semibold">{item.sourceName}</span>
-                <span className="block truncate text-[10px] text-[var(--text-secondary)] mt-1">{KIND_LABELS[item.analysis.documentKind]} · {confidenceLabel(item.analysis.overallConfidence)}</span>
+                <span className="block truncate text-[12px] text-[var(--text-secondary)] mt-1">{KIND_LABELS[item.analysis.documentKind]} · {confidenceLabel(item.analysis.overallConfidence)}</span>
               </button>
             ))}
           </div>
@@ -680,19 +680,19 @@ export function HistoricalDocumentIntakeModal({
           <div className="space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="rounded-xl bg-[var(--bg-canvas)] p-3">
-                <p className="text-[10px] text-[var(--text-secondary)]">{t('نوع تشخیص', 'Detected type')}</p>
+                <p className="text-[12px] text-[var(--text-secondary)]">{t('نوع تشخیص', 'Detected type')}</p>
                 <p className="text-xs font-bold mt-1">{KIND_LABELS[selected.analysis.documentKind]}</p>
               </div>
               <div className="rounded-xl bg-[var(--bg-canvas)] p-3">
-                <p className="text-[10px] text-[var(--text-secondary)]">{t('اطمینان کلی', 'Overall confidence')}</p>
+                <p className="text-[12px] text-[var(--text-secondary)]">{t('اطمینان کلی', 'Overall confidence')}</p>
                 <p className="text-xs font-bold mt-1 tabular-nums">{confidenceLabel(selected.analysis.overallConfidence)}</p>
               </div>
               <div className="rounded-xl bg-[var(--bg-canvas)] p-3">
-                <p className="text-[10px] text-[var(--text-secondary)]">{t('ردیف استخراج‌شده', 'Extracted rows')}</p>
+                <p className="text-[12px] text-[var(--text-secondary)]">{t('ردیف استخراج‌شده', 'Extracted rows')}</p>
                 <p className="text-xs font-bold mt-1 tabular-nums">{toPersianDigits(selected.analysis.records.length)}</p>
               </div>
               <div className="rounded-xl bg-[var(--bg-canvas)] p-3">
-                <p className="text-[10px] text-[var(--text-secondary)]">{t('صفحات تخمینی', 'Estimated pages')}</p>
+                <p className="text-[12px] text-[var(--text-secondary)]">{t('صفحات تخمینی', 'Estimated pages')}</p>
                 <p className="text-xs font-bold mt-1 tabular-nums">{selected.analysis.estimatedPageCount ? toPersianDigits(selected.analysis.estimatedPageCount) : '—'}</p>
               </div>
             </div>
@@ -700,7 +700,7 @@ export function HistoricalDocumentIntakeModal({
             <GlassCard as="section" className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-bold">{t('اصل مدرک', 'Original document')}</h3>
-                <span className="text-[10px] text-[var(--text-secondary)]">
+                <span className="text-[12px] text-[var(--text-secondary)]">
                   {selected.previewDataUrl
                     ? t('فقط در حافظه همین جلسه', 'Session-only preview')
                     : t('فایل اصلی در تاریخچه نگهداری نمی‌شود', 'Original file is not stored in history')}
@@ -721,14 +721,14 @@ export function HistoricalDocumentIntakeModal({
                   />
                 </div>
               ) : (
-                <p className="rounded-xl bg-[var(--bg-canvas)] p-3 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                <p className="rounded-xl bg-[var(--bg-canvas)] p-3 text-[12px] leading-relaxed text-[var(--text-secondary)]">
                   {t('برای جلوگیری از نگهداری فایل خام، در تاریخچه فقط نتیجه استخراج و اثر انگشت فایل ذخیره می‌شود. برای مقایسه تصویری، فایل را دوباره بارگذاری کنید.', 'For privacy, history stores only the extracted result and file fingerprint. Re-upload the file to compare against the source image.')}
                 </p>
               )}
               <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3">
 
                 <h3 className="text-sm font-bold">{selected.analysis.title || selected.sourceName}</h3>
-                <span className="text-[10px] text-[var(--text-secondary)]">{selected.analysis.currency === 'mixed' ? 'واحد پول ترکیبی' : selected.analysis.currency === 'toman' ? 'تومان' : selected.analysis.currency === 'rial' ? 'ریال' : 'واحد پول نامشخص'}</span>
+                <span className="text-[12px] text-[var(--text-secondary)]">{selected.analysis.currency === 'mixed' ? 'واحد پول ترکیبی' : selected.analysis.currency === 'toman' ? 'تومان' : selected.analysis.currency === 'rial' ? 'ریال' : 'واحد پول نامشخص'}</span>
               </div>
               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{selected.analysis.summary}</p>
               {selected.analysis.partyName && (
@@ -740,7 +740,7 @@ export function HistoricalDocumentIntakeModal({
               {selected.analysis.warnings.length > 0 && (
                 <div className="rounded-xl bg-[var(--status-warning)]/10 p-3 space-y-1">
                   {selected.analysis.warnings.map((warning, index) => (
-                    <p key={index} className="text-[11px] text-[var(--status-warning)] flex items-start gap-1.5">
+                    <p key={index} className="text-[12px] text-[var(--status-warning)] flex items-start gap-1.5">
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" /> {warning}
                     </p>
                   ))}
@@ -762,7 +762,7 @@ export function HistoricalDocumentIntakeModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold">{t('ردیف‌های شناسایی‌شده', 'Recognized records')}</h3>
-                <p className="text-[10px] text-[var(--text-secondary)] mt-0.5">{t('فیلدها را قبل از ورود اصلاح کنید؛ اطمینان اولیه AI جدا باقی می‌ماند و اصلاح دستی مشخص می‌شود.', 'Correct fields before importing. Original AI confidence is preserved and manual edits are labeled.')}</p>
+                <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{t('فیلدها را قبل از ورود اصلاح کنید؛ اطمینان اولیه AI جدا باقی می‌ماند و اصلاح دستی مشخص می‌شود.', 'Correct fields before importing. Original AI confidence is preserved and manual edits are labeled.')}</p>
               </div>
               <button
                 type="button"
@@ -813,14 +813,14 @@ export function HistoricalDocumentIntakeModal({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
                         <span className="text-xs font-semibold">{toPersianDigits(record.rowIndex)} · {recordDisplayName(record)}</span>
-                        <span className="block text-[10px] text-[var(--text-secondary)] mt-0.5">
+                        <span className="block text-[12px] text-[var(--text-secondary)] mt-0.5">
                           {record.recordType} {record.pageNumber ? `· صفحه ${toPersianDigits(record.pageNumber)}` : ''}
                         </span>
                         {(record.manuallyEditedFields?.length ?? 0) > 0 && (
-                          <span className="inline-block mt-1 text-[9px] text-[var(--brand-primary)]">{t('اصلاح دستی', 'Manually edited')}</span>
+                          <span className="inline-block mt-1 text-[12px] text-[var(--brand-primary)]">{t('اصلاح دستی', 'Manually edited')}</span>
                         )}
                       </div>
-                      <span className={`text-[10px] font-semibold rounded-full px-2 py-1 ${record.confidence >= 0.85 ? 'bg-[var(--status-success)]/10 text-[var(--status-success)]' : 'bg-[var(--status-warning)]/10 text-[var(--status-warning)]'}`}>
+                      <span className={`text-[12px] font-semibold rounded-full px-2 py-1 ${record.confidence >= 0.85 ? 'bg-[var(--status-success)]/10 text-[var(--status-success)]' : 'bg-[var(--status-warning)]/10 text-[var(--status-warning)]'}`}>
                         {confidenceLabel(record.confidence)}
                       </span>
                     </div>
@@ -841,7 +841,7 @@ export function HistoricalDocumentIntakeModal({
                                 : null;
                         return (
                           <label key={key} className="rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2 min-w-0 space-y-1">
-                            <span className="block text-[10px] text-[var(--text-secondary)]">{label}</span>
+                            <span className="block text-[12px] text-[var(--text-secondary)]">{label}</span>
                             {options ? (
                               <select
                                 aria-label={ariaLabel}
@@ -865,7 +865,7 @@ export function HistoricalDocumentIntakeModal({
                               />
                             )}
                             {confidence !== undefined && (
-                              <span className="block text-[9px] text-[var(--text-tertiary)]">
+                              <span className="block text-[12px] text-[var(--text-tertiary)]">
                                 {t('اطمینان AI', 'AI confidence')}: {confidenceLabel(confidence)}
                                 {(record.manuallyEditedFields ?? []).includes(key) ? ` · ${t('اصلاح‌شده', 'edited')}` : ''}
                               </span>
@@ -875,13 +875,13 @@ export function HistoricalDocumentIntakeModal({
                       })}
                     </div>
                     {record.warnings.length > 0 && (
-                      <p className="text-[10px] text-[var(--status-warning)]">{record.warnings.join(' · ')}</p>
+                      <p className="text-[12px] text-[var(--status-warning)]">{record.warnings.join(' · ')}</p>
                     )}
                   </div>
                 );
               })}
               {activeRecords.length > 80 && (
-                <div className="p-3 text-[11px] text-[var(--text-secondary)]">
+                <div className="p-3 text-[12px] text-[var(--text-secondary)]">
                   {t('۸۰ ردیف نخست نمایش داده شده؛ خروجی CSV همه ردیف‌ها را دارد.', 'Showing first 80 rows. CSV contains all rows.')}
                 </div>
               )}
@@ -919,7 +919,7 @@ export function HistoricalDocumentIntakeModal({
                     {bankAccountsError ?? t('حساب بانکی فعال در دسترس نیست.', 'No active bank account is available.')}
                   </p>
                 )}
-                <p className="text-[10px] text-[var(--text-secondary)]">
+                <p className="text-[12px] text-[var(--text-secondary)]">
                   {t('تراکنش‌ها ابتدا به پیش‌نمایش سرور می‌روند؛ هنوز تطبیق یا ثبت مالی انجام نمی‌شود.', 'Rows are staged for review only. No reconciliation or financial posting happens yet.')}
                 </p>
               </div>
@@ -966,12 +966,12 @@ export function HistoricalDocumentIntakeModal({
                       ['نامعتبر', selected.staged.invalidRows],
                     ].map(([label, value]) => (
                       <div key={String(label)} className="rounded-lg bg-[var(--bg-canvas)] p-2">
-                        <span className="block text-[9px] text-[var(--text-secondary)]">{label}</span>
+                        <span className="block text-[12px] text-[var(--text-secondary)]">{label}</span>
                         <span className="block text-xs font-bold tabular-nums">{toPersianDigits(Number(value))}</span>
                       </div>
                     ))}
                   </div>
-                  <p className="text-[10px] text-[var(--text-secondary)]">
+                  <p className="text-[12px] text-[var(--text-secondary)]">
                     {selected.staged.committed
                       ? t('این بسته قبلاً ثبت قطعی شده است.', 'This batch has already been committed.')
                       : t('تا زمان فشردن دکمه ثبت قطعی، اطلاعات اصلی تغییر نمی‌کند. ردیف‌های تکراری و نامعتبر وارد نخواهند شد.', 'Business data remains unchanged until you approve the import. Duplicates and invalid rows are skipped.')}

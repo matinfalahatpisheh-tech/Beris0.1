@@ -39,6 +39,7 @@ import { assertActorPermission, enforceSegregationOfDuties, sodAudit } from './a
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { assertPostingDateOpen } from './periodLock.ts';
 import { runInTransaction } from './transaction.ts';
+import { roleLabelFa } from '../../src/engine/auditText.ts';
 
 export const ASSIGNABLE_ROLES: ReadonlySet<RoleId> = new Set<RoleId>([
   'admin',
@@ -261,7 +262,7 @@ export function upsertUserPolicyTx(
       action: 'به‌روزرسانی سیاست دسترسی کاربر',
       targetType: 'user_policy',
       targetId: nextPolicy.userId,
-      summary: `تنظیم سیاست «${nextPolicy.fullName}» (نقش: ${nextPolicy.role}، سقف: ${formatToman(nextPolicy.approvalLimitRial)})`,
+      summary: `تنظیم سیاست «${nextPolicy.fullName}» (نقش: ${roleLabelFa(nextPolicy.role)}، سقف: ${formatToman(nextPolicy.approvalLimitRial)})`,
       beforeJson: JSON.stringify(existing),
       afterJson: JSON.stringify(nextPolicy),
     });

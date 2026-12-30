@@ -334,7 +334,7 @@ export function PrototypeQuickCreate({
               </div>
 
               <div className="flex items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)] pb-safe">
-                <span className="text-[11px] text-[var(--text-secondary)]">
+                <span className="text-[12px] text-[var(--text-secondary)]">
                   داده نمایشی · بدون ارسال به سرور
                 </span>
                 <div className="flex items-center gap-2">

@@ -119,6 +119,7 @@ import {
   listOnboardingImportBatches,
   stageOnboardingImportTx,
 } from './server/services/dataImportService.ts';
+import { roleLabelFa } from './src/engine/auditText.ts';
 
 ensureServerSessionSecret();
 initDatabase();
@@ -332,7 +333,7 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
     action: 'ورود به سیستم',
     targetType: 'user',
     targetId: user.id,
-    summary: `${user.name} با نقش ${user.role} وارد شد`,
+    summary: `${user.name} با نقش ${roleLabelFa(user.role)} وارد شد`,
   });
 
   res.json({

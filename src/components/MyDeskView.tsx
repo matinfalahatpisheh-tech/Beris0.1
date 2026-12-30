@@ -367,7 +367,7 @@ export function MyDeskView({
                       key={sc.id}
                       type="button"
                       onClick={() => togglePersonalShortcut(sc.id)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
+                      className={`px-2.5 py-1 rounded-lg border text-[12px] font-medium cursor-pointer transition-colors ${
                         selected
                           ? 'bg-[var(--brand-primary-soft)] border-[var(--brand-primary)]/40 text-[var(--brand-primary)]'
                           : 'bg-[var(--bg-canvas)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
@@ -420,13 +420,13 @@ export function MyDeskView({
         {/* Personal Shortcuts Strip */}
         {activeShortcuts.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-hairline)]">
-            <span className="text-[11px] text-[var(--text-secondary)]">{t('میانبرهای من:', 'Shortcuts:')}</span>
+            <span className="text-[12px] text-[var(--text-secondary)]">{t('میانبرهای من:', 'Shortcuts:')}</span>
             {activeShortcuts.map((sc) => (
               <button
                 key={sc.id}
                 type="button"
                 onClick={() => handleShortcutClick(sc.id)}
-                className="min-h-[32px] px-3 rounded-lg bg-[var(--bg-surface-muted)] hover:bg-[var(--brand-primary-soft)] text-[11px] font-medium text-[var(--text-primary)] cursor-pointer transition-colors whitespace-nowrap"
+                className="min-h-[32px] px-3 rounded-lg bg-[var(--bg-surface-muted)] hover:bg-[var(--brand-primary-soft)] text-[12px] font-medium text-[var(--text-primary)] cursor-pointer transition-colors whitespace-nowrap"
               >
                 {isEn ? sc.labelEn : sc.labelFa}
               </button>
@@ -453,7 +453,7 @@ export function MyDeskView({
               className="w-full h-2 rounded-full overflow-hidden accent-[var(--brand-primary)]"
             />
             {bundle.performance.commissionRatePct !== null && (
-              <div className="text-[11px] text-[var(--text-secondary)]">
+              <div className="text-[12px] text-[var(--text-secondary)]">
                 {t(
                   `برآورد پورسانت (${fmtNum(bundle.performance.commissionRatePct)}٪): ${formatToman(bundle.performance.estimatedCommissionRial ?? 0)}`,
                   `Estimated commission (${fmtNum(bundle.performance.commissionRatePct)}%): ${formatToman(bundle.performance.estimatedCommissionRial ?? 0)}`
@@ -490,7 +490,7 @@ export function MyDeskView({
               <button
                 type="button"
                 onClick={() => setWorkspaceDensity(isCompact ? 'detailed' : 'compact')}
-                className="text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
+                className="text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer whitespace-nowrap"
               >
                 {isCompact ? t('نمایش با جزئیات', 'Detailed') : t('نمایش فشرده', 'Compact')}
               </button>
@@ -515,7 +515,7 @@ export function MyDeskView({
                   setTaskFilter(f.id);
                   setTaskPage(1);
                 }}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                className={`px-2.5 py-1.5 rounded-lg text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                   taskFilter === f.id
                     ? 'bg-[var(--bg-surface-solid)] text-[var(--text-primary)] shadow-sm'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -548,7 +548,7 @@ export function MyDeskView({
                         {task.titleFa}
                       </div>
                       {!isCompact && (
-                        <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                        <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
                           {task.metaFa}
                         </div>
                       )}
@@ -565,7 +565,7 @@ export function MyDeskView({
                       <div className="flex items-center gap-2">
                         <SourceTraceButton trace={task.trace} onInspect={onInspectTrace} />
                         {task.handoffItem?.stage === 'handed_off' && task.trace.actorName && (
-                          <span className="text-[11px] text-[var(--text-secondary)]">
+                          <span className="text-[12px] text-[var(--text-secondary)]">
                             {t('تحویل از:', 'From:')} {task.trace.actorName}
                           </span>
                         )}
@@ -576,7 +576,7 @@ export function MyDeskView({
                             type="button"
                             disabled={busyId === task.handoffItem.id}
                             onClick={() => handleAdvance(task.handoffItem!.id, 'disputed')}
-                            className="min-h-[34px] px-3 rounded-lg bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--status-danger)] text-[11px] font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            className="min-h-[34px] px-3 rounded-lg bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--status-danger)] text-[12px] font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
                             {t('رد / اختلاف', 'Dispute')}
                           </button>
@@ -593,7 +593,7 @@ export function MyDeskView({
                                   : 'completed'
                               )
                             }
-                            className="min-h-[34px] px-3.5 rounded-lg bg-[var(--brand-primary)] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            className="min-h-[34px] px-3.5 rounded-lg bg-[var(--brand-primary)] text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
                             {task.workTask.status === 'open' || task.workTask.status === 'accepted'
                               ? t('شروع انجام', 'Start')
@@ -604,7 +604,7 @@ export function MyDeskView({
                             type="button"
                             disabled={busyId === task.handoffItem.id}
                             onClick={() => handleAdvance(task.handoffItem!.id, task.nextStage!)}
-                            className="min-h-[34px] px-3.5 rounded-lg bg-[var(--brand-primary)] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            className="min-h-[34px] px-3.5 rounded-lg bg-[var(--brand-primary)] text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
                             {isEn ? task.nextStageLabelEn : task.nextStageLabelFa}
                           </button>
@@ -612,7 +612,7 @@ export function MyDeskView({
                           <button
                             type="button"
                             onClick={() => handleNavigate(task.target.pillar, task.target.subTarget)}
-                            className="text-[11px] font-medium text-[var(--brand-primary)] hover:underline cursor-pointer whitespace-nowrap"
+                            className="text-[12px] font-medium text-[var(--brand-primary)] hover:underline cursor-pointer whitespace-nowrap"
                           >
                             {t('مشاهده', 'Open')}
                           </button>
@@ -625,7 +625,7 @@ export function MyDeskView({
               {taskPageCount > 1 && (
                 <nav
                   aria-label={t('صفحه‌بندی وظایف', 'Task pagination')}
-                  className="flex items-center justify-center gap-3 pt-3 text-[11px] text-[var(--text-secondary)] tabular-nums"
+                  className="flex items-center justify-center gap-3 pt-3 text-[12px] text-[var(--text-secondary)] tabular-nums"
                 >
                   <button
                     type="button"
@@ -683,7 +683,7 @@ export function MyDeskView({
                   <div className="text-xs font-bold text-[var(--text-primary)] tabular-nums">
                     {t(`${fmtNum(pendingOcrCount)} سند OCR منتظر بررسی`, `${fmtNum(pendingOcrCount)} OCR items awaiting review`)}
                   </div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
+                  <div className="text-[12px] text-[var(--text-secondary)]">
                     {t('قفل‌شده تا بازبینی انسانی', 'Locked until human verification')}
                   </div>
                 </div>
@@ -706,7 +706,7 @@ export function MyDeskView({
                       <div className="font-semibold text-[var(--text-primary)] truncate">
                         {app.subjectFa}
                       </div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">
+                      <div className="text-[12px] text-[var(--text-secondary)]">
                         {app.requesterLabelFa} · {app.statusFa}
                       </div>
                     </div>
@@ -720,12 +720,12 @@ export function MyDeskView({
                     <button
                       type="button"
                       onClick={() => handleNavigate(app.target.pillar, app.target.subTarget)}
-                      className="text-[11px] font-semibold text-[var(--brand-primary)] hover:underline cursor-pointer"
+                      className="text-[12px] font-semibold text-[var(--brand-primary)] hover:underline cursor-pointer"
                     >
                       {t('بررسی و تأیید', 'Review & Approve')}
                     </button>
                   ) : (
-                    <div className="text-[11px] text-[var(--status-warning)] flex items-center gap-1">
+                    <div className="text-[12px] text-[var(--status-warning)] flex items-center gap-1">
                       <Lock className="w-3 h-3 shrink-0" />
                       <span>{app.blockedReasonFa}</span>
                     </div>
@@ -750,7 +750,7 @@ export function MyDeskView({
               <button
                 type="button"
                 onClick={onOpenPods}
-                className="text-[11px] font-semibold text-[var(--brand-primary)] hover:underline cursor-pointer whitespace-nowrap"
+                className="text-[12px] font-semibold text-[var(--brand-primary)] hover:underline cursor-pointer whitespace-nowrap"
               >
                 {t('مدیریت در غرفه‌ها', 'Open Pods')}
               </button>
@@ -772,7 +772,7 @@ export function MyDeskView({
               <div key={r.id} className="py-2.5 first:pt-1 last:pb-1 space-y-0.5">
                 <div className="font-semibold text-[var(--text-primary)]">{isEn ? r.titleEn : r.titleFa}</div>
                 <div className="text-[var(--text-secondary)]">{isEn ? r.scopeEn : r.scopeFa}</div>
-                <div className="text-[11px] text-[var(--text-secondary)]">{isEn ? r.basisEn : r.basisFa}</div>
+                <div className="text-[12px] text-[var(--text-secondary)]">{isEn ? r.basisEn : r.basisFa}</div>
               </div>
             ))}
           </div>
@@ -794,19 +794,19 @@ export function MyDeskView({
                 <div key={m.id} className="py-2.5 first:pt-1 last:pb-1 space-y-1">
                   <div className="flex items-start justify-between gap-2">
                     <span className="font-semibold text-[var(--text-primary)]">{m.titleFa}</span>
-                    <span className="text-[11px] text-[var(--text-secondary)] whitespace-nowrap">
+                    <span className="text-[12px] text-[var(--text-secondary)] whitespace-nowrap">
                       {missionStatusLabel(m.status)}
                     </span>
                   </div>
                   {!isSimple && (
-                    <div className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                    <div className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
                       {m.purposeFa} · {m.authorityLevelFa}
                     </div>
                   )}
                   <button
                     type="button"
                     onClick={() => handleNavigate(m.target.pillar, m.target.subTarget)}
-                    className="text-[11px] font-medium text-[var(--brand-primary)] hover:underline cursor-pointer"
+                    className="text-[12px] font-medium text-[var(--brand-primary)] hover:underline cursor-pointer"
                   >
                     {m.requiresHumanAction ? t('اقدام انسانی لازم', 'Action Required') : t('مشاهده جزئیات', 'Open Details')}
                   </button>
@@ -836,7 +836,7 @@ export function MyDeskView({
                   className="w-full py-2.5 first:pt-1 last:pb-1 text-start space-y-0.5 cursor-pointer hover:text-[var(--brand-primary)] transition-colors"
                 >
                   <div className="font-medium text-[var(--text-primary)]">{ev.titleFa}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
+                  <div className="text-[12px] text-[var(--text-secondary)]">
                     {ev.timeLabelFa} · {ev.categoryFa}
                   </div>
                 </button>

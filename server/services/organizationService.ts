@@ -5,6 +5,7 @@ import { revokeAllUserSessions } from '../auth.ts';
 import { insertAuditLogRow, loadUserPolicyRow, prepareCached } from '../db.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
+import { roleLabelFa } from '../../src/engine/auditText.ts';
 
 export type PositionPermissionRole =
   | 'owner'
@@ -370,7 +371,7 @@ export function createPositionTx(
       action: 'ایجاد سمت سازمانی',
       targetType: 'org_position',
       targetId: id,
-      summary: `ایجاد سمت «${title}» (${code}) با سطح دسترسی ${permissionRole}`,
+      summary: `ایجاد سمت «${title}» (${code}) با سطح دسترسی ${roleLabelFa(permissionRole)}`,
     });
 
     return {
@@ -623,7 +624,7 @@ export function createPermissionDelegationTx(
     if (!holdsRole || roleRank(delegatorRole) < roleRank(scopeRole)) {
       throw new HttpServiceError(
         403,
-        `امکان تفویض نقش «${scopeRole}» وجود ندارد زیرا خودتان دارای این اختیار نیستید.`
+        `امکان تفویض نقش «${roleLabelFa(scopeRole)}» وجود ندارد زیرا خودتان دارای این اختیار نیستید.`
       );
     }
   }
@@ -688,7 +689,7 @@ export function createPermissionDelegationTx(
       action: 'تفویض اختیار موقت',
       targetType: 'permission_delegation',
       targetId: id,
-      summary: `تفویض نقش ${scopeRole} (سقف ${requestedAmount}) به «${targetUser.name}» از ${startsAtIso} تا ${endsAtIso}`,
+      summary: `تفویض نقش ${roleLabelFa(scopeRole)} (سقف ${requestedAmount}) به «${targetUser.name}» از ${startsAtIso} تا ${endsAtIso}`,
       afterJson: JSON.stringify({ toUserId, scopeRole, maxAmountRial: requestedAmount, startsAtIso, endsAtIso, reason }),
     });
 
@@ -750,7 +751,7 @@ export function revokePermissionDelegationTx(
       action: 'لغو تفویض اختیار و ابطال نشست‌ها',
       targetType: 'permission_delegation',
       targetId: delegationId,
-      summary: `لغو تفویض نقش ${row.scope_role} و ابطال ${revokedSessions} نشست فعال کاربر${reason ? ` (${reason})` : ''}`,
+      summary: `لغو تفویض نقش ${roleLabelFa(row.scope_role)} و ابطال ${revokedSessions} نشست فعال کاربر${reason ? ` (${reason})` : ''}`,
     });
 
     return { ok: true, revokedSessions };

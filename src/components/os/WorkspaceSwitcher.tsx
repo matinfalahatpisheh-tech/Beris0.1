@@ -103,12 +103,12 @@ export function WorkspaceSwitcher({
     <div className="space-y-1.5">
       {/* Header distinguishing organizational role vs workspace lens */}
       <div className="px-2 py-1.5 border-b border-[var(--border-hairline)] space-y-1">
-        <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)]">
+        <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
           <span>{isEn ? 'Authorized Workspaces' : 'فضاهای کاری مجاز'}</span>
           <span className="tabular-nums font-medium">{fmtNum(authorized.length)}</span>
         </div>
         {ctx.activeUser && (
-          <div className="text-[10.5px] text-[var(--text-secondary)] truncate">
+          <div className="text-[12px] text-[var(--text-secondary)] truncate">
             {isEn
               ? `Role: ${roleLabel} · Focus only`
               : `نقش سازمانی: ${roleLabel} · بدون تغییر سطح دسترسی`}
@@ -157,7 +157,7 @@ export function WorkspaceSwitcher({
                   type="button"
                   onClick={() => toggleDept(dept)}
                   aria-expanded={!isDeptCollapsed}
-                  className="w-full px-2 py-1 rounded-md flex items-center justify-between text-[11px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]/60 cursor-pointer"
+                  className="w-full px-2 py-1 rounded-md flex items-center justify-between text-[12px] font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]/60 cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-1 truncate">
                     {isDeptCollapsed ? (
@@ -167,7 +167,7 @@ export function WorkspaceSwitcher({
                     )}
                     <span className="truncate">{dept}</span>
                   </span>
-                  <span className="text-[10px] tabular-nums">{fmtNum(items.length)}</span>
+                  <span className="text-[12px] tabular-nums">{fmtNum(items.length)}</span>
                 </button>
 
                 {!isDeptCollapsed && (
@@ -254,7 +254,7 @@ export function WorkspaceSwitcher({
             <div className="text-xs font-semibold text-[var(--text-primary)] truncate leading-tight">
               {isEn ? active.labelEn : active.labelFa}
             </div>
-            <div className="text-[11px] text-[var(--text-secondary)] truncate leading-tight">
+            <div className="text-[12px] text-[var(--text-secondary)] truncate leading-tight">
               {isEn ? active.departmentEn : active.departmentFa}
             </div>
           </div>

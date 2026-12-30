@@ -52,7 +52,7 @@
 }
 .svc-btn-primary {
   background: color-mix(in srgb, var(--brand-primary) 82%, #000);
-  color: #fff;
+  color: var(--text-on-brand, #fff);
   font-weight: 600;
 }
 .svc-btn-primary:hover:not(:disabled) {

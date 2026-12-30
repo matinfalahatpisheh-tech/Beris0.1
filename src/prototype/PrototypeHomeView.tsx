@@ -130,7 +130,7 @@ export function PrototypeHomeView({
               <span className="text-xs font-medium text-[var(--text-secondary)]">
                 {kpi.label}
               </span>
-              <span className="text-[11px] text-[var(--brand-primary)] whitespace-nowrap shrink-0">
+              <span className="text-[12px] text-[var(--brand-primary)] whitespace-nowrap shrink-0">
                 منشأ عدد
               </span>
             </div>

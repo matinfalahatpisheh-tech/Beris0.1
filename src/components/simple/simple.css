@@ -50,7 +50,7 @@
   line-height: var(--lh-17);
   /* The accent darkened a step, so a white label reads at 4.5:1 or better in every workspace colour. */
   background: color-mix(in srgb, var(--brand-primary) 82%, #000);
-  color: #fff;
+  color: var(--text-on-brand, #fff);
 }
 .simple-primary:hover { background: color-mix(in srgb, var(--brand-primary) 72%, #000); }
 /* The dark-theme accent is a light tint; white on it is unreadable, so the label turns dark. */
@@ -155,7 +155,7 @@
   display: grid;
   place-items: center;
   background: var(--brand-primary-soft);
-  color: var(--brand-primary);
+  color: var(--brand-ink);
 }
 .simple-source { overflow: hidden; }
 .simple-source-inner {
@@ -216,7 +216,7 @@
   position: relative;
   max-width: 100%;
   padding-inline: 4px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 14px;
   font-weight: 600;
   white-space: nowrap;

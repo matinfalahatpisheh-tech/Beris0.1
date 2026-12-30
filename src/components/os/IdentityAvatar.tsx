@@ -18,8 +18,8 @@ export interface IdentityAvatarProps {
 }
 
 const SIZE_CLASSES: Record<NonNullable<IdentityAvatarProps['size']>, string> = {
-  xs: 'w-5 h-5 text-[9px] rounded-full',
-  sm: 'w-7 h-7 text-[10px] rounded-full',
+  xs: 'w-5 h-5 text-[12px] rounded-full',
+  sm: 'w-7 h-7 text-[12px] rounded-full',
   md: 'w-9 h-9 text-xs rounded-2xl',
   lg: 'w-11 h-11 text-sm rounded-2xl',
 };

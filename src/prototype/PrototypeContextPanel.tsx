@@ -121,7 +121,7 @@ export function PrototypeContextPanel({
                   <h2 className="text-base font-bold text-[var(--text-primary)] truncate">
                     {headerTitle}
                   </h2>
-                  <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 truncate">
+                  <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">
                     {headerSubtitle}
                   </p>
                 </div>

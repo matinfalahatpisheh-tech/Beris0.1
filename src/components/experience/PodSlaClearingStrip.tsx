@@ -79,7 +79,7 @@ export function PodSlaClearingStrip({ authToken }: PodSlaClearingStripProps) {
       <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)] shrink-0">
         <GitBranch className="w-4 h-4 text-[var(--brand-primary)]" />
         <span>{t('وضعیت SLA اتاق‌های همکاری', 'Work-Pod SLA Clearing')}</span>
-        <span className="text-[11px] font-normal text-[var(--text-secondary)]">
+        <span className="text-[12px] font-normal text-[var(--text-secondary)]">
           ({fmt(data.totalOpen)} {t('باز', 'open')} · {fmt(data.totalOverdue)} {t('عقب‌افتاده', 'overdue')})
         </span>
       </div>
@@ -93,7 +93,7 @@ export function PodSlaClearingStrip({ authToken }: PodSlaClearingStripProps) {
                 ? 'text-[var(--status-warning)] border-[var(--status-warning)]/35 bg-[var(--brand-gold-soft)]'
                 : 'text-[var(--status-success)] border-[var(--border-hairline)] bg-[var(--bg-canvas)]';
           return (
-            <div key={pod.podId} className={`rounded-xl border px-2.5 py-1 inline-flex items-center gap-1.5 text-[11px] ${tone}`}>
+            <div key={pod.podId} className={`rounded-xl border px-2.5 py-1 inline-flex items-center gap-1.5 text-[12px] ${tone}`}>
               <span className="font-semibold text-[var(--text-primary)]">{pod.podName}</span>
               <span>
                 {fmt(pod.openCount)}/{fmt(pod.overdueCount)}

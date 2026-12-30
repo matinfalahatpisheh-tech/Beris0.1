@@ -533,7 +533,7 @@ export function AnalyticsCenterView({
                     type="button"
                     onClick={() => handleToggleAutomation(rule.id)}
                     disabled={busyAutomationId !== null}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-full text-[12px] font-semibold cursor-pointer ${
                       rule.enabled
                         ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
                         : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]'

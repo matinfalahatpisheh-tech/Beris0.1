@@ -218,7 +218,7 @@ export function SettingsView({
                   key={mode.id}
                   type="button"
                   onClick={() => wsCtx.setAccentTheme(mode.id)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] border cursor-pointer transition-colors ${
+                  className={`px-2.5 py-1 rounded-full text-[12px] border cursor-pointer transition-colors ${
                     wsCtx.uiPrefs.accentTheme === mode.id
                       ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold'
                       : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'

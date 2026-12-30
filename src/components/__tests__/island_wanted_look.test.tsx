@@ -173,21 +173,24 @@ describe('Header: new task, search and the icon group', () => {
     return { onSelectPillar };
   }
 
-  it('the search pill in the header opens the one search, in the island', () => {
+  it('the island is the search of the header: one field, and focusing it opens the search', () => {
     renderShell();
     const header = screen.getByRole('banner');
-    // A button, not a second field: there is still one place to type.
-    expect(within(header).queryByRole('textbox')).toBeNull();
-    expect(within(header).queryByRole('combobox')).toBeNull();
-    fireEvent.click(within(header).getByRole('button', { name: /جستجوی مشتری، فاکتور، کالا، چک یا وظیفه/ }));
+    // No separate search pill: the island itself sits in the header, so there is still one place to type.
+    expect(within(header).queryByRole('button', { name: /جستجوی مشتری، فاکتور، کالا، چک یا وظیفه/ })).toBeNull();
+    const field = within(header).getByRole('combobox', { name: INPUT_LABEL });
+    expect(header.contains(island())).toBe(true);
+    fireEvent.focus(field);
     expect(mode()).toBe('open-search');
     expect(screen.getAllByRole('combobox', { name: INPUT_LABEL })).toHaveLength(1);
   });
 
-  it('the header bell and the command button open the island too', () => {
+  it('the inbox is one button, inside the island, and the command button opens the island too', () => {
     renderShell();
     const header = screen.getByRole('banner');
-    fireEvent.click(within(header).getByRole('button', { name: 'اعلان‌ها' }));
+    // No second bell beside the island.
+    expect(within(header).queryByRole('button', { name: 'اعلان‌ها' })).toBeNull();
+    fireEvent.click(within(island()).getByRole('button', { name: INBOX_LABEL }));
     expect(mode()).toBe('attention');
     fireEvent.keyDown(island(), { key: 'Escape' });
     fireEvent.click(within(header).getByRole('button', { name: 'فرمان‌ها و ایجاد سریع' }));

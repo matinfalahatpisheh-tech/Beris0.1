@@ -24,11 +24,11 @@ export interface AccentThemeOption {
 }
 
 export const ACCENT_THEME_OPTIONS: readonly AccentThemeOption[] = [
-  { id: 'teal', labelFa: 'فیروزه‌ای بریس', labelEn: 'Beris Teal', swatchLight: '#0B877A', swatchDark: '#2DD4BF' },
+  { id: 'teal', labelFa: 'فیروزه‌ای بریس', labelEn: 'Beris Teal', swatchLight: '#0B8478', swatchDark: '#2DD4BF' },
   { id: 'indigo', labelFa: 'نیلی مالی', labelEn: 'Indigo', swatchLight: '#4F46E5', swatchDark: '#818CF8' },
-  { id: 'emerald', labelFa: 'سبز فروش', labelEn: 'Emerald', swatchLight: '#059669', swatchDark: '#34D399' },
+  { id: 'emerald', labelFa: 'سبز فروش', labelEn: 'Emerald', swatchLight: '#04865E', swatchDark: '#34D399' },
   { id: 'amber', labelFa: 'کهربایی خرید', labelEn: 'Amber', swatchLight: '#B45309', swatchDark: '#FBBF24' },
-  { id: 'sky', labelFa: 'لاجوردی انبار', labelEn: 'Sky Blue', swatchLight: '#0284C7', swatchDark: '#38BDF8' },
+  { id: 'sky', labelFa: 'لاجوردی انبار', labelEn: 'Sky Blue', swatchLight: '#027CBB', swatchDark: '#38BDF8' },
   { id: 'rose', labelFa: 'یاقوتی منابع انسانی', labelEn: 'Rose', swatchLight: '#BE123C', swatchDark: '#FB7185' },
   { id: 'violet', labelFa: 'بنفش تخصصی', labelEn: 'Violet', swatchLight: '#7C3AED', swatchDark: '#A78BFA' },
   { id: 'cobalt', labelFa: 'آبی کبالت', labelEn: 'Cobalt', swatchLight: '#2563EB', swatchDark: '#60A5FA' },
@@ -173,7 +173,7 @@ export function resolveEffectiveAccent(
 
 export function getAccentSwatch(accent: AccentSwatchId, darkMode = false): string {
   const found = ACCENT_THEME_OPTIONS.find((opt) => opt.id === accent);
-  if (!found) return darkMode ? '#2DD4BF' : '#0B877A';
+  if (!found) return darkMode ? '#2DD4BF' : '#0B8478';
   return darkMode ? found.swatchDark : found.swatchLight;
 }
 

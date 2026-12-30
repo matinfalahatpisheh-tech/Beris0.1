@@ -196,16 +196,16 @@ export function OnboardingGuideCard({
                   <div className={`text-xs font-semibold ${done ? 'text-[var(--text-secondary)] line-through' : 'text-[var(--text-primary)]'}`}>
                     {isEn ? step.titleEn : step.titleFa}
                     {step.skipped && !done && (
-                      <span className="ms-2 text-[10px] font-normal text-[var(--text-secondary)]">
+                      <span className="ms-2 text-[12px] font-normal text-[var(--text-secondary)]">
                         ({t('رد شده', 'Skipped')})
                       </span>
                     )}
                   </div>
-                  <div className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                  <div className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
                     {isEn ? step.descriptionEn : step.descriptionFa}
                   </div>
                   {step.phaseNoteFa && (
-                    <div className="text-[10.5px] text-[var(--brand-primary)] mt-1">
+                    <div className="text-[12px] text-[var(--brand-primary)] mt-1">
                       {isEn ? step.phaseNoteEn : step.phaseNoteFa}
                     </div>
                   )}
@@ -219,7 +219,7 @@ export function OnboardingGuideCard({
                       <button
                         type="button"
                         onClick={onOpenQuickScan}
-                        className="min-h-[32px] px-2.5 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[32px] px-2.5 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                       >
                         <Upload className="w-3 h-3" />
                         <span>{t('اسکن', 'Scan')}</span>
@@ -227,7 +227,7 @@ export function OnboardingGuideCard({
                       <button
                         type="button"
                         onClick={onOpenImportExcel}
-                        className="min-h-[32px] px-2.5 rounded-lg bg-[var(--bg-surface-muted)] text-[var(--text-primary)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                        className="min-h-[32px] px-2.5 rounded-lg bg-[var(--bg-surface-muted)] text-[var(--text-primary)] text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer"
                       >
                         <FileSpreadsheet className="w-3 h-3" />
                         <span>{t('اکسل', 'Excel')}</span>
@@ -235,7 +235,7 @@ export function OnboardingGuideCard({
                       <button
                         type="button"
                         onClick={onOpenNewSale}
-                        className="min-h-[32px] px-2.5 rounded-lg bg-[var(--bg-surface-muted)] text-[var(--text-primary)] text-[11px] font-medium cursor-pointer"
+                        className="min-h-[32px] px-2.5 rounded-lg bg-[var(--bg-surface-muted)] text-[var(--text-primary)] text-[12px] font-medium cursor-pointer"
                       >
                         {t('شروع از صفر', 'Scratch')}
                       </button>
@@ -244,7 +244,7 @@ export function OnboardingGuideCard({
                     <button
                       type="button"
                       onClick={() => onTriggerAction(step.actionKind)}
-                      className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
                     >
                       <span>{t('تکمیل', 'Set up')}</span>
                       <ArrowIcon className="w-3 h-3" />
@@ -257,7 +257,7 @@ export function OnboardingGuideCard({
                       disabled={busyStep === step.id}
                       onClick={() => void updateState(step.id, { markSkipped: step.id })}
                       aria-label={t(`رد کردن ${step.titleFa}`, `Skip ${step.titleEn}`)}
-                      className="min-h-[32px] px-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      className="min-h-[32px] px-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] text-[12px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
                     >
                       <SkipForward className="w-3 h-3" />
                       <span className="hidden sm:inline">{t('بعداً', 'Skip')}</span>

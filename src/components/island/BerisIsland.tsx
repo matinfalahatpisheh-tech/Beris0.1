@@ -9,8 +9,10 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  useLayoutEffect,
 } from 'react';
 import { motion, useMotionValue, useReducedMotion } from 'motion/react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   ArrowUp,
@@ -206,6 +208,9 @@ const WAVE_LONG = 22;
  * live status. The container element is never unmounted; it morphs between sizes with the shared
  * spring while its content cross-fades.
  */
+/** The header element the island moves into on a desk screen. */
+export const ISLAND_HEADER_SLOT_ID = 'beris-island-slot';
+
 export function BerisIsland(props: BerisIslandProps) {
   const {
     isEn = false,
@@ -286,6 +291,14 @@ export function BerisIsland(props: BerisIslandProps) {
   });
 
   const isOpen = mode !== 'idle';
+
+  // On a desk the island lives in the header's centre slot, as one compact capsule that grows only while
+  // it is doing something. Phones and Simple mode keep it at the bottom, where their tab bar is.
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    setHeaderSlot(!isMobile && !tabsPersistent ? document.getElementById(ISLAND_HEADER_SLOT_ID) : null);
+  }, [isMobile, tabsPersistent]);
+  const topDocked = headerSlot !== null;
 
   useEffect(() => {
     setRecent(loadRecentSearches(scopeKey));
@@ -422,11 +435,11 @@ export function BerisIsland(props: BerisIslandProps) {
   // Minimise on scroll down (desktop), restore on scroll up / pointer approach / focus.
   // ---------------------------------------------------------------------------------------
   useEffect(() => {
-    if (tabsPersistent) setMinimized(false);
-  }, [tabsPersistent]);
+    if (tabsPersistent || topDocked) setMinimized(false);
+  }, [tabsPersistent, topDocked]);
 
   useEffect(() => {
-    if (isMobile || isOpen || tabsPersistent) return;
+    if (isMobile || isOpen || tabsPersistent || topDocked) return;
     let lastY = window.scrollY;
     let frame: number | null = null;
     const onScroll = () => {
@@ -450,13 +463,18 @@ export function BerisIsland(props: BerisIslandProps) {
       window.removeEventListener('pointermove', onPointerMove);
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [isMobile, isOpen, tabsPersistent]);
+  }, [isMobile, isOpen, tabsPersistent, topDocked]);
 
   // Expose the resting height so the page can pad its bottom and nothing is ever covered.
   useEffect(() => {
     const root = typeof document !== 'undefined' ? document.documentElement : null;
     const el = containerRef.current;
     if (!root || !el || isOpen || minimized) return;
+    if (topDocked) {
+      // Nothing floats over the page's end any more; keep a quiet margin.
+      root.style.setProperty('--island-clearance', '40px');
+      return;
+    }
     const gap = isMobile ? 10 + 12 : 16 + 16;
     const apply = () => {
       // Layout height: a press scale or a spring in flight must not change how much room the page keeps.
@@ -468,7 +486,7 @@ export function BerisIsland(props: BerisIslandProps) {
     const observer = new ResizeObserver(apply);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [isOpen, minimized, isMobile]);
+  }, [isOpen, minimized, isMobile, topDocked]);
   useEffect(
     () => () => {
       document.documentElement.style.removeProperty('--island-clearance');
@@ -835,8 +853,9 @@ export function BerisIsland(props: BerisIslandProps) {
   const tabsShown = Boolean(mobileTabs) && (isMobile || tabsPersistent);
   const showStrip = Boolean(pageContext) && !isOpen && !minimized && !takeover && !capsuleEvent;
   // With a tab bar in the surface (phones, Simple mode) the inbox sits in the row; otherwise it is its own round button.
-  const inboxInside = isMobile || tabsShown;
-  const canCollapse = !isMobile && !tabsPersistent;
+  // In the header capsule the inbox is one small button in the row, with its count.
+  const inboxInside = isMobile || tabsShown || topDocked;
+  const canCollapse = !isMobile && !tabsPersistent && !topDocked;
   const layoutKey = [
     mode,
     minimized,
@@ -1055,8 +1074,10 @@ export function BerisIsland(props: BerisIslandProps) {
       ? tr('پیام به بریس…', 'Message Beris…')
       : mode === 'create'
         ? tr('جست‌وجو در کارها…', 'Filter actions…')
-        : mode === 'idle' && pageContext?.placeholder
-          ? pageContext.placeholder
+        : mode === 'idle' && topDocked
+          ? tr('جستجو و فرمان', 'Search and commands')
+          : mode === 'idle' && pageContext?.placeholder
+            ? pageContext.placeholder
           : tr('جست‌وجو یا از بریس بپرس…', 'Search or ask Beris…');
 
   const liveGlyph = (kind: string, bars = WAVE_SHORT) => {
@@ -1241,7 +1262,7 @@ export function BerisIsland(props: BerisIslandProps) {
                 onClick={(event) => go({ type: 'open', mode: 'conversation' }, { invoker: event.currentTarget })}
                 aria-label={tr('گفتگوهای قبلی با بریس', 'Earlier conversation with Beris')}
                 title={tr('گفتگوهای قبلی با بریس (Ctrl+J)', 'Earlier conversation with Beris (Ctrl+J)')}
-                className="island-icon-btn island-press island-roomy-only"
+                className="island-icon-btn island-press island-roomy-only island-capsule-hidden"
               >
                 <History className="w-[18px] h-[18px]" strokeWidth={1.75} />
               </button>
@@ -1251,13 +1272,21 @@ export function BerisIsland(props: BerisIslandProps) {
                   onClick={(event) => go({ type: 'open', mode: 'create' }, { invoker: event.currentTarget })}
                   aria-label={tr('ایجاد سریع', 'Quick create')}
                   title={tr('ایجاد سریع (Ctrl+N)', 'Quick create (Ctrl+N)')}
-                  className="island-icon-btn island-press"
+                  className="island-icon-btn island-press island-capsule-hidden"
                 >
                   <LayoutGrid className="w-[18px] h-[18px]" strokeWidth={1.75} />
                 </button>
               )}
             </div>
           }
+          {topDocked && !isOpen && (
+            <span
+              className={`island-status-dot ${isOffline ? 'is-offline' : ''}`}
+              role="img"
+              aria-label={isOffline ? tr('آفلاین', 'Offline') : tr('آنلاین', 'Online')}
+              title={isOffline ? tr('آفلاین', 'Offline') : tr('آنلاین', 'Online')}
+            />
+          )}
           <input
             ref={inputRef}
             type="text"
@@ -1308,6 +1337,11 @@ export function BerisIsland(props: BerisIslandProps) {
           {live.count ? <span className="tabular-nums">{fmtNum(live.count)}</span> : null}
         </button>
       )}
+      {topDocked && !isOpen && !takeover && !query && (
+        <kbd className="island-kbd island-top-kbd" aria-hidden="true">
+          Ctrl K
+        </kbd>
+      )}
       {!takeover && pageStrip}
       {inboxInside && inboxButton}
       {(isOpen || takeover) && voiceButton}
@@ -1343,10 +1377,11 @@ export function BerisIsland(props: BerisIslandProps) {
     </div>
   );
 
-  return (
+  const island = (
     <div
       data-testid="beris-island-anchor"
-      className={`island-anchor no-print ${
+      data-island-dock={topDocked ? 'top' : 'bottom'}
+      className={`island-anchor no-print ${topDocked ? 'island-anchor-top ' : ''}${
         noRail ? 'island-anchor-no-rail' : sidebarCollapsed ? 'island-anchor-rail-collapsed' : 'island-anchor-rail-expanded'
       }`}
     >
@@ -1409,4 +1444,5 @@ export function BerisIsland(props: BerisIslandProps) {
       </motion.div>
     </div>
   );
+  return topDocked && headerSlot ? createPortal(island, headerSlot) : island;
 }

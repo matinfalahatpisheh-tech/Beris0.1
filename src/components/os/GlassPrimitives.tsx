@@ -369,7 +369,7 @@ export function InlineDecisionTwin({ summary }: { summary: DecisionTwinSummary }
       </div>
 
       {summary.warningFa && (
-        <p className="text-[11px] leading-relaxed text-[var(--status-warning)] font-medium pt-1">
+        <p className="text-[12px] leading-relaxed text-[var(--status-warning)] font-medium pt-1">
           {summary.warningFa}
         </p>
       )}
@@ -464,7 +464,7 @@ export function SourceTraceTimelineSheet({
                       {step.done && <CheckCircle2 className="w-3.5 h-3.5 text-[var(--status-success)] shrink-0" />}
                     </div>
                     <p className="text-xs text-[var(--text-secondary)] mt-1 leading-relaxed">{step.desc}</p>
-                    <div className="text-[11px] text-[var(--text-secondary)]/85 mt-1 tabular-nums">{step.meta}</div>
+                    <div className="text-[12px] text-[var(--text-secondary)]/85 mt-1 tabular-nums">{step.meta}</div>
                   </div>
                 </div>
               );

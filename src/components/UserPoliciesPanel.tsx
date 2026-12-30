@@ -308,7 +308,7 @@ export function UserPoliciesPanel({
                         prev.includes(w.id) ? prev.filter((id) => id !== w.id) : [...prev, w.id]
                       )
                     }
-                    className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
+                    className={`px-2.5 py-1.5 rounded-lg border text-[12px] font-medium cursor-pointer transition-colors ${
                       checked
                         ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
                         : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
@@ -336,7 +336,7 @@ export function UserPoliciesPanel({
                       prev.includes(grp.id) ? prev.filter((id) => id !== grp.id) : [...prev, grp.id]
                     )
                   }
-                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
+                  className={`px-2.5 py-1.5 rounded-lg border text-[12px] font-medium cursor-pointer transition-colors ${
                     checked
                       ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
                       : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'

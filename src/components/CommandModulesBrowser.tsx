@@ -170,7 +170,7 @@ export function CommandModulesBrowser({
                 <Stethoscope className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
                 <span>افزونه لوازم پزشکی</span>
               </div>
-              <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+              <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
                 {medicalEnabled ? 'فعال · بچ، انقضا و قرارداد بیمارستانی' : 'غیرفعال · هسته عمومی خالص'}
               </div>
             </div>
@@ -195,7 +195,7 @@ export function CommandModulesBrowser({
                 <Users className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
                 <span>منابع انسانی و حقوق</span>
               </div>
-              <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+              <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
                 {hrEnabled ? 'فعال · لیست حقوق و پرسنل' : 'غیرفعال'}
               </div>
             </div>
@@ -220,7 +220,7 @@ export function CommandModulesBrowser({
                 <Building2 className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
                 <span>دارایی‌های ثابت</span>
               </div>
-              <div className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+              <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
                 {assetsEnabled ? 'فعال · ثبت و استهلاک اموال' : 'غیرفعال'}
               </div>
             </div>
@@ -239,7 +239,7 @@ export function CommandModulesBrowser({
           <GlassCard key={group.id} as="section" className="space-y-3">
             <div>
               <h3 className="text-sm font-bold text-[var(--text-primary)]">{group.title}</h3>
-              <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">{group.subtitle}</p>
+              <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{group.subtitle}</p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {group.items.map((item) => {
@@ -264,7 +264,7 @@ export function CommandModulesBrowser({
                       <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
                         {item.title}
                       </div>
-                      <div className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                      <div className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-snug">
                         {disabledByProfile ? 'برای فعال‌سازی کلیک کنید' : item.subtitle}
                       </div>
                     </div>

@@ -1,0 +1,3 @@
+- [Design and engineering authorities](design-and-engineering-authorities.md) — Beris work must follow NN/g, Laws of UX, Apple HIG, Material, Fowler, Beck, Mollick, Ng
+- [Beris UI direction](beris-ui-direction.md) — calm Apple-like dashboard, compact island in the top bar, visible edges in light mode; open asks: BI agent, sign-up workflow
+- [Beris machine notes](beris-machine-notes.md) — run dev on port 3210, browser tool is the user's Chrome, npm not bun, slow under tests

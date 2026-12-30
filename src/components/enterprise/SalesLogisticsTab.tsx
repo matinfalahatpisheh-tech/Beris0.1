@@ -269,7 +269,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
               {t('سفارش مشتری را یک‌بار ثبت کنید؛ ارسال و فاکتور در مراحل بعدی انجام می‌شوند.', 'Create the customer order once. Dispatch and invoicing follow as separate steps.')}
             </p>
             {(workspace.parties.length === 0 || warehouses.length === 0 || workspace.products.length === 0) && (
-              <p className="text-[11px] text-[var(--status-warning)] mt-2">
+              <p className="text-[12px] text-[var(--status-warning)] mt-2">
                 {t('برای شروع، مشتری، انبار و حداقل یک کالا باید در بریس ثبت شده باشند.', 'Add a customer, warehouse, and at least one product before creating an order.')}
               </p>
             )}
@@ -326,7 +326,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                         <span className="text-[var(--text-secondary)]">
                           {' · '}{so.partyName} · {formatToman(so.totalAmountRial)}
                         </span>
-                        <div className="text-[11px] text-[var(--text-secondary)]">
+                        <div className="text-[12px] text-[var(--text-secondary)]">
                           {statusLabel}
                           {so.invoiceNumber && (
                             <span className="text-[var(--status-success)]">
@@ -364,7 +364,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                         {canCancelOrder(so) &&
                           (cancelConfirmId === so.id ? (
                             <span className="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label={t('تأیید لغو سفارش', 'Confirm order cancellation')}>
-                              <span className="text-[11px] text-[var(--status-danger)]">
+                              <span className="text-[12px] text-[var(--status-danger)]">
                                 {t('سفارش لغو شود؟ این کار قابل بازگشت نیست.', 'Cancel this order? This cannot be undone.')}
                               </span>
                               <button
@@ -444,7 +444,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
 
                     <div className="space-y-1 rounded-xl bg-[var(--bg-canvas)]/70 px-3 py-2">
                       {so.lines.map((line) => (
-                        <div key={line.productId} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div key={line.productId} className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
                           <span className="text-[var(--text-secondary)]">{line.productName}</span>
                           <span className="font-medium tabular-nums">
                             {fmtNum(line.deliveredQty ?? 0)} {t('ارسال‌شده', 'dispatched')} / {fmtNum(line.qty)}
@@ -511,7 +511,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                         {' · '}{dlv.partyName}
                         {dlv.driverName ? ` · ${dlv.driverName}` : ''}
                       </span>
-                      <div className="text-[11px] text-[var(--text-secondary)]">
+                      <div className="text-[12px] text-[var(--text-secondary)]">
                         {label}
                         {dlv.proofOfDeliveryNote ? ` · ${t('رسید:', 'PoD:')} ${dlv.proofOfDeliveryNote}` : ''}
                       </div>
@@ -702,7 +702,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-xs font-bold">{t('اقلام سفارش', 'Order items')}</h3>
-              <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">{t('هر کالا را فقط یک‌بار انتخاب کنید؛ تعداد را همان‌جا تغییر دهید.', 'Add each product once and adjust its quantity on the same line.')}</p>
+              <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{t('هر کالا را فقط یک‌بار انتخاب کنید؛ تعداد را همان‌جا تغییر دهید.', 'Add each product once and adjust its quantity on the same line.')}</p>
             </div>
             <button
               type="button"
@@ -733,7 +733,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
               return (
                 <div key={line.id} className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-[var(--text-secondary)]">{t('کالای', 'Item')} {fmtNum(index + 1)}</span>
+                    <span className="text-[12px] font-semibold text-[var(--text-secondary)]">{t('کالای', 'Item')} {fmtNum(index + 1)}</span>
                     <button
                       type="button"
                       disabled={orderSubmitting || orderLines.length === 1}
@@ -746,7 +746,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1.7fr)_minmax(90px,0.7fr)_minmax(130px,1fr)] gap-2">
                     <label className="block space-y-1">
-                      <span className="text-[11px] text-[var(--text-secondary)]">{t('کالا', 'Product')}</span>
+                      <span className="text-[12px] text-[var(--text-secondary)]">{t('کالا', 'Product')}</span>
                       <select
                         value={line.productId}
                         disabled={orderSubmitting}
@@ -766,7 +766,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                       </select>
                     </label>
                     <label className="block space-y-1">
-                      <span className="text-[11px] text-[var(--text-secondary)]">{t('تعداد', 'Quantity')}</span>
+                      <span className="text-[12px] text-[var(--text-secondary)]">{t('تعداد', 'Quantity')}</span>
                       <input
                         type="number"
                         min={1}
@@ -782,7 +782,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                       />
                     </label>
                     <label className="block space-y-1">
-                      <span className="text-[11px] text-[var(--text-secondary)]">{currencyDisplay === 'toman' ? t('قیمت واحد (تومان)', 'Unit price (Toman)') : t('قیمت واحد (ریال)', 'Unit price (Rial)')}</span>
+                      <span className="text-[12px] text-[var(--text-secondary)]">{currencyDisplay === 'toman' ? t('قیمت واحد (تومان)', 'Unit price (Toman)') : t('قیمت واحد (ریال)', 'Unit price (Rial)')}</span>
                       <input
                         type="number"
                         min={0}
@@ -799,7 +799,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                       />
                     </label>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
                     <span className="text-[var(--text-secondary)]">
                       {selectedProduct && !line.unitPriceDisplay.trim()
                         ? t(`قیمت پیش‌فرض: ${formatMoney(selectedProduct.unitPriceRial)}`, `Default price: ${formatMoney(selectedProduct.unitPriceRial)}`)
@@ -821,7 +821,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
           </p>
         )}
 
-        <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+        <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
           {t('ثبت سفارش به‌تنهایی موجودی را کم نمی‌کند. کاهش موجودی فقط هنگام ارسال واقعی انجام می‌شود.', 'Creating an order does not change stock. Inventory is reduced only when the goods are actually dispatched.')}
         </p>
       </GlassSheet>
@@ -871,10 +871,10 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
             <div key={line.productId} className="grid grid-cols-[minmax(0,1fr)_100px] items-center gap-3 rounded-xl border border-[var(--border-hairline)] p-3">
               <div className="min-w-0">
                 <p className="text-xs font-semibold truncate">{line.productName}</p>
-                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">{t('مانده سفارش', 'Remaining')}: {fmtNum(line.remainingQty)}</p>
+                <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{t('مانده سفارش', 'Remaining')}: {fmtNum(line.remainingQty)}</p>
               </div>
               <label className="block space-y-1">
-                <span className="text-[10px] text-[var(--text-secondary)]">{t('مقدار ارسال', 'Dispatch qty')}</span>
+                <span className="text-[12px] text-[var(--text-secondary)]">{t('مقدار ارسال', 'Dispatch qty')}</span>
                 <input
                   type="number"
                   min={0}
@@ -898,7 +898,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
             {dispatchError}
           </p>
         )}
-        <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+        <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">
           {t('ارسال فقط پس از بررسی موجودی همان انبار ثبت می‌شود. در صورت خطا، هیچ بخشی از حواله ثبت نخواهد شد.', 'Dispatch is checked against stock in the selected warehouse. On failure, the whole shipment is rolled back.')}
         </p>
       </GlassSheet>

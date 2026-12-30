@@ -324,7 +324,7 @@ export function WorkCenterView({
               )}
             </p>
             {data && (
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)] tabular-nums pt-0.5">
+              <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)] tabular-nums pt-0.5">
                 <span>{t('شیفت', 'Shift')}: {data.shiftLabel}</span>
                 <span aria-hidden="true">·</span>
                 <span>{data.withinShift ? t('در بازه کاری مجاز', 'Within shift') : t('خارج از ساعت شیفت', 'Outside shift')}</span>
@@ -390,7 +390,7 @@ export function WorkCenterView({
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
                 <span>{tab.label}</span>
-                <span className="text-[11px] text-[var(--text-secondary)]">{fmt(tab.count)}</span>
+                <span className="text-[12px] text-[var(--text-secondary)]">{fmt(tab.count)}</span>
               </button>
             );
           })}
@@ -480,7 +480,7 @@ export function WorkCenterView({
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{t('برخی منابع موقتاً در دسترس نبودند (بقیه بخش‌ها فعال‌اند):', 'Some sources failed to load (other sections remain available):')}</span>
           </div>
-          <div className="text-[11px]">
+          <div className="text-[12px]">
             {data.sourceErrors.map((e) => `${e.source}: ${e.message}`).join(' · ')}
           </div>
         </div>
@@ -559,11 +559,11 @@ export function WorkCenterView({
                       <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
                         {item.title}
                       </span>
-                      <span className="text-[11px] text-[var(--text-secondary)]">
+                      <span className="text-[12px] text-[var(--text-secondary)]">
                         {getKindLabel(item.kind)} · {item.statusLabelFa}
                       </span>
                       {isBlockedApproval && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--status-warning)] font-medium">
+                        <span className="inline-flex items-center gap-1 text-[12px] text-[var(--status-warning)] font-medium">
                           <Lock className="w-3 h-3" />
                           {t('محدودیت اختیار', 'Restricted')}
                         </span>
@@ -572,7 +572,7 @@ export function WorkCenterView({
                     <div className="text-xs text-[var(--text-secondary)] truncate">
                       {item.shortDescription}
                     </div>
-                    <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+                    <div className="text-[12px] text-[var(--text-secondary)] flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
                       <span className={getPriorityTextClass(item.priority)}>
                         {getPriorityLabel(item.priority)}
                       </span>
@@ -612,7 +612,7 @@ export function WorkCenterView({
                     >
                       {item.sla.labelFa}
                     </span>
-                    <span className="text-[11px] text-[var(--text-secondary)]">
+                    <span className="text-[12px] text-[var(--text-secondary)]">
                       {item.approval?.amountRial !== undefined
                         ? formatToman(item.approval.amountRial)
                         : item.dueDateIso
@@ -662,7 +662,7 @@ export function WorkCenterView({
             <h2 className="text-sm font-bold text-[var(--text-primary)]">
               {t('بار کاری فعال تیم', 'Active Team Workload')}
             </h2>
-            <span className="text-[11px] text-[var(--text-secondary)]">
+            <span className="text-[12px] text-[var(--text-secondary)]">
               {t('اطلاعات واقعی؛ بدون انتقال خودکار وظایف', 'Live counts; no auto-reassignment')}
             </span>
           </div>

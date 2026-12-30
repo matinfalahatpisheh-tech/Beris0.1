@@ -837,7 +837,8 @@ describe('Spatial Future OS UX Components', () => {
     expect(screen.getAllByRole('button', { name: /Intelligence/ }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByRole('button', { name: /AI Workforce/ }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByRole('button', { name: /System Admin/ }).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/AI Authority Contract: drafts and analysis only/)).toBeTruthy();
+    // The AI contract sentence is no longer a header banner; it is shown in the conversation panel.
+    expect(screen.queryByText(/AI Authority Contract: drafts and analysis only/)).toBeNull();
     // Notifications live on the bottom island now (one badge: 2 approvals + 3 notifications).
     expect(screen.getByRole('button', { name: 'Notifications and items needing attention' }).textContent).toContain('5');
     expect(screen.getByRole('combobox', { name: 'Search or ask Beris' })).toBeTruthy();

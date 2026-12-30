@@ -9,6 +9,7 @@ import {
   performDailyClosingActionTx,
   updateOnboardingProgressTx,
 } from '../services/experienceOsService.ts';
+import { getBusinessStructure, saveBusinessStructureTx } from '../services/businessStructureService.ts';
 import { HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import { executeIdempotentMutation } from '../services/transaction.ts';
 
@@ -92,6 +93,35 @@ export function registerExperienceOsRoutes(app: Express): void {
       res.status(result.statusCode).json(result.body);
     } catch (err) {
       handleErr(res, err, 'خطا در ذخیره وضعیت راه‌اندازی اولیه.');
+    }
+  });
+
+  // First-run setup: offices, warehouses, people and the links between them.
+  app.get('/api/setup/structure', requireAuth, (req: AuthenticatedRequest, res) => {
+    try {
+      res.json(getBusinessStructure(db, req.session!.businessId));
+    } catch (err) {
+      handleErr(res, err, 'خطا در دریافت ساختار کسب‌وکار.');
+    }
+  });
+
+  app.post('/api/setup/structure', requireAuth, (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
+    const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
+    try {
+      const result = executeIdempotentMutation(db, {
+        businessId: s.businessId,
+        idempotencyKey: idemKey,
+        method: req.method,
+        path: req.path,
+        execute: () => ({
+          statusCode: 200,
+          body: saveBusinessStructureTx(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }, req.body ?? {}),
+        }),
+      });
+      res.status(result.statusCode).json(result.body);
+    } catch (err) {
+      handleErr(res, err, 'خطا در ثبت ساختار کسب‌وکار.');
     }
   });
 

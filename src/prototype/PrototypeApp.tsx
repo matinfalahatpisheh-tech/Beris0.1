@@ -137,7 +137,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
   return (
     <div dir="rtl" className="min-h-screen spatial-backdrop text-[var(--text-primary)] flex flex-col">
       {/* Persistent clear Prototype / Demo Data banner */}
-      <div className="bg-[var(--bg-surface-solid)] border-b border-[var(--border-hairline)] px-4 py-1.5 flex items-center justify-between gap-3 text-[11px] text-[var(--text-secondary)]">
+      <div className="bg-[var(--bg-surface-solid)] border-b border-[var(--border-hairline)] px-4 py-1.5 flex items-center justify-between gap-3 text-[12px] text-[var(--text-secondary)]">
         <div className="truncate">
           <span className="font-bold text-[var(--brand-primary)]">Prototype / داده‌های نمایشی</span>
           <span className="hidden sm:inline"> · هیچ تغییری در پایگاه داده واقعی یا عملیات مالی ثبت نمی‌شود</span>
@@ -256,7 +256,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
                   <Search className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">جستجو یا فرمان...</span>
                 </span>
-                <span className="hidden lg:inline tabular-nums text-[11px] shrink-0">Ctrl+K</span>
+                <span className="hidden lg:inline tabular-nums text-[12px] shrink-0">Ctrl+K</span>
               </button>
             </div>
 
@@ -299,7 +299,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
                 >
                   <Bell className="w-4 h-4" />
                   {unreadCount > 0 && (
-                    <span className="absolute top-1.5 end-1.5 text-[10px] font-bold leading-none text-[var(--status-danger)] tabular-nums">
+                    <span className="absolute top-1.5 end-1.5 text-[12px] font-bold leading-none text-[var(--status-danger)] tabular-nums">
                       {toPersianDigits(unreadCount)}
                     </span>
                   )}
@@ -365,7 +365,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
                       <div>Ctrl+N: ایجاد سریع فرم‌های کوتاه</div>
                       <div>Esc: بستن پنل کناری و پنجره‌ها</div>
                     </div>
-                    <div className="pt-2 border-t border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]">
+                    <div className="pt-2 border-t border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)]">
                       تمام داده‌های این بخش نمایشی و مستقل از سرور هستند.
                     </div>
                   </div>
@@ -377,7 +377,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
                 onClick={toggleSimpleMode}
                 aria-label={simpleMode ? 'فعال‌کردن حالت حرفه‌ای' : 'فعال‌کردن حالت ساده'}
                 aria-pressed={simpleMode}
-                className={`min-h-[40px] px-2.5 rounded-xl border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                className={`min-h-[40px] px-2.5 rounded-xl border text-[12px] font-semibold cursor-pointer whitespace-nowrap ${
                   simpleMode
                     ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] border-[var(--brand-primary)]/30'
                     : 'bg-[var(--bg-canvas)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
@@ -425,7 +425,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
                       { label: 'عملیات و زنجیره تأمین', roles: ['warehouse', 'procurement'] as PrototypeRoleId[] },
                     ]).map((group) => (
                       <div key={group.label} className="space-y-1">
-                        <div className="px-3 pt-2 text-[10px] font-semibold text-[var(--text-secondary)]">{group.label}</div>
+                        <div className="px-3 pt-2 text-[12px] font-semibold text-[var(--text-secondary)]">{group.label}</div>
                         {group.roles.map((r) => (
                       <button
                         key={r}
@@ -441,7 +441,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
                         }`}
                       >
                         <span>{ROLE_LABELS[r]}</span>
-                        <span className="text-[11px] opacity-75">{ROLE_DEFINITIONS[r].personName}</span>
+                        <span className="text-[12px] opacity-75">{ROLE_DEFINITIONS[r].personName}</span>
                       </button>
                         ))}
                       </div>
@@ -476,7 +476,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
           <button
             type="button"
             onClick={() => dispatch({ type: 'SET_HUB', hub: 'home' })}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[12px] cursor-pointer ${
               state.activeHub === 'home' ? 'text-[var(--brand-primary)] font-semibold' : 'text-[var(--text-secondary)]'
             }`}
           >
@@ -487,7 +487,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
           <button
             type="button"
             onClick={() => dispatch({ type: 'SET_HUB', hub: 'work_center' })}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[12px] cursor-pointer ${
               state.activeHub === 'work_center' ? 'text-[var(--brand-primary)] font-semibold' : 'text-[var(--text-secondary)]'
             }`}
           >
@@ -507,7 +507,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
           <button
             type="button"
             onClick={() => dispatch({ type: 'SET_AI_DRAWER', open: true })}
-            className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] text-[var(--text-secondary)] cursor-pointer"
+            className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[12px] text-[var(--text-secondary)] cursor-pointer"
           >
             <Sparkles className="w-5 h-5" />
             <span>دستیار</span>
@@ -516,7 +516,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
           <button
             type="button"
             onClick={() => dispatch({ type: 'SET_HUB', hub: 'workspace' })}
-            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] cursor-pointer ${
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[12px] cursor-pointer ${
               state.activeHub === 'workspace' ? 'text-[var(--brand-primary)] font-semibold' : 'text-[var(--text-secondary)]'
             }`}
           >

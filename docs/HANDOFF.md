@@ -157,3 +157,75 @@ Not in the repository, so not on another machine:
 - Finished agent worktrees under `.claude/worktrees/`, all merged; they can be removed.
 - The working ledger under `.superpowers/`. The assistant's memory files live outside the repository; a copy as of
   2026-12-29 is in `docs/assistant-memory/`.
+
+## Added on 2026-12-30 (branch `full-project`, second machine)
+
+Read this section first; it is newer than everything above. Where the two disagree, this one is right.
+
+### Running it on the second machine
+
+- `npm install`, then `$env:PORT='3210'; $env:HOST='127.0.0.1'; npm run dev` and open http://127.0.0.1:3210.
+  Port 3000 is taken there by another app of the owner, and a Beris server on it gets closed.
+- Node there is 24.x: everything runs except `npm run build:exe` (needs 25.5 or newer).
+- `data/` is tracked on this branch on purpose (the owner asked for a full copy with the demo database). It holds
+  demo data only. It changes whenever the app runs; stop the server before committing it.
+- Demo sign-in: business «پخش و فروشگاه لبنیات بهار»; the logins and passwords are in the demo seed in `server/db.ts`.
+- The full suite takes 10 to 25 minutes there. A few heavy tests time out only while the whole suite runs and pass
+  alone. `server/ai/__tests__/localTransport.test.ts` ("renders real pages with what Windows already has") fails on
+  that machine with or without these changes.
+
+### The owner's standing rule
+
+Everything built or changed follows Nielsen Norman Group, Laws of UX, Apple HIG, Material Design, Fowler, Beck,
+Mollick and Ng (see `CLAUDE.md`). The measurable floor is `docs/design-tokens.md`, section 13, and
+`src/lib/__tests__/a11y_floor.test.ts` keeps it.
+
+### What changed
+
+1. **Accessibility floor, everywhere** (`src/index.css`): no text under 12px, pointer targets at least 28px (44px on
+   touch), light-theme colours that read at 4.5:1, accent text through `--brand-ink`, dark labels on accent fills in
+   the dark theme (`--text-on-brand`), and visible edges for cards and fields in the light theme
+   (`--border-hairline`, `--border-control`).
+2. **Activity log in Persian** (`src/engine/auditText.ts`): roles and document kinds are named, not shown as codes;
+   rows already stored with codes are rewritten when shown.
+3. **Calm home** (`src/components/home/CalmHome.tsx`, `calmHomeModel.ts`): greeting, "needs attention" (three at
+   most), money pulse (two figures and the sales of the last 14 days), insight and latest activity. The older
+   sections are all still there behind «نمایش جزئیات بیشتر»; a business with nothing posted sees them open.
+   The owner's reference picture is `example/داشبورد.jpg`.
+4. **The island is in the header on a desk** (`src/components/island/`, `OsShellLayout.tsx`): one compact capsule
+   in the centre slot (`ISLAND_HEADER_SLOT_ID`) with microphone, camera, upload, search, this page's figure and
+   action, and the inbox count. It grows downwards only while open. The separate search pill, the header bell and
+   the AI-contract banner are gone. Phones (under 768px) and Simple mode keep the island at the bottom with their
+   tab bar.
+5. **First-run setup** (`src/components/setup/SetupWizard.tsx`, `src/engine/businessDescription.ts`,
+   `server/services/businessStructureService.ts`, migration `045_business_structure`, routes
+   `GET/POST /api/setup/structure`): right after registration the owner describes the business in a sentence (read
+   by rules, no model yet) or fills the form: trade, offices and branches with place and activities, warehouses
+   with place and office, people with duties, each in several offices and warehouses. Everything is reviewed before
+   saving and the setup can be left for later. People are staff records (`employees`), not sign-in accounts.
+   The owner's requirements are in `example/خواسته های کارفرما .md`.
+
+### Checked, and how
+
+- `tsc --noEmit` clean; `npm run build` succeeds.
+- Seen in Chrome at 1280px: the home and the island in light and dark, the island open, cheques, purchases, the
+  sign-in page, and the whole first-run setup from registration to the app on an empty database.
+- Seen at 640px in light only: cheques and the home (the phone layout).
+- Not seen: Simple mode after these changes; the setup wizard in dark and at 640px; any other screen in dark beyond
+  the four above.
+
+### Not done, in the order the owner asked
+
+1. **Licence and machine binding** (requirement 1 of the owner's file): nothing exists. It needs decisions first:
+   who issues a licence, whether activation is online or by a signed file, and what "this computer" is tied to.
+2. **BI agent for the dashboard**: the owner confirmed they want an assistant that answers analytic questions on
+   the dashboard and draws charts. Not started.
+3. **The free-text setup with a real model**: `readBusinessDescription` is rules only and reads the trade and three
+   counts. Follow-up questions by a model are not built (no local model has answered in this project yet).
+4. **Editing the structure after setup**: the wizard only adds. There is no screen yet to rename, move or remove an
+   office, to reopen the wizard from Settings, or to turn a staff record into a sign-in account.
+5. Offices do not yet filter anything else (reports, permissions, stock): they are recorded, not used.
+6. The owner was asked and has not answered: a dark «سند جدید» button in place of «تسک جدید», and the Simple/Pro
+   switch beside the logo in the sidebar, as in the reference picture.
+7. `package-lock.json` is still not committed (the first machine excluded it on purpose).
+

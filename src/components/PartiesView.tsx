@@ -386,7 +386,7 @@ export function PartiesView({
                     >
                       {formatToman(Math.abs(s?.netReceivableRial ?? 0))}
                     </div>
-                    <div className="text-[11px] text-[var(--text-secondary)]">
+                    <div className="text-[12px] text-[var(--text-secondary)]">
                       {(s?.netReceivableRial ?? 0) > 0
                         ? 'بدهکار به شما'
                         : (s?.netReceivableRial ?? 0) < 0
@@ -488,7 +488,7 @@ export function PartiesView({
                 <div>
                   <div className="text-[var(--text-secondary)]">سقف و مانده اعتبار</div>
                   <div className="font-semibold mt-0.5">{formatToman(activeParty.creditLimitRial)}</div>
-                  <div className="text-[11px] text-[var(--status-success)]">
+                  <div className="text-[12px] text-[var(--status-success)]">
                     باقی‌مانده: {formatToman(remainingCreditRial)}
                   </div>
                 </div>
@@ -499,7 +499,7 @@ export function PartiesView({
                     {toPersianDigits(activeParty.paymentTermsDays ?? 30)} روز
                   </div>
                   {(activeParty.contractDiscountBps ?? 0) > 0 && (
-                    <div className="text-[11px] text-[var(--brand-primary)]">
+                    <div className="text-[12px] text-[var(--brand-primary)]">
                       تخفیف قراردادی: {toPersianDigits(Math.round((activeParty.contractDiscountBps ?? 0) / 100))}٪
                     </div>
                   )}
@@ -508,7 +508,7 @@ export function PartiesView({
                   <div className="text-[var(--text-secondary)]">مسئول فروش / بازاریاب</div>
                   <div className="font-semibold mt-0.5">{activeParty.assignedSalespersonName || 'تعیین نشده'}</div>
                   {activeParty.nationalOrEconomicId && (
-                    <div className="text-[11px] text-[var(--text-secondary)]">
+                    <div className="text-[12px] text-[var(--text-secondary)]">
                       شناسه: {toPersianDigits(activeParty.nationalOrEconomicId)}
                     </div>
                   )}
@@ -519,7 +519,7 @@ export function PartiesView({
                     {activeParty.lastContactIso ? jalaliDateLabel(activeParty.lastContactIso) : 'ثبت نشده'}
                   </div>
                   {activeParty.nextFollowUpIso && (
-                    <div className="text-[11px] text-[var(--brand-gold)]">
+                    <div className="text-[12px] text-[var(--brand-gold)]">
                       پیگیری: {jalaliDateLabel(activeParty.nextFollowUpIso)}
                     </div>
                   )}
@@ -914,7 +914,7 @@ export function PartiesView({
                               )}
                             </div>
                           </div>
-                          <div className="text-left text-[11px] text-[var(--text-secondary)] shrink-0 tabular-nums">
+                          <div className="text-left text-[12px] text-[var(--text-secondary)] shrink-0 tabular-nums">
                             <div>{jalaliDateLabel(act.dateIso)}</div>
                             <div>{act.createdBy}</div>
                           </div>

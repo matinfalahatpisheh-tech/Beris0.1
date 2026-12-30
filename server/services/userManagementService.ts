@@ -10,6 +10,7 @@ import { resolveActorAuth } from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { ASSIGNABLE_ROLES, upsertUserPolicyTx } from './osOperationsService.ts';
 import { runInTransaction } from './transaction.ts';
+import { roleLabelFa } from '../../src/engine/auditText.ts';
 
 const MIN_PASSWORD_LENGTH = 6;
 
@@ -81,7 +82,7 @@ export function createUserTx(
       action: 'افزودن کاربر جدید',
       targetType: 'user',
       targetId: userId,
-      summary: `افزودن «${name}» با نقش ${role}`,
+      summary: `افزودن «${name}» با نقش ${roleLabelFa(role)}`,
     });
     return upsertUserPolicyTx(db, actor, userId, { role, allowedWarehouseIds });
   });

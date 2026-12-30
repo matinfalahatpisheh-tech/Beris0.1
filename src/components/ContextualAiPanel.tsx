@@ -206,7 +206,7 @@ export function ContextualAiPanel({
     >
       <div className="space-y-4">
         {/* Authority Contract Notice */}
-        <div className="rounded-2xl bg-[var(--brand-primary-soft)]/60 border border-[var(--brand-primary)]/20 px-3.5 py-2.5 text-[11px] leading-relaxed text-[var(--text-primary)] flex items-start gap-2">
+        <div className="rounded-2xl bg-[var(--brand-primary-soft)]/60 border border-[var(--brand-primary)]/20 px-3.5 py-2.5 text-[12px] leading-relaxed text-[var(--text-primary)] flex items-start gap-2">
           <ShieldCheck className="w-4 h-4 text-[var(--brand-primary)] shrink-0 mt-0.5" />
           <span>
             {t(

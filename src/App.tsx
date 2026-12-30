@@ -96,6 +96,8 @@ import type {
   ImportCommitResult,
   ImportStageResult,
 } from './components/ImportWizardModal.tsx';
+import { roleLabelFa } from './engine/auditText';
+import { SetupWizard } from './components/setup/SetupWizard.tsx';
 
 const AccountantView = lazy(() =>
   import('./components/AccountantView.tsx').then((m) => ({ default: m.AccountantView }))
@@ -285,6 +287,8 @@ export default function App() {
   const [loading, setLoading] = useState<boolean>(true);
   // The sign-in or registration screen: before the first session, and when switching to another business.
   const [authGate, setAuthGate] = useState<{ businesses: GateBusiness[]; selectedId?: string } | null>(null);
+  // Set right after a business is registered: its first-run setup shows before the app does.
+  const [setupBusinessId, setSetupBusinessId] = useState<string | null>(null);
   const [loginError, setLoginError] = useState<string | null>(null);
 
   // Unified 5-Destination Navigation + Contextual Sub-Tabs
@@ -1425,6 +1429,25 @@ export default function App() {
     );
   }
 
+  if (!authGate && setupBusinessId && token && workspace?.business.id === setupBusinessId) {
+    const leaveSetup = () => setSetupBusinessId(null);
+    return (
+      <I18nContext.Provider value={i18n}>
+        <SetupWizard
+          token={token}
+          businessName={workspace.business.name}
+          existingWarehouses={workspace.warehouses ?? []}
+          onSkip={leaveSetup}
+          onDone={async () => {
+            await fetchWorkspace(token).catch(() => undefined);
+            leaveSetup();
+            showToast(i18n.t('ساختار کسب‌وکار ثبت شد ✓', 'Business structure saved ✓'));
+          }}
+        />
+      </I18nContext.Provider>
+    );
+  }
+
   if (authGate) {
     return (
       <I18nContext.Provider value={i18n}>
@@ -1440,8 +1463,9 @@ export default function App() {
                 }
               : undefined
           }
-          onSignedIn={async (nextToken, nextUser) => {
+          onSignedIn={async (nextToken, nextUser, info) => {
             applySession(nextToken, nextUser);
+            if (info?.registered) setSetupBusinessId(nextUser.businessId);
             // From here on the session belongs to this business, so another one's data must not stay on screen.
             setWorkspace((current) => (current?.business.id === nextUser.businessId ? current : null));
             try {
@@ -2725,7 +2749,7 @@ export default function App() {
                         }}
                         onSwitchRoleDemo={async (role) => {
                           await enterDemoSession(workspace.business.id, role);
-                          showToast(`نقش کاربری به ${role} تغییر یافت`);
+                          showToast(`نقش کاربری به ${roleLabelFa(role)} تغییر یافت`);
                         }}
                         onClaimOwnerPassword={async (newPassword) => {
                           await apiMutate('/api/auth/set-owner-password', 'POST', { newPassword }, 'تنظیم رمز');

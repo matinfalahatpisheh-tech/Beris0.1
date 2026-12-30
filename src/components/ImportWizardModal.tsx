@@ -570,7 +570,7 @@ export function ImportWizardModal({
             <button
               type="button"
               onClick={onOpenHistoricalDocument}
-              className="min-h-[34px] px-3 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1.5"
+              className="min-h-[34px] px-3 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[12px] font-semibold cursor-pointer inline-flex items-center gap-1.5"
             >
               <Sparkles className="w-3.5 h-3.5" />
               خواندن PDF و سند قدیمی با AI
@@ -580,13 +580,13 @@ export function ImportWizardModal({
             <button
               type="button"
               onClick={onOpenWorkbookIntelligence}
-              className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1.5"
+              className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[12px] font-semibold cursor-pointer inline-flex items-center gap-1.5"
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               تحلیل ساختار Excel با AI
             </button>
           )}
-          <button type="button" onClick={handleLoadHistory} disabled={historyBusy} className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] cursor-pointer disabled:opacity-50">
+          <button type="button" onClick={handleLoadHistory} disabled={historyBusy} className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[12px] cursor-pointer disabled:opacity-50">
             تاریخچه ورود
           </button>
           <button
@@ -686,7 +686,7 @@ export function ImportWizardModal({
               {kind === 'parties' ? (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-secondary)]">ستون نام</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">ستون نام</span>
                     <select
                       value={partyMapping.nameCol}
                       onChange={(e) =>
@@ -700,7 +700,7 @@ export function ImportWizardModal({
                     </select>
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-secondary)]">ستون تلفن</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">ستون تلفن</span>
                     <select
                       value={partyMapping.phoneCol}
                       onChange={(e) =>
@@ -715,7 +715,7 @@ export function ImportWizardModal({
                     </select>
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-secondary)]">ستون نوع (مشتری/تامین)</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">ستون نوع (مشتری/تامین)</span>
                     <select
                       value={partyMapping.typeCol}
                       onChange={(e) =>
@@ -733,7 +733,7 @@ export function ImportWizardModal({
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-secondary)]">ستون نام کالا</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">ستون نام کالا</span>
                     <select
                       value={productMapping.nameCol}
                       onChange={(e) =>
@@ -747,7 +747,7 @@ export function ImportWizardModal({
                     </select>
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-secondary)]">قیمت فروش (تومان)</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">قیمت فروش (تومان)</span>
                     <select
                       value={productMapping.priceCol}
                       onChange={(e) =>
@@ -762,7 +762,7 @@ export function ImportWizardModal({
                     </select>
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-secondary)]">موجودی اولیه</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">موجودی اولیه</span>
                     <select
                       value={productMapping.qtyCol}
                       onChange={(e) =>
@@ -777,7 +777,7 @@ export function ImportWizardModal({
                     </select>
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-secondary)]">بهای خرید/تمام‌شده (تومان)</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">بهای خرید/تمام‌شده (تومان)</span>
                     <select
                       value={productMapping.costCol}
                       onChange={(e) =>
@@ -792,7 +792,7 @@ export function ImportWizardModal({
                     </select>
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-[var(--text-secondary)]">واحد</span>
+                    <span className="text-[12px] text-[var(--text-secondary)]">واحد</span>
                     <select
                       value={productMapping.unitCol}
                       onChange={(e) =>

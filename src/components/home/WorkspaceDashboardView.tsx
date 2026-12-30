@@ -746,7 +746,7 @@ export function WorkspaceDashboardView({
               {openHandoffs.slice(0, 5).map(({ podName, item }) => (
                 <div key={item.id} className="py-2 space-y-0.5">
                   <div className="font-medium truncate">{item.titleFa}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">{podName}</div>
+                  <div className="text-[12px] text-[var(--text-secondary)]">{podName}</div>
                 </div>
               ))}
             </div>
@@ -818,14 +818,14 @@ export function WorkspaceDashboardView({
                     <div className="font-semibold truncate">
                       {chk.partyName} · {chk.bankName}
                     </div>
-                    <div className="text-[11px] text-[var(--text-secondary)]">
+                    <div className="text-[12px] text-[var(--text-secondary)]">
                       {isEn ? chk.dueDateIso : jalaliDateLabel(chk.dueDateIso)}
                     </div>
                   </div>
                   <div className="text-end shrink-0">
                     <div className="font-bold">{formatToman(chk.amountRial)}</div>
                     <div
-                      className={`text-[10.5px] font-medium ${
+                      className={`text-[12px] font-medium ${
                         chk.status === 'bounced'
                           ? 'text-[var(--status-danger)]'
                           : 'text-[var(--brand-gold)]'
@@ -896,7 +896,7 @@ export function WorkspaceDashboardView({
               {matchIssues.slice(0, 4).map((iss, i) => (
                 <div key={`${iss.invoiceId}_${i}`} className="py-2">
                   <div className="font-semibold truncate">{iss.invoiceNumber} · {iss.partyName}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)] truncate">{iss.description}</div>
+                  <div className="text-[12px] text-[var(--text-secondary)] truncate">{iss.description}</div>
                 </div>
               ))}
             </div>
@@ -960,7 +960,7 @@ export function WorkspaceDashboardView({
                 <div key={inv.id} className="py-2 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="font-semibold truncate">{inv.number} · {inv.partyName}</div>
-                    <div className="text-[11px] text-[var(--text-secondary)]">
+                    <div className="text-[12px] text-[var(--text-secondary)]">
                       {isEn ? inv.issueDateIso : jalaliDateLabel(inv.issueDateIso)}
                     </div>
                   </div>
@@ -1039,7 +1039,7 @@ export function WorkspaceDashboardView({
               {matchIssues.slice(0, 5).map((iss, i) => (
                 <div key={`${iss.invoiceId}_${i}`} className="py-2">
                   <div className="font-semibold truncate">{iss.invoiceNumber}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)] truncate">{iss.description}</div>
+                  <div className="text-[12px] text-[var(--text-secondary)] truncate">{iss.description}</div>
                 </div>
               ))}
             </div>
@@ -1155,7 +1155,7 @@ export function WorkspaceDashboardView({
               {openHandoffs.slice(0, 5).map(({ podName, item }) => (
                 <div key={item.id} className="py-2">
                   <div className="font-semibold truncate">{item.titleFa}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">{podName}</div>
+                  <div className="text-[12px] text-[var(--text-secondary)]">{podName}</div>
                 </div>
               ))}
             </div>

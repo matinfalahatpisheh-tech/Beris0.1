@@ -25,6 +25,7 @@ import type {
 import { getPermissionsForRole, type PermissionKey } from '../navigation/navigationRegistry.ts';
 import type { WorkTask } from '../types/workCenter.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
+import { humanizeAuditText } from '../engine/auditText';
 
 export type KpiTone = 'neutral' | 'positive' | 'warning' | 'danger';
 export type KpiDomain = 'finance' | 'sales' | 'purchases' | 'inventory' | 'operations';
@@ -986,7 +987,7 @@ export function buildHomeDataBundle(
       ],
       fullPageTarget: { pillar: 'workflow', subTarget: 'approvals', labelFa: 'صندوق تأییدها', labelEn: 'Approval Inbox' },
       trace: {
-        label: 'اسناد در مسیر draft / review',
+        label: 'اسناد در مسیر پیش‌نویس و بازبینی',
         formula: 'پیش‌نویس‌های فاکتور + صف بررسی عکس فاکتور (OCR) + ارجاعات باز',
         documentIds: [
           ...draftInvoices.slice(0, 3).map((d) => d.number),
@@ -1481,8 +1482,8 @@ export function buildHomeDataBundle(
     .map((log) => ({
       id: log.id,
       eventType: log.action,
-      titleFa: log.action,
-      summary: log.summary,
+      titleFa: humanizeAuditText(log.action),
+      summary: humanizeAuditText(log.summary),
       actorName: log.userName,
       actorType: log.actorType ?? 'human',
       targetType: log.targetType,

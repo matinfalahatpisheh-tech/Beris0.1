@@ -70,7 +70,7 @@
 }
 .trade-btn-primary {
   background: color-mix(in srgb, var(--brand-primary) 82%, #000);
-  color: #fff;
+  color: var(--text-on-brand, #fff);
   font-weight: 600;
 }
 .trade-btn-primary:hover:not(:disabled) {
@@ -209,7 +209,7 @@
   width: 16px;
   height: 16px;
   transform: translateY(-50%);
-  color: var(--brand-primary);
+  color: var(--brand-ink);
 }
 
 .trade-empty {

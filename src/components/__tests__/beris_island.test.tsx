@@ -333,19 +333,21 @@ describe('Shell with the island', () => {
     );
   }
 
-  it('has one place to type: the top bar holds ways into the island, not a second field', () => {
+  it('has one place to type: on a desk the island is the capsule in the top bar', () => {
     renderShell();
     const header = screen.getByRole('banner');
-    expect(within(header).queryByRole('combobox')).toBeNull();
     expect(within(header).queryByRole('textbox')).toBeNull();
+    expect(within(header).getAllByRole('combobox')).toHaveLength(1);
+    expect(screen.getByTestId('beris-island-anchor').getAttribute('data-island-dock')).toBe('top');
 
     const island = screen.getByTestId('beris-island');
+    expect(header.contains(island)).toBe(true);
     expect(screen.getAllByRole('combobox', { name: INPUT_LABEL })).toHaveLength(1);
     expect(within(island).getByRole('combobox', { name: INPUT_LABEL })).toBeTruthy();
     expect(
       within(screen.getByTestId('beris-island-anchor')).getByRole('button', { name: 'اعلان‌ها و موارد نیازمند توجه' })
     ).toBeTruthy();
-    // The main column pads its bottom by the island's resting height.
+    // The main column keeps its bottom clearance variable (a small margin now that nothing floats there).
     expect(document.querySelector('main')?.className).toContain('pb-[var(--island-clearance');
   });
 

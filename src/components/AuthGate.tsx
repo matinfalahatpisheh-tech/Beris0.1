@@ -14,7 +14,8 @@ interface AuthGateProps {
   selectedId?: string;
   /** Set when a business is already open behind the gate, so switching can be called off. */
   onBack?: { label: string; run: () => void };
-  onSignedIn: (token: string, user: UserAccount) => Promise<void>;
+  /** `registered` is true when this sign-in created the business, so its first-run setup can follow. */
+  onSignedIn: (token: string, user: UserAccount, info?: { registered: boolean }) => Promise<void>;
 }
 
 const FIELD =
@@ -60,7 +61,7 @@ export function AuthGate({ businesses, selectedId, onBack, onSignedIn }: AuthGat
       });
       if (res.status === 428) setNewPassword((v) => v ?? '');
       const data = await safeReadJson<{ token: string; user: UserAccount }>(res, 'ورود ناموفق');
-      await onSignedIn(data.token, data.user);
+      await onSignedIn(data.token, data.user, { registered: registering });
     } catch (err) {
       setError(err instanceof Error ? err.message : t('ورود ناموفق', 'Could not sign in'));
       setBusy(false);
@@ -87,8 +88,8 @@ export function AuthGate({ businesses, selectedId, onBack, onSignedIn }: AuthGat
           </h1>
           {registering && (
             <p className="text-sm text-[var(--text-secondary)]">
-              {t('با این شماره و رمز وارد می‌شوید. بقیه را بعداً در تنظیمات کامل کنید.',
-                'You will sign in with this phone and password. The rest can wait for settings.')}
+              {t('با این شماره و رمز وارد می‌شوید. در گام بعد کسب‌وکارتان را معرفی می‌کنید.',
+                'You will sign in with this phone and password. Next you describe your business.')}
             </p>
           )}
         </div>
@@ -98,7 +99,6 @@ export function AuthGate({ businesses, selectedId, onBack, onSignedIn }: AuthGat
         {registering ? (
           <>
             {field(t('نام کسب‌وکار', 'Business name'), businessName, setBusinessName, { autoFocus: true })}
-            {field(t('صنف (اختیاری)', 'Trade (optional)'), tradeSegment, setTradeSegment, { required: false })}
             {field(t('نام مالک', 'Owner name'), ownerName, setOwnerName, { autoComplete: 'name' })}
           </>
         ) : (

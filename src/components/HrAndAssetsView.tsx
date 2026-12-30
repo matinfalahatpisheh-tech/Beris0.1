@@ -426,7 +426,7 @@ export function HrAndAssetsView({
                     </div>
                     <div className="text-left tabular-nums">
                       <div className="font-bold text-sm">{formatToman(emp.baseSalaryRial)}</div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">
+                      <div className="text-[12px] text-[var(--text-secondary)]">
                         مساعده: {formatToman(emp.advancesRial)}
                       </div>
                     </div>
@@ -507,7 +507,7 @@ export function HrAndAssetsView({
                   <span>خالص قابل پرداخت</span>
                   <span className="text-[var(--brand-primary)]">{formatToman(payslipPreview.netPayableRial)}</span>
                 </div>
-                <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed pt-1">
+                <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed pt-1">
                   {payslipPreview.disclaimerFa}
                 </p>
               </div>
@@ -589,7 +589,7 @@ export function HrAndAssetsView({
                 </label>
                 <label className="space-y-1">
                   <span className="text-[var(--text-secondary)]">پورسانت دستی هر نفر (تومان)</span>
-                  <span className="block text-[11px] text-[var(--status-warning)]">
+                  <span className="block text-[12px] text-[var(--status-warning)]">
                     همکاری که به کاربر فروشنده متصل نیست پورسانت خودکار ندارد؛ پورسانت را دستی وارد کنید.
                   </span>
                   <input
@@ -711,7 +711,7 @@ export function HrAndAssetsView({
                         ))}
                       </div>
 
-                      <p className="text-[11px] text-[var(--status-warning)] font-medium">
+                      <p className="text-[12px] text-[var(--status-warning)] font-medium">
                         {run.policyDisclaimerFa} — نیازمند تأیید مشاور و منابع رسمی
                       </p>
                     </div>
@@ -803,7 +803,7 @@ export function HrAndAssetsView({
                       </div>
                       <div className="text-left tabular-nums">
                         <div className="font-bold text-sm">{formatToman(a.purchaseCostRial)}</div>
-                        <div className="text-[11px] text-[var(--text-secondary)]">
+                        <div className="text-[12px] text-[var(--text-secondary)]">
                           استهلاک ماهانه: {formatToman(monthlyDep)}
                         </div>
                       </div>
@@ -889,7 +889,7 @@ export function HrAndAssetsView({
                       <div className="font-bold text-sm text-[var(--status-danger)]">
                         {formatToman(l.monthlyInstallmentRial)} / ماه
                       </div>
-                      <div className="text-[11px] text-[var(--text-secondary)]">
+                      <div className="text-[12px] text-[var(--text-secondary)]">
                         مانده کل: {formatToman(l.monthlyInstallmentRial * l.remainingInstallments)}
                       </div>
                     </div>

@@ -546,8 +546,8 @@ export function AiInlineConversationPanel({
       <header className={'flex items-center justify-between gap-2 px-4 pb-2 border-b border-white/[0.07]' + (embedded ? ' pt-1' : '')}>
         <div className="flex items-center gap-2 min-w-0">
           <div className="min-w-0">
-            <div className="text-[11.5px] font-semibold text-white/90">{t('دستیار بریس', 'Beris Assistant')}</div>
-            <div className={'text-[10px] truncate ' + (busy ? 'ai-text-shimmer font-medium' : 'text-white/50')}>
+            <div className="text-[12px] font-semibold text-white/90">{t('دستیار بریس', 'Beris Assistant')}</div>
+            <div className={'text-[12px] truncate ' + (busy ? 'ai-text-shimmer font-medium' : 'text-white/50')}>
               {busy
                 ? t('در حال بررسی درخواست شما', 'Working on your request')
                 : conversationTitle || t('پاسخ‌ها در همین گفتگو نمایش داده می‌شوند', 'Answers appear in this thread')}
@@ -595,7 +595,7 @@ export function AiInlineConversationPanel({
             onClick={onOpenFullAssistant}
             aria-label={t('باز کردن محیط کامل دستیار', 'Open full assistant workspace')}
             title={t('محیط کامل', 'Full view')}
-            className="h-7 px-2 rounded-full text-white/55 hover:text-white hover:bg-white/10 items-center gap-1 text-[10px] font-medium cursor-pointer flex transition-colors"
+            className="h-7 px-2 rounded-full text-white/55 hover:text-white hover:bg-white/10 items-center gap-1 text-[12px] font-medium cursor-pointer flex transition-colors"
           >
             <span className="hidden sm:inline">{t('محیط کامل', 'Full view')}</span>
             <ArrowUpLeft className="w-3 h-3" />
@@ -643,8 +643,8 @@ export function AiInlineConversationPanel({
                   className={'w-full rounded-xl px-3.5 py-2.5 text-start border transition-colors cursor-pointer ' + (item.id === conversationId ? 'bg-white/12 border-white/20' : 'bg-white/[0.04] border-white/[0.06] hover:bg-white/[0.08]')}
                 >
                   <span className="block text-xs font-semibold text-white/95 truncate">{item.title || t('گفتگوی بدون عنوان', 'Untitled conversation')}</span>
-                  <span className="block mt-1 text-[10.5px] text-white/55 line-clamp-2">{item.lastMessage}</span>
-                  <span className="mt-1.5 flex items-center justify-between gap-2 text-[9.5px] text-white/45">
+                  <span className="block mt-1 text-[12px] text-white/55 line-clamp-2">{item.lastMessage}</span>
+                  <span className="mt-1.5 flex items-center justify-between gap-2 text-[12px] text-white/45">
                     <span>{formatDate(item.updatedAtIso)}</span>
                     <span>{isEn ? formatNum(item.messageCount) + ' messages' : formatNum(item.messageCount) + ' پیام'}</span>
                   </span>
@@ -690,7 +690,7 @@ export function AiInlineConversationPanel({
                     {lastAssistantMessage.text}
                   </div>
                   {(lastAssistantMessage.providerName || (lastAssistantMessage.toolsUsed && lastAssistantMessage.toolsUsed.length > 0)) && (
-                    <div className="flex items-center flex-wrap gap-2 text-[10px] text-white/50">
+                    <div className="flex items-center flex-wrap gap-2 text-[12px] text-white/50">
                       {lastAssistantMessage.providerName && <span>{lastAssistantMessage.providerName}</span>}
                       {typeof lastAssistantMessage.processingMs === 'number' && (
                         <span className="inline-flex items-center gap-1 tabular-nums">
@@ -699,7 +699,7 @@ export function AiInlineConversationPanel({
                         </span>
                       )}
                       {lastAssistantMessage.toolsUsed && lastAssistantMessage.toolsUsed.slice(0, 4).map((tool) => (
-                        <span key={tool} className="px-2 py-0.5 rounded-full bg-white/[0.08] text-white/60 text-[9.5px]">{tool}</span>
+                        <span key={tool} className="px-2 py-0.5 rounded-full bg-white/[0.08] text-white/60 text-[12px]">{tool}</span>
                       ))}
                     </div>
                   )}
@@ -713,7 +713,7 @@ export function AiInlineConversationPanel({
                             onNavigate(action.targetSection, action.targetSubTab);
                             onClose();
                           }}
-                          className="min-h-[30px] px-3 rounded-full bg-white/12 hover:bg-white/20 text-white text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
+                          className="min-h-[30px] px-3 rounded-full bg-white/12 hover:bg-white/20 text-white text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
                         >
                           {action.label}
                           <ArrowUpLeft className="w-3 h-3" />
@@ -731,7 +731,7 @@ export function AiInlineConversationPanel({
                             ? t('پیش‌نویس سفارش', 'Order draft')
                             : t('پیش‌نویس فاکتور', 'Invoice draft')}
                       </div>
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-white/85">
+                      <div className="flex items-center justify-between gap-2 text-[12px] text-white/85">
                         <span className="truncate">{lastAssistantMessage.preparedDraft.partyName}</span>
                         <span className="font-bold tabular-nums">{formatMoney(lastAssistantMessage.preparedDraft.grandTotalRial)}</span>
                       </div>
@@ -740,7 +740,7 @@ export function AiInlineConversationPanel({
                           type="button"
                           disabled={savingDraftId === lastAssistantMessage.id}
                           onClick={() => void handleSaveDraft(lastAssistantMessage, false)}
-                          className="min-h-[32px] px-3.5 rounded-full bg-white text-[#0d0f14] text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
+                          className="min-h-[32px] px-3.5 rounded-full bg-white text-[#0d0f14] text-[12px] font-semibold cursor-pointer disabled:opacity-50"
                         >
                           {savingDraftId === lastAssistantMessage.id ? t('در حال ذخیره…', 'Saving…') : t('ذخیره پیش‌نویس', 'Save draft')}
                         </button>
@@ -749,7 +749,7 @@ export function AiInlineConversationPanel({
                             type="button"
                             disabled={savingDraftId === lastAssistantMessage.id}
                             onClick={() => void handleSaveDraft(lastAssistantMessage, true)}
-                            className="min-h-[32px] px-3 rounded-full bg-white/12 hover:bg-white/20 text-white text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
+                            className="min-h-[32px] px-3 rounded-full bg-white/12 hover:bg-white/20 text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50"
                           >
                             <CheckCircle2 className="w-3 h-3 inline-block me-1" />
                             {t('تأیید و ثبت فاکتور', 'Confirm invoice')}
@@ -760,7 +760,7 @@ export function AiInlineConversationPanel({
                   )}
                 </div>
               ) : null}
-              <div className="pt-1 flex items-center justify-between text-[10px] text-white/40 group-hover:text-white/65 transition-colors">
+              <div className="pt-1 flex items-center justify-between text-[12px] text-white/40 group-hover:text-white/65 transition-colors">
                 <span>{t('برای مشاهده همه پیام‌ها یا تاریخچه کلیک کنید', 'Tap to open full chat & history')}</span>
                 <ChevronUp className="w-3 h-3" />
               </div>
@@ -784,7 +784,7 @@ export function AiInlineConversationPanel({
                     else if (action.hub) onNavigateHub(action.hub, action.subTarget);
                     else if (action.settings) onNavigate('settings', action.settings);
                   }}
-                  className="min-h-[30px] px-2.5 rounded-full bg-white/[0.06] border border-white/10 hover:bg-white/12 text-[10.5px] text-white/85 font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 transition-colors"
+                  className="min-h-[30px] px-2.5 rounded-full bg-white/[0.06] border border-white/10 hover:bg-white/12 text-[12px] text-white/85 font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 transition-colors"
                 >
                   {action.historical || action.scan ? <FileText className="w-3 h-3 text-white/70" /> : <Sparkles className="w-3 h-3 text-white/70" />}
                   {action.label}
@@ -806,7 +806,7 @@ export function AiInlineConversationPanel({
               <div className={'max-w-[88%] min-w-0 px-3.5 py-2.5 ' + (message.role === 'user' ? 'ai-bubble-user' : 'ai-bubble-assistant')}>
                 <div className="text-[12.5px] leading-relaxed whitespace-pre-wrap break-words">{message.text}</div>
                 {message.role === 'assistant' && message.providerName && (
-                  <div className="mt-2 flex items-center flex-wrap gap-2 text-[9.5px] text-white/50">
+                  <div className="mt-2 flex items-center flex-wrap gap-2 text-[12px] text-white/50">
                     <span>{message.providerName}</span>
                     {typeof message.processingMs === 'number' && (
                       <span className="inline-flex items-center gap-1 tabular-nums">
@@ -819,7 +819,7 @@ export function AiInlineConversationPanel({
                 {message.toolsUsed && message.toolsUsed.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {message.toolsUsed.slice(0, 4).map((tool) => (
-                      <span key={tool} className="px-2 py-0.5 rounded-full bg-white/[0.08] text-[9.5px] text-white/60">{tool}</span>
+                      <span key={tool} className="px-2 py-0.5 rounded-full bg-white/[0.08] text-[12px] text-white/60">{tool}</span>
                     ))}
                   </div>
                 )}
@@ -833,7 +833,7 @@ export function AiInlineConversationPanel({
                           onNavigate(action.targetSection, action.targetSubTab);
                           onClose();
                         }}
-                        className="min-h-[30px] px-2.5 rounded-full bg-white/12 hover:bg-white/20 text-white text-[10px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        className="min-h-[30px] px-2.5 rounded-full bg-white/12 hover:bg-white/20 text-white text-[12px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors"
                       >
                         {action.label}
                         <ArrowUpLeft className="w-3 h-3" />
@@ -851,13 +851,13 @@ export function AiInlineConversationPanel({
                           ? t('پیش‌نویس سفارش', 'Order draft')
                           : t('پیش‌نویس فاکتور', 'Invoice draft')}
                     </div>
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-white/90">
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-white/90">
                       <span className="truncate">{message.preparedDraft.partyName}</span>
                       <span className="font-bold tabular-nums">{formatMoney(message.preparedDraft.grandTotalRial)}</span>
                     </div>
                     <div className="space-y-1">
                       {message.preparedDraft.lines.slice(0, 4).map((line, index) => (
-                        <div key={message.id + '_line_' + index} className="flex justify-between gap-2 text-[10px] text-white/55">
+                        <div key={message.id + '_line_' + index} className="flex justify-between gap-2 text-[12px] text-white/55">
                           <span className="truncate">{line.description} × {formatNum(line.qty)}</span>
                           <span className="shrink-0 tabular-nums">{formatMoney(lineTotalRial(line.qty, line.unitPriceRial))}</span>
                         </div>
@@ -868,7 +868,7 @@ export function AiInlineConversationPanel({
                         type="button"
                         disabled={savingDraftId === message.id}
                         onClick={() => void handleSaveDraft(message, false)}
-                        className="min-h-[32px] px-3.5 rounded-full bg-white text-[#0d0f14] text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
+                        className="min-h-[32px] px-3.5 rounded-full bg-white text-[#0d0f14] text-[12px] font-semibold cursor-pointer disabled:opacity-50"
                       >
                         {savingDraftId === message.id ? t('در حال ذخیره…', 'Saving…') : t('ذخیره پیش‌نویس', 'Save draft')}
                       </button>
@@ -877,14 +877,14 @@ export function AiInlineConversationPanel({
                           type="button"
                           disabled={savingDraftId === message.id}
                           onClick={() => void handleSaveDraft(message, true)}
-                          className="min-h-[32px] px-3 rounded-full bg-white/12 hover:bg-white/20 text-white text-[10.5px] font-semibold cursor-pointer disabled:opacity-50"
+                          className="min-h-[32px] px-3 rounded-full bg-white/12 hover:bg-white/20 text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50"
                         >
                           <CheckCircle2 className="w-3 h-3 inline-block me-1" />
                           {t('تأیید و ثبت فاکتور', 'Confirm invoice')}
                         </button>
                       )}
                     </div>
-                    <p className="text-[9.5px] leading-relaxed text-white/45">
+                    <p className="text-[12px] leading-relaxed text-white/45">
                       {t('مبالغ محاسباتی از موتور قطعی بریس می‌آیند؛ پیش‌فاکتور و سفارش بدون ثبت قطعی نگه داشته می‌شوند.', 'Totals come from Beris deterministic calculations. Quotes and orders remain drafts.')}
                     </p>
                   </div>
@@ -894,7 +894,7 @@ export function AiInlineConversationPanel({
           ))}
           {busy && (
             <div className="flex justify-end">
-              <div className="inline-flex items-center gap-2 rounded-full ai-bubble-assistant px-3.5 py-2 text-[11px] font-medium">
+              <div className="inline-flex items-center gap-2 rounded-full ai-bubble-assistant px-3.5 py-2 text-[12px] font-medium">
                 <span className="ai-dynamic-island-dot" />
                 <span className="ai-text-shimmer">
                   {t('در حال بررسی داده‌های مجاز و آماده‌سازی پاسخ…', 'Checking permitted data and preparing a response…')}
@@ -907,7 +907,7 @@ export function AiInlineConversationPanel({
       )}
 
       {error && (
-        <div role="alert" className="mx-3.5 mb-3 rounded-xl bg-rose-500/15 border border-rose-400/25 px-3 py-2 text-[11px] text-rose-200">{error}</div>
+        <div role="alert" className="mx-3.5 mb-3 rounded-xl bg-rose-500/15 border border-rose-400/25 px-3 py-2 text-[12px] text-rose-200">{error}</div>
       )}
 
     </section>

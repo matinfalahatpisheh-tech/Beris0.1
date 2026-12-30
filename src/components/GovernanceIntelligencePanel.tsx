@@ -131,7 +131,7 @@ export function GovernanceIntelligencePanel({
                 <h2 className="text-sm font-bold text-[var(--text-primary)]">
                   {t('قرارداد پویای اختیار هوش مصنوعی (آمار زنده)', 'Dynamic AI Authority Contract (Live Telemetry)')}
                 </h2>
-                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
                   {t(
                     'هیچ خروجی AI یا OCR بدون تأیید انسانی در دفتر کل ثبت نمی‌شود.',
                     'Zero AI or OCR outputs can post directly to the ledger without human approval.'
@@ -141,7 +141,7 @@ export function GovernanceIntelligencePanel({
             </div>
 
             <div className="text-end tabular-nums">
-              <div className="text-[11px] text-[var(--text-secondary)]">{t('انطباق کنترل انسانی', 'Human Gate Compliance')}</div>
+              <div className="text-[12px] text-[var(--text-secondary)]">{t('انطباق کنترل انسانی', 'Human Gate Compliance')}</div>
               <div className="text-lg font-bold text-[var(--status-success)]">
                 {fmtNum(authorityMetrics.humanApprovalCompliancePct)}%
               </div>
@@ -186,7 +186,7 @@ export function GovernanceIntelligencePanel({
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
                 {t('کد تطبیق Trust-Ledger (تأیید دوطرفه صورت‌حساب)', 'Trust-Ledger Handshake Verification')}
               </h2>
-              <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+              <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
                 {t(
                   'اثرانگشت قطعی برای تطبیق مانده و تعداد اسناد قطعی با مشتری یا تأمین‌کننده بدون افشای کل دفتر.',
                   'Deterministic fingerprint to reconcile balances with a customer or vendor without exposing the full ledger.'
@@ -400,7 +400,7 @@ export function GovernanceIntelligencePanel({
             </div>
           </div>
 
-          <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+          <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
             {taxDryRun.disclaimerFa}
           </p>
         </GlassCard>

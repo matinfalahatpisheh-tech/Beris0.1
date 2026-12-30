@@ -277,7 +277,7 @@ export function ChecksView({
                   <div className="text-sm font-bold text-[var(--brand-primary)] mt-1 tabular-nums">
                     {formatToman(chk.amountRial)}
                   </div>
-                  <div className="text-[11px] text-[var(--text-secondary)] mt-1 tabular-nums">
+                  <div className="text-[12px] text-[var(--text-secondary)] mt-1 tabular-nums">
                     {stage === 1
                       ? 'سررسید فردا'
                       : stage === 0
@@ -341,7 +341,7 @@ export function ChecksView({
               <div className="flex flex-wrap items-center gap-2 justify-between md:justify-end shrink-0 md:max-w-[58%]">
                 <div className="text-end me-2">
                   <div className="text-base font-bold tabular-nums">{formatToman(chk.amountRial)}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
+                  <div className="text-[12px] text-[var(--text-secondary)]">
                     {chk.direction === 'receivable' ? 'دریافتی' : 'پرداختی'}
                   </div>
                 </div>

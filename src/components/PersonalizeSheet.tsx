@@ -126,7 +126,7 @@ function PersonalizeSheetBody({
               return (
                 <div
                   key={item.role}
-                  className={`flex items-center gap-1.5 text-[10.5px] truncate ${
+                  className={`flex items-center gap-1.5 text-[12px] truncate ${
                     isCurrent ? 'text-[var(--text-primary)] font-semibold' : 'text-[var(--text-secondary)]'
                   }`}
                 >
@@ -168,7 +168,7 @@ function PersonalizeSheetBody({
                   {tr('بر اساس شخص — رنگ اختصاصی هر کاربر', 'By Person — Unique color per user')}
                 </span>
               </div>
-              <div className="text-[10.5px] text-[var(--text-secondary)] truncate mt-0.5">
+              <div className="text-[12px] text-[var(--text-secondary)] truncate mt-0.5">
                 {activeUserName} · {isEn ? personalAccentMeta.labelEn : personalAccentMeta.labelFa}
               </div>
             </div>
@@ -203,7 +203,7 @@ function PersonalizeSheetBody({
             {WORKSPACE_ACCENT_META.map((ws) => (
               <div
                 key={ws.pillar}
-                className="flex items-center gap-1.5 text-[10.5px] text-[var(--text-secondary)] truncate"
+                className="flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)] truncate"
               >
                 <span
                   className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -217,7 +217,7 @@ function PersonalizeSheetBody({
 
         {/* Manual palette override */}
         <div className="pt-1">
-          <div className="text-[11px] font-medium text-[var(--text-secondary)] mb-2">
+          <div className="text-[12px] font-medium text-[var(--text-secondary)] mb-2">
             {tr('یا انتخاب دستی رنگ ثابت:', 'Or choose a fixed manual color:')}
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -256,7 +256,7 @@ function PersonalizeSheetBody({
           <h3 className="text-sm font-semibold text-[var(--text-primary)]">
             {tr('بخش‌های منوی کناری', 'Sidebar Sections')}
           </h3>
-          <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+          <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
             {tr(
               'بخش‌های غیرضروری را مخفی کنید یا ترتیب نمایش آن‌ها را تغییر دهید. خانه و مدیریت سیستم همیشه نمایش داده می‌شوند.',
               'Hide sections you rarely use or change their order. Home and Admin remain visible.'
@@ -300,7 +300,7 @@ function PersonalizeSheetBody({
                       {isEn ? group.labelEn : group.labelFa}
                     </div>
                     {locked && (
-                      <div className="text-[10px] text-[var(--text-secondary)]">
+                      <div className="text-[12px] text-[var(--text-secondary)]">
                         {tr('همیشه فعال', 'Always visible')}
                       </div>
                     )}
