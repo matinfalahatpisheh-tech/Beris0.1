@@ -83,6 +83,7 @@ import { registerOsCoreRoutes } from './server/routes/osCore.ts';
 import { registerAiCommandCenterRoutes } from './server/routes/aiCommandCenter.ts';
 import { registerWorkCenterRoutes } from './server/routes/workCenter.ts';
 import { registerExperienceOsRoutes } from './server/routes/experienceOs.ts';
+import { licenseGuard, registerLicenseRoutes } from './server/routes/license.ts';
 import { registerEnterpriseOpsRoutes } from './server/routes/enterpriseOps.ts';
 import { registerSearchRoutes } from './server/routes/search.ts';
 import { registerWorkbookIntelligenceRoutes } from './server/routes/workbookIntelligence.ts';
@@ -163,6 +164,9 @@ app.use((req, res, next) => {
   (isLarge ? largeJsonParser : defaultJsonParser)(req, res, next);
 });
 app.use(attachRequestContext);
+// Licensing: an installation that needs a licence answers nothing else until it has one for this computer.
+app.use(licenseGuard);
+registerLicenseRoutes(app);
 
 // Silence direct /favicon.ico requests with 204
 app.get('/favicon.ico', (_req, res) => {

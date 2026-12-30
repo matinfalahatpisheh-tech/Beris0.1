@@ -1,0 +1,84 @@
+import { generateKeyPairSync } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { openStore } from '../../../license-server/store.mjs';
+import { activateLicense, currentLicense, licenseEnvironment, type LicenseEnvironment } from '../licenseService.ts';
+
+const pair = generateKeyPairSync('ed25519');
+const publicKeyPem = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+const privateKeyPem = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+
+let dir: string;
+let store: ReturnType<typeof openStore>;
+const REASON_STATUS: Record<string, number> = { unknown: 404, revoked: 403, expired: 403, other_machine: 409 };
+
+/** The licence server, answered in-process: the same store the real server uses, without a socket. */
+const serverFetch = (async (_url: string, init?: RequestInit) => {
+  const result = store.activate(JSON.parse(String(init!.body)), privateKeyPem);
+  return result.ok
+    ? new Response(JSON.stringify({ token: result.token }), { status: 200 })
+    : new Response(JSON.stringify({ error: `refused: ${result.reason}` }), { status: REASON_STATUS[String(result.reason)] });
+}) as unknown as typeof fetch;
+
+const machine = (machineId: string): LicenseEnvironment => ({
+  required: true, publicKeyPem, serverUrl: 'https://licence.example', machineId, licenseFile: path.join(dir, machineId, 'license.json'),
+});
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beris-licence-'));
+  store = openStore(':memory:');
+});
+afterEach(() => {
+  store.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe('activating Beris online', () => {
+  it('activates on the first computer and keeps working there', async () => {
+    const key = store.create({ customer: 'پخش بهار' });
+    expect(currentLicense(machine('pc-1')).state).toBe('missing');
+    expect((await activateLicense(key, machine('pc-1'), serverFetch)).state).toBe('active');
+    expect(currentLicense(machine('pc-1'))).toMatchObject({ state: 'active', customer: 'پخش بهار' });
+    // Asking again from the same computer confirms it; it does not use up anything.
+    expect((await activateLicense(key.toLowerCase(), machine('pc-1'), serverFetch)).state).toBe('active');
+  });
+
+  it('refuses a second computer, and copying the licence file there does not help', async () => {
+    const key = store.create({ customer: 'پخش بهار' });
+    await activateLicense(key, machine('pc-1'), serverFetch);
+    await expect(activateLicense(key, machine('pc-2'), serverFetch)).rejects.toMatchObject({ statusCode: 409 });
+
+    fs.mkdirSync(path.join(dir, 'pc-2'), { recursive: true });
+    fs.copyFileSync(machine('pc-1').licenseFile, machine('pc-2').licenseFile);
+    expect(currentLicense(machine('pc-2')).state).toBe('wrong_machine');
+  });
+
+  it('moves to a new computer once the vendor releases it', async () => {
+    const key = store.create({ customer: 'پخش بهار' });
+    await activateLicense(key, machine('pc-1'), serverFetch);
+    store.release(key);
+    expect((await activateLicense(key, machine('pc-2'), serverFetch)).state).toBe('active');
+  });
+
+  it('refuses an unknown or revoked key and stores nothing', async () => {
+    await expect(activateLicense('BRS-NOPE-NOPE-NOPE', machine('pc-1'), serverFetch)).rejects.toMatchObject({ statusCode: 404 });
+    const key = store.create({ customer: 'x' });
+    store.revoke(key);
+    await expect(activateLicense(key, machine('pc-1'), serverFetch)).rejects.toMatchObject({ statusCode: 403 });
+    expect(currentLicense(machine('pc-1')).state).toBe('missing');
+  });
+
+  it('says so when the licence server cannot be reached', async () => {
+    const offline = (async () => { throw new Error('network'); }) as unknown as typeof fetch;
+    await expect(activateLicense('BRS-AAAA-BBBB-CCCC', machine('pc-1'), offline)).rejects.toMatchObject({ statusCode: 503 });
+  });
+
+  it('is not asked for in development: no key file and no setting means not required', () => {
+    expect(licenseEnvironment(dir, {}).required).toBe(false);
+    fs.writeFileSync(path.join(dir, 'license-public-key.pem'), publicKeyPem);
+    expect(licenseEnvironment(dir, {}).required).toBe(true);
+    expect(licenseEnvironment(dir, { BERIS_LICENSE_REQUIRED: '0' }).required).toBe(false);
+  });
+});

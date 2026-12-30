@@ -584,6 +584,8 @@ export function TodayPulseView({
           insights={bundle.insights}
           activities={bundle.activities}
           invoices={workspace.invoices}
+          partyBalances={partyBalances}
+          formatMoney={formatMoney}
           onOpenTarget={onOpenPillar}
           onOpenAllAttention={() => onOpenPillar('workflow', 'approvals')}
           onScan={onOpenQuickScan}

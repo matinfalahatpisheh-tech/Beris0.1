@@ -229,3 +229,31 @@ Mollick and Ng (see `CLAUDE.md`). The measurable floor is `docs/design-tokens.md
    switch beside the logo in the sidebar, as in the reference picture.
 7. `package-lock.json` is still not committed (the first machine excluded it on purpose).
 
+### Added later the same day (after the first push)
+
+The owner answered: licensing is **online**, and the dashboard analyst should be built.
+
+6. **Ask your data** (`src/engine/biQuestions.ts`, `src/components/home/AskYourData.tsx`): a card at the end of the calm
+   home. A typed question or a ready one picks one of five analyses (sales of the last 14 days, sales by month, top
+   customers, best-selling items, who owes most); the answer is one sentence, one chart, the same figures as a table
+   and the basis of the calculation. Every figure comes from confirmed documents; no model is involved yet, and an
+   unknown question gets a plain "I cannot answer that yet". Adding an analysis: an id, its words in `WORDS`, a
+   suggestion, a branch in `runBiAnalysis`, a test.
+7. **Online licence** (`license-server/`, `server/license/`, `server/routes/license.ts`,
+   `src/components/LicenseGate.tsx`): the vendor runs `license-server/server.mjs` (key pair, licence keys, revoke,
+   release, serve). An installation with `license-public-key.pem` beside it shows an activation screen first, sends
+   the key and this computer's id to `BERIS_LICENSE_SERVER`, stores the signed answer in `data/license.json` and
+   answers 402 to every other API call until then. It confirms online once a day and stops 14 days after the last
+   confirmation. Development and tests have no key file, so nothing asks them. Read `license-server/README.md`.
+
+Checked: the unit tests of both; in Chrome the analyst card in light and dark, and the whole licence path on a scratch
+server (blocked before activation, wrong key refused, right key activates, still active after reload).
+Not checked: the licence inside a built exe; a licence server on a real host behind HTTPS; the 14-day limit in a
+running app (only in tests); the analyst on a phone-width screen.
+
+Of the "Not done" list above, items 1 and 2 are now built in this first form. Still open for the licence: the
+owner must host the server and put its address and public key into the customer build; there is no screen in
+Settings that shows the licence state; the exe build does not yet set `BERIS_LICENSE_SERVER`.
+Still open for the analyst: more analyses (purchases, expenses, stock, cheques), date ranges, and a model choosing
+the analysis for free wording.
+

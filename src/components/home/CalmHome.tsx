@@ -13,6 +13,8 @@ import type {
   HomePriorityItem,
   IntelligenceInsightItem,
 } from '../../services/homeAggregation.ts';
+import type { PartyBalanceSummary } from '../../engine/types.ts';
+import { AskYourData } from './AskYourData.tsx';
 import { dailyNetSales, pickAttention, sparklinePath, trendPct } from './calmHomeModel.ts';
 import './calmHome.css';
 
@@ -31,6 +33,8 @@ interface CalmHomeProps {
   insights: IntelligenceInsightItem[];
   activities: BusinessActivityItem[];
   invoices: InvoiceRecord[];
+  partyBalances: PartyBalanceSummary[];
+  formatMoney: (rial: number) => string;
   onOpenTarget: (pillar: HomePriorityItem['target']['pillar'], subTarget?: string) => void;
   onOpenAllAttention: () => void;
   onScan: () => void;
@@ -49,6 +53,8 @@ export function CalmHome({
   insights,
   activities,
   invoices,
+  partyBalances,
+  formatMoney,
   onOpenTarget,
   onOpenAllAttention,
   onScan,
@@ -71,6 +77,7 @@ export function CalmHome({
   const line = useMemo(() => sparklinePath(series, SPARK_W, SPARK_H), [series]);
   const trend = useMemo(() => trendPct(series), [series]);
 
+  const biData = useMemo(() => ({ invoices, partyBalances, asOfIso }), [invoices, partyBalances, asOfIso]);
   const insight = insights[0];
   const recent = activities.slice(0, 3);
 
@@ -215,6 +222,8 @@ export function CalmHome({
           </div>
         )}
       </section>
+
+      <AskYourData data={biData} isEn={isEn} formatMoney={formatMoney} />
     </section>
   );
 }

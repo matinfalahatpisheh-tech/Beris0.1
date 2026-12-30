@@ -5,6 +5,7 @@ import '@fontsource/vazirmatn/700.css';
 import { lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { LicenseGate } from './components/LicenseGate.tsx';
 import './index.css';
 
 const PrototypeApp = lazy(() => import('./prototype/PrototypeApp.tsx'));
@@ -32,5 +33,9 @@ if (isPrototypeRoute()) {
     </Suspense>
   );
 } else {
-  root.render(<App />);
+  root.render(
+    <LicenseGate>
+      <App />
+    </LicenseGate>
+  );
 }

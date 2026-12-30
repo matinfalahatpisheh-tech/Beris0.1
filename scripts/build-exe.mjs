@@ -77,5 +77,9 @@ fs.writeFileSync(
 );
 execFileSync(process.execPath, [`--build-sea=${configPath}`], { cwd: root, stdio: 'inherit' });
 
+// With the vendor's public key beside the exe, the build asks for a licence on first run.
+const licenseKeyFile = path.join(root, 'license-public-key.pem');
+if (fs.existsSync(licenseKeyFile)) fs.copyFileSync(licenseKeyFile, path.join(outDir, 'license-public-key.pem'));
+
 const sizeMb = (fs.statSync(exePath).size / 1024 / 1024).toFixed(0);
 console.log(`\nDone: ${exePath} (${sizeMb} MB, build ${buildId})`);
