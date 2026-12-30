@@ -257,3 +257,27 @@ Settings that shows the licence state; the exe build does not yet set `BERIS_LIC
 Still open for the analyst: more analyses (purchases, expenses, stock, cheques), date ranges, and a model choosing
 the analysis for free wording.
 
+### Where the day ended (2026-12-30, after the second and third push)
+
+- Pushed to `full-project`: `58a451f` (calm home, island in the header, accessibility floor, first-run setup),
+  `3cf27c2` (ask your data, online licence), then this note.
+- **Test build**: `build/exe/Beris.exe` was built from `3cf27c2` with a portable Node 26.15.1 and started once: it
+  answered, served the page, signed in and read the demo data through its API. Its screens were not looked at in a
+  browser. Start it with `build/exe/Start-Beris.cmd` (port 3300). It asks for no licence because no vendor public
+  key was beside the project when it was built.
+- **AI is not live on the second machine**: no Ollama and no model, and the hardware (8 GB RAM, no graphics card)
+  is below the smallest tier in `docs/ai-providers.md`. The assistant, the setup reader and "ask your data" run on
+  rules there; reading photos, files and voice needs a model and does not work. The owner believed the system was
+  already AI-driven and was told this.
+- **Reported by the owner, not reproduced**: "I see the «از داده‌ها بپرسید» card only half". At 1280, 1024 and 800
+  wide the card is whole and nothing clips it; at about 900px of height it sits at the fold, so only its top shows
+  until the page is scrolled. A tighter home that fitted one screen was tried and the owner refused it ("do not
+  compress"), so it was reverted. Ask for a screenshot before changing anything.
+- **Waiting for the owner's answer**: a dark «سند جدید» button in place of the green «تسک جدید», and the Simple/Pro
+  switch beside the logo in the sidebar, both as in `example/داشبورد.jpg`.
+- Not committed on purpose: the two audio recordings in `example/` (voices, public repository) and
+  `package-lock.json`. A leftover local `git stash` entry on the second machine can be dropped.
+
+Next, in the owner's order: host the licence server and wire its address and key into the customer build; a real
+model on a stronger computer; more analyses for "ask your data"; a screen to edit the business structure.
+
