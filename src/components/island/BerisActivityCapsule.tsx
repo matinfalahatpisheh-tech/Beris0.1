@@ -9,6 +9,7 @@ import './activity-capsule.css';
 
 type CapsuleTarget = NonNullable<CapsuleEvent['target']>;
 const PERSONAL_TIMER_EVENT_ID = 'beris-personal-timer';
+const EMPTY_OFFICE_IDS: readonly string[] = [];
 const ACTIVITY_KINDS: Array<{ kind: CapsuleEventKind; fa: string; en: string }> = [
   { kind: 'command', fa: 'فرمان‌ها', en: 'Commands' },
   { kind: 'document', fa: 'اسناد', en: 'Documents' },
@@ -159,7 +160,7 @@ export function BerisActivityCapsule({
   userId,
   workspaceId = null,
   warehouseId = null,
-  officeIds = [],
+  officeIds = EMPTY_OFFICE_IDS,
   isEn = false,
   capsuleEvent = null,
   backgroundTasks = [],
@@ -294,14 +295,25 @@ export function BerisActivityCapsule({
 
   const isPrivate = Boolean(event && event.privacy !== 'summary');
   const title = preferencesOpen && !event ? (isEn ? 'Activity display settings' : 'تنظیم نمایش فعالیت‌ها') : event ? (isPrivate ? labelForKind(event.kind, isEn) : event.title) : fallbackTitle;
-  const subtitle = event && !isPrivate ? event.subtitle : undefined;
-  const Icon = event ? iconForKind(event.kind) : preferencesOpen ? Sparkles : isRecordingVoice ? Timer : commandBusy ? Sparkles : isOffline ? RefreshCw : Clock;
-  const status = preferencesOpen && !event ? (isEn ? 'Personal presentation preferences' : 'تنظیمات شخصی همین کاربر') : event?.id === PERSONAL_TIMER_EVENT_ID ? (timer?.pausedAtIso ? (isEn ? 'Paused' : 'متوقف') : formatTimer(timerRemaining, isEn)) : event ? statusLabel(event, isEn) : isRecordingVoice
-    ? (isEn ? 'Listening' : 'در حال شنیدن')
-    : commandBusy ? (isEn ? 'Working' : 'در حال انجام')
-    : pendingQueueCount > 0
-      ? (isEn ? 'Waiting to sync' : 'در انتظار همگام‌سازی')
-      : (isEn ? 'Offline' : 'آفلاین');
+  const subtitle = event && !isPrivate && event.id !== PERSONAL_TIMER_EVENT_ID ? event.subtitle : undefined;
+  const Icon = event ? iconForKind(event.kind) : preferencesOpen ? Sparkles : liveActivity?.undoInvoiceId ? CheckCircle2 : isRecordingVoice ? Timer : commandBusy ? Sparkles : isOffline ? RefreshCw : Clock;
+  const status = preferencesOpen && !event
+    ? (isEn ? 'Personal presentation preferences' : 'تنظیمات شخصی همین کاربر')
+    : event?.id === PERSONAL_TIMER_EVENT_ID
+      ? (timer?.pausedAtIso ? (isEn ? 'Paused' : 'متوقف') : formatTimer(timerRemaining, isEn))
+      : event
+        ? statusLabel(event, isEn)
+        : isRecordingVoice
+          ? (isEn ? 'Listening' : 'در حال شنیدن')
+          : commandBusy
+            ? (isEn ? 'Working' : 'در حال انجام')
+            : liveActivity?.undoInvoiceId
+              ? (isEn ? 'Saved · undo available' : 'ثبت شد · امکان برگردان')
+              : pendingQueueCount > 0
+                ? (isEn ? 'Waiting to sync' : 'در انتظار همگام‌سازی')
+                : isOffline
+                  ? (isEn ? 'Offline' : 'آفلاین')
+                  : '';
   const progress = event && typeof event.progress === 'number'
     ? Math.min(1, Math.max(0, event.progress))
     : null;
@@ -353,7 +365,7 @@ export function BerisActivityCapsule({
         className={'beris-activity-capsule' + (expanded ? ' is-expanded' : '')}
         data-testid="beris-activity-capsule"
         data-presentation={expanded ? 'expanded' : 'compact'}
-        data-activity-kind={event?.kind ?? (commandBusy ? 'command' : preferencesOpen ? 'system' : 'system')}
+        data-activity-kind={event?.kind ?? (commandBusy ? 'command' : 'system')}
         data-private={isPrivate ? 'true' : 'false'}
       >
         <div className="beris-activity-capsule-row">
