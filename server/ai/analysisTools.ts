@@ -94,7 +94,7 @@ const SCREENS = {
 } as const;
 
 /** The list a document of this kind lives in, when the person may open that list. */
-function screenFor(snapshot: WorkspaceSnapshot, screen: keyof typeof SCREENS): ReplySourceDocument['target'] {
+export function screenFor(snapshot: WorkspaceSnapshot, screen: keyof typeof SCREENS): ReplySourceDocument['target'] {
   const entry = SCREENS[screen];
   return holds(snapshot, ...entry.needs) ? { section: entry.section, subTab: entry.subTab } : undefined;
 }
@@ -710,6 +710,10 @@ interface Finding {
   amountRial: number | null;
   summary: string;
   documents: ReplySourceDocument[];
+  /** True when there was nothing recorded to compare, which is not the same as "it agrees". */
+  nothingToCheck?: boolean;
+  /** Where a person looks into this finding. */
+  screen?: AssistantNavigationTarget;
 }
 
 const bankAllowed = (snapshot: WorkspaceSnapshot): boolean => holds(snapshot, 'finance.bank_reconciliation.manage');
@@ -736,6 +740,7 @@ function overview(ctx: AnalysisToolContext): AnalysisToolOutput {
     return {
       check: 'trial_balance', title: 'تراز دفتر', outOfLine: !r.balanced, severity: 'high',
       count: r.balanced ? 0 : 1, amountRial: r.differenceRial, summary: out.replyFa, documents: [],
+      nothingToCheck: r.accountCount === 0, screen: out.navigationTarget,
     };
   });
   check(stockLedgerAllowed(snapshot), () => {
@@ -744,6 +749,7 @@ function overview(ctx: AnalysisToolContext): AnalysisToolOutput {
     return {
       check: 'stock_ledger', title: 'موجودی انبار و دفتر', outOfLine: !r.inLine, severity: r.gapRial !== 0 ? 'high' : 'medium',
       count: r.quantityMismatchCount + (r.gapRial !== 0 ? 1 : 0), amountRial: Math.abs(r.gapRial), summary: out.replyFa, documents: [],
+      screen: out.navigationTarget,
     };
   });
   check(chequeGapsAllowed(snapshot), () => {
@@ -752,14 +758,16 @@ function overview(ctx: AnalysisToolContext): AnalysisToolOutput {
     return {
       check: 'cheque_payments', title: 'پرداخت چکی بدون برگ چک', outOfLine: r.gapCount > 0, severity: 'high',
       count: r.gapCount, amountRial: r.totalAmountRial, summary: out.replyFa, documents: documentsIn(out),
+      screen: out.navigationTarget,
     };
   });
   check(purchaseMatchingAllowed(snapshot), () => {
     const out = purchaseMatching(ctx);
-    const r = out.result as { discrepancyCount: number };
+    const r = out.result as { discrepancyCount: number; checkedCount: number };
     return {
       check: 'purchase_matching', title: 'سفارش، رسید و فاکتور خرید', outOfLine: r.discrepancyCount > 0, severity: 'high',
       count: r.discrepancyCount, amountRial: null, summary: out.replyFa, documents: documentsIn(out),
+      nothingToCheck: r.checkedCount === 0, screen: out.navigationTarget,
     };
   });
   check(bankAllowed(snapshot), () => {
@@ -778,6 +786,8 @@ function overview(ctx: AnalysisToolContext): AnalysisToolOutput {
           dateIso: line.dateIso, amountRial: line.amountRial, target: treasury,
         })
       ),
+      nothingToCheck: unmatched.length + preview.matches.length === 0,
+      screen: { label: 'بررسی و تأیید تطبیق بانکی', targetSection: 'settings', targetSubTab: 'treasury' },
     };
   });
   check(receiptsAllowed(snapshot), () => {
@@ -786,6 +796,7 @@ function overview(ctx: AnalysisToolContext): AnalysisToolOutput {
     return {
       check: 'uninvoiced_receipts', title: 'رسید کالا بدون فاکتور', outOfLine: r.uninvoicedReceiptCount + r.conflictingDraftCount > 0, severity: 'medium',
       count: r.uninvoicedReceiptCount, amountRial: r.uninvoicedValueRial, summary: out.replyFa, documents: documentsIn(out),
+      screen: out.navigationTarget,
     };
   });
   check(duplicatePartiesAllowed(snapshot), () => {
@@ -794,6 +805,7 @@ function overview(ctx: AnalysisToolContext): AnalysisToolOutput {
     return {
       check: 'duplicate_parties', title: 'طرف‌حساب تکراری', outOfLine: r.pairCount > 0, severity: 'low',
       count: r.pairCount, amountRial: null, summary: out.replyFa, documents: [],
+      screen: out.navigationTarget,
     };
   });
 
@@ -826,6 +838,7 @@ function overview(ctx: AnalysisToolContext): AnalysisToolOutput {
         check: finding.check,
         title: finding.title,
         outOfLine: finding.outOfLine,
+        nothingRecordedToCompare: finding.nothingToCheck === true,
         severity: finding.severity,
         count: finding.count,
         amountRial: finding.amountRial,
@@ -847,7 +860,7 @@ function overview(ctx: AnalysisToolContext): AnalysisToolOutput {
         ],
         findings.map((finding) => ({
           title: finding.title,
-          state: finding.outOfLine ? 'نمی‌خواند' : 'می‌خواند',
+          state: finding.outOfLine ? 'نمی‌خواند' : finding.nothingToCheck ? 'چیزی برای مقایسه ثبت نشده' : 'می‌خواند',
           importance: finding.outOfLine ? severityFa[finding.severity] : null,
           count: finding.outOfLine ? finding.count : null,
           amount: finding.outOfLine && finding.amountRial ? finding.amountRial : null,
@@ -855,7 +868,8 @@ function overview(ctx: AnalysisToolContext): AnalysisToolOutput {
       ),
       ...documentsPart('سندهای مبنا', outOfLine.flatMap((finding) => finding.documents.slice(0, 4))),
     ],
-    navigationTarget: outOfLine[0]?.check === 'bank' ? { label: 'بررسی و تأیید تطبیق بانکی', targetSection: 'settings', targetSubTab: 'treasury' } : undefined,
+    // The screen of the worst finding; with nothing out of line there is nowhere a person has to go.
+    navigationTarget: outOfLine[0]?.screen,
   };
 }
 

@@ -236,6 +236,28 @@ describe('the reconciliation overview', () => {
   it('is refused when none of its checks is the person\'s to see', () => {
     expect((run('owner', 'reconciliation_overview', {}, noAccess).result as { unavailable?: boolean }).unavailable).toBe(true);
   });
+
+  it('says so when a check had nothing recorded to compare, instead of calling it in agreement', () => {
+    const out = run('owner', 'reconciliation_overview');
+    const findings = (out.result as { findings: Array<{ check: string; outOfLine: boolean; nothingRecordedToCompare: boolean }> }).findings;
+    // No bank statement was ever imported for the demo business.
+    expect(findings.find((finding) => finding.check === 'bank')).toMatchObject({ outOfLine: false, nothingRecordedToCompare: true });
+    expect(findings.find((finding) => finding.check === 'trial_balance')).toMatchObject({ outOfLine: false, nothingRecordedToCompare: false });
+    const states = Object.fromEntries(tableOf(out.parts)!.rows.map((row) => [row.title, row.state]));
+    expect(states['صورت‌حساب بانک']).toBe('چیزی برای مقایسه ثبت نشده');
+    expect(states['تراز دفتر']).toBe('می‌خواند');
+    expect(states['پرداخت چکی بدون برگ چک']).toBe('نمی‌خواند');
+  });
+
+  it('points the person at the screen of the worst finding', () => {
+    const owner = run('owner', 'reconciliation_overview');
+    expect((owner.result as { findings: Array<{ check: string }> }).findings[0].check).toBe('stock_ledger');
+    expect(owner.navigationTarget).toBeTruthy();
+    expect(owner.navigationTarget).toEqual(run('owner', 'reconcile_stock_with_ledger').navigationTarget);
+    const warehouse = run('warehouse', 'reconciliation_overview');
+    expect((warehouse.result as { findings: Array<{ check: string }> }).findings[0].check).toBe('uninvoiced_receipts');
+    expect(warehouse.navigationTarget).toEqual(run('warehouse', 'find_uninvoiced_receipts').navigationTarget);
+  });
 });
 
 describe('the assistant uses the tools', () => {

@@ -51,6 +51,7 @@ import {
 } from '../services/aiUserMemoryService.ts';
 import { previewBankReconciliation } from '../services/treasuryService.ts';
 import {
+  type BusinessProfile,
   buildBusinessProfile,
   businessProfileLines,
   loadBusinessProfileExtras,
@@ -70,6 +71,7 @@ import {
   analysisToolAllowed,
   isAnalysisTool,
   runAnalysisTool,
+  screenFor,
 } from './analysisTools.ts';
 
 export interface AgentDraftPreview {
@@ -435,6 +437,20 @@ function executeDeterministicTool(
       const filtered = q
         ? balances.filter((b) => partyMatches(b.partyName))
         : balances.slice(0, 10);
+      if (filtered.length > 0) {
+        addEvidence(state, [{
+          kind: 'table',
+          title: 'حساب طرف‌حساب‌ها',
+          columns: [
+            { key: 'party', label: 'طرف‌حساب' },
+            { key: 'balance', label: 'مانده', format: 'money' },
+            { key: 'overdue', label: 'روز تأخیر', format: 'number' },
+            { key: 'risk', label: 'ریسک' },
+          ],
+          rows: filtered.map((b) => ({ party: b.partyName, balance: b.netReceivableRial, overdue: b.maxOverdueDays, risk: b.riskLevel })),
+          totalRows: filtered.length,
+        }]);
+      }
       return {
         count: filtered.length,
         parties: filtered.map((b) => ({
@@ -506,6 +522,22 @@ function executeDeterministicTool(
         undefined,
         ledger
       );
+      addEvidence(state, [{
+        kind: 'table',
+        title: 'خلاصهٔ مالی',
+        columns: [{ key: 'label', label: 'شرح' }, { key: 'amount', label: 'مبلغ', format: 'money' }],
+        rows: [
+          { label: 'نقد و بانک', amount: liquidity.totalLiquidRial },
+          { label: 'فروش خالص', amount: pnl.netSalesRial },
+          { label: 'خرید', amount: pnl.purchasesRial },
+          { label: 'هزینه‌ها', amount: pnl.expensesRial },
+          { label: 'سود عملیاتی', amount: pnl.operatingProfitRial },
+          { label: 'دریافتنی ۷ روز آینده', amount: liquidity.receivablesDue7DaysRial },
+          { label: 'پرداختنی ۷ روز آینده', amount: liquidity.payablesDue7DaysRial },
+          { label: `نقد پیش‌بینی‌شده پس از ${toPersianDigits(horizon)} روز`, amount: forecast.endingProjectedRial },
+        ],
+        totalRows: 8,
+      }]);
       return {
         cashAndBankToman: Math.round(liquidity.totalLiquidRial / 10),
         cashAndBankFormatted: formatToman(liquidity.totalLiquidRial),
@@ -534,6 +566,22 @@ function executeDeterministicTool(
         if (partyQuery && !invoicePartyMatches(inv.partyName)) return false;
         return true;
       });
+      if (filtered.length > 0) {
+        addEvidence(state, [{
+          kind: 'documents',
+          title: 'سندهای پیداشده',
+          documents: filtered.slice(0, 12).map((i) => ({
+            kind: 'invoice' as const,
+            id: i.id,
+            number: i.number,
+            dateIso: i.issueDateIso,
+            amountRial: i.grandTotalRial,
+            partyName: i.partyName,
+            target: screenFor(snapshot, i.type === 'purchase' || i.type === 'purchase_return' ? 'purchases' : 'sales'),
+          })),
+          totalCount: filtered.length,
+        }]);
+      }
       return {
         count: filtered.length,
         invoices: filtered.slice(0, 10).map((i) => ({
@@ -702,7 +750,16 @@ function executeDeterministicTool(
 
     case 'get_business_profile': {
       // Each part of the profile checks the person's own permissions; a part they may not see is null.
-      return buildBusinessProfile(snapshot, loadBusinessProfileExtras(db, snapshot), today);
+      const profile = buildBusinessProfile(snapshot, loadBusinessProfileExtras(db, snapshot), today);
+      if (profile.coverage.counts.length > 0) {
+        addEvidence(state, [{
+          kind: 'series',
+          title: 'سندهای ثبت‌شده',
+          unit: 'count',
+          points: profile.coverage.counts.map((entry) => ({ label: entry.label, value: entry.count })),
+        }]);
+      }
+      return profile;
     }
 
     case 'get_application_guide': {
@@ -1397,7 +1454,7 @@ function answerByRules(
   // The picture of the whole business, from the same profile the model is given.
   if (BUSINESS_PROFILE_QUESTION.test(clean) || /\b(?:business (?:overview|profile)|overall status)\b/.test(lower)) {
     toolsUsed.push('get_business_profile');
-    const profile = buildBusinessProfile(snapshot, loadBusinessProfileExtras(db, snapshot), todayIsoDate());
+    const profile = executeDeterministicTool('get_business_profile', {}, snapshot, session, state) as BusinessProfile;
     return {
       providerName: 'دستیار قطعی بومی (آفلاین)',
       reply:
