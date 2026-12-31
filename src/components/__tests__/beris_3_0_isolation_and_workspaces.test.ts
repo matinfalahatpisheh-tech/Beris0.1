@@ -489,6 +489,11 @@ describe('BERIS 3.0 — Workstream B: 22 Workspaces, Work Center & AI Isolation'
     db.prepare(`INSERT INTO businesses (id, name, trade_segment, owner_name, settings_json, demo_unlocked, created_at) VALUES (?, 'تست فروش', 'general', 'مالک', '{}', 0, ?)`).run(biz, now);
     db.prepare(`INSERT INTO users (id, business_id, name, phone_or_email, password_hash, role, created_at) VALUES ('u_s1', ?, 'فروشنده ۱', 's1@t.local', 'h', 'salesperson', ?)`).run(biz, now);
     db.prepare(`INSERT INTO users (id, business_id, name, phone_or_email, password_hash, role, created_at) VALUES ('u_s2', ?, 'فروشنده ۲', 's2@t.local', 'h', 'salesperson', ?)`).run(biz, now);
+    // Both work with the one warehouse; an order outside a person's warehouses is refused.
+    for (const id of ['u_s1', 'u_s2']) {
+      db.prepare(`INSERT INTO user_policies (user_id, business_id, full_name, role, active, shift_json, approval_limit_rial, allowed_warehouse_ids_json, allowed_customer_group_ids_json, can_override_after_hours, requires_second_approver_above_rial, can_access_payroll, updated_at)
+        VALUES (?, ?, 'فروشنده', 'sales', 1, '{"daysOfWeek":[0,1,2,3,4,5,6],"startTime":"00:00","endTime":"23:59","timezone":"Asia/Tehran"}', 0, '["wh_1"]', '[]', 1, NULL, 0, ?)`).run(id, biz, now);
+    }
     db.prepare(`INSERT INTO warehouses (id, business_id, name, code, location, is_default, created_at) VALUES ('wh_1', ?, 'انبار اصلی', 'WH1', 'تهران', 1, ?)`).run(biz, now);
     db.prepare(`INSERT INTO products (id, business_id, sku, name, unit, unit_price_rial, cost_price_rial, stock_qty, min_stock_threshold) VALUES ('p_1', ?, 'SKU1', 'کالا ۱', 'عدد', 100000, 60000, 10, 2)`).run(biz);
     db.prepare(`INSERT INTO parties (id, business_id, type, name, phone, assigned_salesperson_id, created_at) VALUES ('pt_s1', ?, 'customer', 'مشتری ۱', '09120000001', 'u_s1', ?)`).run(biz, now);

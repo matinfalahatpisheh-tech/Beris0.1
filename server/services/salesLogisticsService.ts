@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
+import { type EffectivePermissionContext, isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import { insertAuditLogRow } from '../db.ts';
@@ -66,6 +66,30 @@ function getActiveWarehouseReservationsTx(
        AND (? IS NULL OR sales_order_id <> ?)`
   ).get(businessId, productId, warehouseId, excludeSalesOrderId ?? null, excludeSalesOrderId ?? null) as { qty: number };
   return Math.max(0, Number(row.qty) || 0);
+}
+
+/**
+ * An order or delivery belongs to a customer and leaves from a warehouse. Nobody works on one outside
+ * their warehouses, and a salesperson only on those of their own customers; a warehouse keeper serves
+ * every customer of the warehouse.
+ */
+function assertOrderInScope(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  auth: EffectivePermissionContext,
+  doc: { partyId: string; warehouseId: string }
+): void {
+  if (seesWholeBusiness(auth)) return;
+  if (!isWarehouseAllowedFailClosed(auth.scopes.warehouseScope, auth.scopes.allowedWarehouseIds, doc.warehouseId)) {
+    throw new HttpServiceError(403, 'انبار این سفارش خارج از محدوده دسترسی شماست.');
+  }
+  if (auth.permissions.includes('inventory.movement.create')) return;
+  const party = db
+    .prepare('SELECT assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?')
+    .get(doc.partyId, actor.businessId) as { assigned_salesperson_id: string | null } | undefined;
+  if (party?.assigned_salesperson_id !== actor.userId) {
+    throw new HttpServiceError(403, 'این سفارش متعلق به مشتری تخصیص‌یافته به شما نیست.');
+  }
 }
 
 export interface SalesOrderLine {
@@ -307,6 +331,7 @@ export function createSalesOrderTx(
       .prepare('SELECT id FROM warehouses WHERE id = ? AND business_id = ?')
       .get(String(params.warehouseId), actor.businessId) as { id: string } | undefined;
     if (!wh) throw new HttpServiceError(404, 'انبار یافت نشد.');
+    assertOrderInScope(db, actor, auth, { partyId: party.id, warehouseId: wh.id });
 
     const selectLineProduct = db.prepare(
       'SELECT id, name, unit_price_rial, kind FROM products WHERE id = ? AND business_id = ?'
@@ -396,15 +421,16 @@ export function reserveSalesOrderInventoryTx(
   actor: LifecycleActor,
   salesOrderId: string
 ) {
-  assertActorHolds(db, actor, ['sales.order.manage', 'inventory.movement.create'], 'مجوز رزرو موجودی سفارش فروش را ندارید.');
+  const auth = assertActorHolds(db, actor, ['sales.order.manage', 'inventory.movement.create'], 'مجوز رزرو موجودی سفارش فروش را ندارید.');
 
   return runInTransaction(db, () => {
     const so = db
       .prepare('SELECT * FROM sales_orders WHERE id = ? AND business_id = ?')
       .get(salesOrderId, actor.businessId) as
-      | { id: string; number: string; status: string; warehouse_id: string; lines_json: string }
+      | { id: string; number: string; status: string; party_id: string; warehouse_id: string; lines_json: string }
       | undefined;
     if (!so) throw new HttpServiceError(404, 'سفارش فروش یافت نشد.');
+    assertOrderInScope(db, actor, auth, { partyId: so.party_id, warehouseId: so.warehouse_id });
     if (so.status !== 'draft') {
       throw new HttpServiceError(400, 'رزرو فقط برای سفارش فروش در وضعیت پیش‌نویس مجاز است.');
     }
@@ -483,7 +509,7 @@ export function dispatchDeliveryOrderTx(
     lines: Array<{ productId: string; qty: number }>;
   }
 ) {
-  assertActorHolds(db, actor, ['sales.order.manage', 'inventory.movement.create'], 'مجوز ارسال حواله و تحویل کالا را ندارید.');
+  const auth = assertActorHolds(db, actor, ['sales.order.manage', 'inventory.movement.create'], 'مجوز ارسال حواله و تحویل کالا را ندارید.');
   if (!Array.isArray(params.lines) || params.lines.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک قلم کالا برای ارسال الزامی است.');
   }
@@ -507,6 +533,7 @@ export function dispatchDeliveryOrderTx(
         }
       | undefined;
     if (!so) throw new HttpServiceError(404, 'سفارش فروش یافت نشد.');
+    assertOrderInScope(db, actor, auth, { partyId: so.party_id, warehouseId: so.warehouse_id });
     if (so.status === 'cancelled' || so.status === 'delivered') {
       throw new HttpServiceError(400, `سفارش فروش در وضعیت «${so.status}» قابل ارسال نیست.`);
     }
@@ -782,7 +809,7 @@ export function updateDeliveryStatusTx(
     failureReason?: string;
   }
 ) {
-  assertActorHolds(db, actor, ['sales.order.manage', 'inventory.movement.create'], 'مجوز ثبت نتیجه تحویل ندارید.');
+  const auth = assertActorHolds(db, actor, ['sales.order.manage', 'inventory.movement.create'], 'مجوز ثبت نتیجه تحویل ندارید.');
 
   return runInTransaction(db, () => {
     const dlv = db
@@ -802,6 +829,7 @@ export function updateDeliveryStatusTx(
         }
       | undefined;
     if (!dlv) throw new HttpServiceError(404, 'حواله تحویل یافت نشد.');
+    assertOrderInScope(db, actor, auth, { partyId: dlv.party_id, warehouseId: dlv.warehouse_id });
 
     const nowIso = new Date().toISOString();
     const podNote = String(params.proofOfDeliveryNote ?? '').trim();

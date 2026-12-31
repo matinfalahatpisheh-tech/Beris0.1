@@ -268,6 +268,10 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
         unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
       ) VALUES ('layer_only_main', 'biz_full', 'prd_1', 'wh_main', NULL, 'purchase', 'seed', 300000, 10, 10, ?, ?)`
     ).run(todayIsoDate(), nowIso);
+    // The salesperson works with both warehouses; what is tested here is where the goods physically are.
+    mem.prepare(
+      "UPDATE user_policies SET allowed_warehouse_ids_json = ? WHERE user_id = 'u_sales' AND business_id = 'biz_full'"
+    ).run(JSON.stringify(['wh_main', 'wh_other']));
 
     const otherWarehouseOrder = createSalesOrderTx(mem, sales, {
       partyId: 'cust_1',
