@@ -38,7 +38,7 @@ describe('BerisActivityCapsule', () => {
 
   it('renders status without composer or voice controls', async () => {
     addSlots();
-    render(<BerisActivityCapsule userId="buyer-1" capsuleEvent={event()} />);
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event()} />);
     const capsule = await screen.findByTestId('beris-activity-capsule');
     expect(capsule.textContent).toContain('فاکتور خرید تأمین‌کننده');
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -48,7 +48,7 @@ describe('BerisActivityCapsule', () => {
 
   it('redacts private event titles and details', async () => {
     addSlots();
-    render(<BerisActivityCapsule userId="buyer-1" capsuleEvent={event({ privacy: 'private', title: 'حقوق آقای الف', subtitle: 'مبلغ محرمانه' })} />);
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event({ privacy: 'private', title: 'حقوق آقای الف', subtitle: 'مبلغ محرمانه' })} />);
     const capsule = await screen.findByTestId('beris-activity-capsule');
     expect(capsule.textContent).not.toContain('حقوق آقای الف');
     expect(capsule.textContent).not.toContain('مبلغ محرمانه');
@@ -57,8 +57,8 @@ describe('BerisActivityCapsule', () => {
 
   it('does not show an event addressed to a different user or workspace', async () => {
     addSlots();
-    render(<BerisActivityCapsule userId="buyer-1" workspaceId="purchases" capsuleEvent={event({
-      audience: { userIds: ['accountant-1'], workspaceIds: ['finance'] },
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" workspaceId="purchases" capsuleEvent={event({
+      audience: { businessIds: ['other-business'], userIds: ['buyer-1'], workspaceIds: ['purchases'] },
     })} />);
     await act(async () => Promise.resolve());
     expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
@@ -68,6 +68,7 @@ describe('BerisActivityCapsule', () => {
     addSlots();
     const onAction = vi.fn();
     render(<BerisActivityCapsule
+      businessId="business-1"
       userId="buyer-1"
       capsuleEvent={event({ actions: [
         { id: 'review', label: 'بازبینی سند', intent: 'primary', permission: 'purchase.review' },
@@ -90,14 +91,14 @@ describe('BerisActivityCapsule', () => {
     addSlots();
     const onOpenTarget = vi.fn();
     render(<BerisActivityCapsule
+      businessId="business-1"
       userId="buyer-1"
       workspaceId="purchases"
       capsuleEvent={event({ target: { pillar: 'business_space', subTarget: 'purchases', recordId: 'draft-42' } })}
       onOpenTarget={onOpenTarget}
     />);
     await screen.findByTestId('beris-activity-capsule');
-    fireEvent.click(screen.getByRole('button', { name: /فاکتور خرید تأمین‌کننده/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'رفتن به کار مرتبط' }));
+    fireEvent.click(screen.getByRole('button', { name: /رفتن به فاکتور خرید تأمین‌کننده/ }));
     expect(onOpenTarget).toHaveBeenCalledWith({ pillar: 'business_space', subTarget: 'purchases', recordId: 'draft-42' });
   });
 
@@ -110,7 +111,7 @@ describe('BerisActivityCapsule', () => {
       removeEventListener: vi.fn(),
     })));
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
-    render(<BerisActivityCapsule userId="buyer-1" capsuleEvent={event()} />);
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event()} />);
     const capsule = await screen.findByTestId('beris-activity-capsule');
     expect(document.getElementById(ISLAND_MOBILE_CAPSULE_SLOT_ID)?.contains(capsule)).toBe(true);
   });
