@@ -1029,11 +1029,20 @@ export function transitionPayrollRunTx(
         (s, l) => s + l.baseSalaryRial + l.overtimePayRial + l.commissionRial,
         0
       );
-      const totalTaxAndInsurance = lines.reduce((s, l) => s + l.taxAndInsuranceEstimateRial, 0);
-      const totalAdvanceAndLoan = lines.reduce(
-        (s, l) => s + l.advanceDeductionRial + l.loanDeductionRial,
-        0
-      );
+      // No more can be held back from a person than the pay there is: insurance first, then advances and loans.
+      // What is owed beyond that stays owed; booking it here would make the cost larger than the pay.
+      let totalTaxAndInsurance = 0;
+      let totalAdvanceAndLoan = 0;
+      for (const l of lines) {
+        const gross = l.baseSalaryRial + l.overtimePayRial + l.commissionRial;
+        if (l.netPayableRial > gross) {
+          throw new HttpServiceError(400, `خالص پرداختی «${l.employeeName}» از حقوق ناخالص او بیشتر است؛ لیست را دوباره بسازید.`);
+        }
+        const heldBack = gross - l.netPayableRial;
+        const taxAndInsurance = Math.min(l.taxAndInsuranceEstimateRial, heldBack);
+        totalTaxAndInsurance += taxAndInsurance;
+        totalAdvanceAndLoan += Math.min(l.advanceDeductionRial + l.loanDeductionRial, heldBack - taxAndInsurance);
+      }
       const totalNet = lines.reduce((s, l) => s + l.netPayableRial, 0);
 
       if (totalGross <= 0 || totalNet <= 0) {
@@ -1046,7 +1055,7 @@ export function transitionPayrollRunTx(
         {
           accountCode: '6100',
           accountName: `${ACCOUNT_NAMES['6100']} (حقوق ناخالص)`,
-          debitRial: Math.max(totalGross, effectiveCredits),
+          debitRial: totalGross,
           creditRial: 0,
         },
         {
