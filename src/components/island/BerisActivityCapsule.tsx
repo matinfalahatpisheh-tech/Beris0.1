@@ -293,7 +293,8 @@ export function BerisActivityCapsule({
 
   if (!portalTarget || (!event && !fallbackTitle && !preferencesOpen)) return null;
 
-  const isPrivate = Boolean(event && event.privacy !== 'summary');
+  const hasBusinessAudience = Boolean(event?.audience?.businessIds?.includes(businessId));
+  const isPrivate = Boolean(event && (event.privacy !== 'summary' || !hasBusinessAudience));
   const title = preferencesOpen && !event ? (isEn ? 'Activity display settings' : 'تنظیم نمایش فعالیت‌ها') : event ? (isPrivate ? labelForKind(event.kind, isEn) : event.title) : fallbackTitle;
   const subtitle = event && !isPrivate && event.id !== PERSONAL_TIMER_EVENT_ID ? event.subtitle : undefined;
   const Icon = event ? iconForKind(event.kind) : preferencesOpen ? Sparkles : liveActivity?.undoInvoiceId ? CheckCircle2 : isRecordingVoice ? Timer : commandBusy ? Sparkles : isOffline ? RefreshCw : Clock;
@@ -457,7 +458,7 @@ export function BerisActivityCapsule({
               </button>
             ) : null}
             {additionalEvents.map((item) => {
-              const itemTitle = item.privacy !== 'summary' ? labelForKind(item.kind, isEn) : item.title;
+              const itemTitle = item.privacy !== 'summary' || !item.audience?.businessIds?.includes(businessId) ? labelForKind(item.kind, isEn) : item.title;
               return (
                 <button
                   type="button"
