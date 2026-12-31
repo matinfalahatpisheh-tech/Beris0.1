@@ -255,7 +255,7 @@ export function BerisActivityCapsule({
     };
     window.addEventListener(BERIS_TIMER_REQUEST_EVENT, startTimer);
     return () => window.removeEventListener(BERIS_TIMER_REQUEST_EVENT, startTimer);
-  }, []);
+  }, [storageKey]);
 
   useEffect(() => {
     if (timerEntry.key !== storageKey) return;

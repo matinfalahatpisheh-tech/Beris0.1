@@ -36,7 +36,7 @@ describe('BerisActivityCapsule', () => {
     document.getElementById(ISLAND_MOBILE_CAPSULE_SLOT_ID)?.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    window.localStorage.clear();
+    vi.useRealTimers();
     window.localStorage.clear();
   });
 
@@ -238,6 +238,11 @@ describe('BerisActivityCapsule', () => {
     await act(async () => Promise.resolve());
     expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
     expect(window.localStorage.getItem('beris.personal-timer.business-2.accountant-1')).toBeNull();
+
+    act(() => window.dispatchEvent(new CustomEvent('beris-personal-timer:start', { detail: { durationSeconds: 300 } })));
+    expect(screen.getByTestId('beris-activity-capsule')).toBeTruthy();
+    expect(window.localStorage.getItem('beris.personal-timer.business-2.accountant-1')).not.toBeNull();
+    expect(window.localStorage.getItem('beris.personal-timer.business-1.buyer-1')).not.toBeNull();
 
     view.rerender(<BerisActivityCapsule businessId="business-1" userId="buyer-1" />);
     expect(screen.getByTestId('beris-activity-capsule')).toBeTruthy();
