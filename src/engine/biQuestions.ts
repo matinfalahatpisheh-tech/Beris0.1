@@ -55,9 +55,19 @@ const WORDS: ReadonlyArray<[BiAnalysisId, RegExp]> = [
   ['sales_trend', /روند|روزانه|هفته|فروش/],
 ];
 
+/**
+ * Subjects none of the analyses covers: purchases, costs, profit, stock, cheques, pay, suppliers and what
+ * the business itself owes. A question about one of them is not answered with a sales chart because it
+ * also holds a word such as «ماهانه» or «کالا».
+ */
+const NOT_COVERED = /هزینه|سود|زیان|موجودی|انبار|چک|حقوق|دستمزد|مالیات|تامین کننده|فروشنده|بدهکاریم|بدهکارم|بدهکار هستیم|بدهکار هستم|بدهی ما|بدهی من|طلبکاران|طلبکارها|پرداختنی/;
+
 export function matchBiQuestion(question: string): BiAnalysisId | null {
   const text = normalizePersianText(question ?? '').replace(/‌/g, ' ');
   if (!text.trim()) return null;
+  if (NOT_COVERED.test(text)) return null;
+  // «خرید» is ours to answer only as what a customer bought from us.
+  if (/خرید/.test(text) && !/مشتری/.test(text)) return null;
   for (const [id, pattern] of WORDS) if (pattern.test(text)) return id;
   return null;
 }

@@ -30,6 +30,25 @@ describe('questions the dashboard can answer from the books', () => {
     expect(matchBiQuestion('  ')).toBeNull();
   });
 
+  it('does not answer a question about something else with a sales chart', () => {
+    for (const question of [
+      'خرید ماهانه',
+      'هزینه‌های هر ماه',
+      'سود ماهانه چقدر است',
+      'موجودی کالاها',
+      'به چه کسانی بدهکاریم',
+      'بدهی ما به تأمین‌کننده‌ها',
+      'چک‌های این هفته',
+      'بهترین تأمین‌کننده‌ها',
+    ]) {
+      expect(matchBiQuestion(question), question).toBeNull();
+    }
+    // What a customer bought from us is our sale, and what a customer owes is ours to collect.
+    expect(matchBiQuestion('بیشترین خرید را کدام مشتری داشته')).toBe('top_customers');
+    expect(matchBiQuestion('بدهی مشتری‌ها به ما')).toBe('receivables');
+    expect(matchBiQuestion('از چه کسانی طلبکاریم')).toBe('receivables');
+  });
+
   it('offers every analysis as a ready question that matches itself', () => {
     for (const suggestion of BI_SUGGESTIONS) expect(matchBiQuestion(suggestion.questionFa)).toBe(suggestion.id);
   });
