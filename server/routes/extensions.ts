@@ -36,9 +36,10 @@ import type {
   Warehouse,
 } from '../../src/engine/types.ts';
 import {
+  anomalyRunSummary,
   generateMorningBriefing,
   runBusinessAgent,
-  scanBusinessAnomalies,
+  scanAllBusinessAnomalies,
 } from '../ai/agent.ts';
 import { localAiFor, noteAiFailure } from '../ai/sources.ts';
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
@@ -972,11 +973,7 @@ export function registerExtensionRoutes(app: Express): void {
       resultSummary =
         low.length === 0 ? 'موجودی تمام کالاها کافی است.' : `${low.length} قلم زیر نقطه سفارش: ${low.map((p) => p.name).slice(0, 3).join('، ')}.`;
     } else {
-      const anomalies = scanBusinessAnomalies(snapshot, today);
-      resultSummary =
-        anomalies.length === 0
-          ? 'همه شاخص‌ها در وضعیت عادی هستند.'
-          : `${anomalies.length} مورد شناسایی شد (${anomalies[0].title}).`;
+      resultSummary = anomalyRunSummary(scanAllBusinessAnomalies(snapshot, today));
     }
 
     const nowIso = new Date().toISOString();

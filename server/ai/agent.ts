@@ -63,6 +63,7 @@ import {
   type AgentReplyPart,
   fitReplyParts,
   readReplyParts,
+  REPLY_LIMITS,
 } from '../../src/engine/assistantReply.ts';
 import {
   ANALYSIS_TOOL_DEFS,
@@ -192,13 +193,80 @@ function ledgerFor(snapshot: WorkspaceSnapshot): LedgerAggregate {
   return ledger;
 }
 
+export interface AnomalyScan {
+  /** How many were found. A short list is cut from `all`; this number never is. */
+  total: number;
+  /** Every anomaly, ordered so that a cut from the front keeps the worst of each kind. */
+  all: AnomalyAlert[];
+  /** How many of each kind, the kind with the worst alert first. */
+  byCategory: Array<{ category: AnomalyAlert['category']; count: number }>;
+}
+
+/** How many anomalies a short list shows. */
+export const ANOMALY_SHORT_LIST = 12;
+
+const ANOMALY_SEVERITY_RANK: Record<AnomalyAlert['severity'], number> = { high: 0, medium: 1, info: 2 };
+/** Between kinds of the same severity: money already lost or late first, then stock, then pricing. */
+const ANOMALY_KIND_ORDER: Array<AnomalyAlert['category']> = ['check', 'overdue', 'expiry', 'stock', 'supplier_price', 'discount', 'expense'];
+const ANOMALY_KIND_FA: Record<AnomalyAlert['category'], string> = {
+  check: 'چک',
+  overdue: 'مطالبهٔ معوق',
+  expiry: 'انقضای کالا',
+  stock: 'کالای رو به اتمام',
+  supplier_price: 'جهش قیمت خرید',
+  discount: 'تخفیف غیرعادی',
+  expense: 'هزینهٔ غیرعادی',
+};
+const ANOMALY_SEVERITY_FA: Record<AnomalyAlert['severity'], string> = { high: 'زیاد', medium: 'متوسط', info: 'کم' };
+
+/**
+ * Orders what a scan found: inside a kind the most severe and then the largest first, and across
+ * kinds the worst of each before the second of any. Twenty bounced cheques then cannot push the one
+ * overdue customer or the one expired batch out of a short list.
+ */
+function rankAnomalies(found: Array<{ alert: AnomalyAlert; weight: number }>): AnomalyScan {
+  const severity = (alert: AnomalyAlert) => ANOMALY_SEVERITY_RANK[alert.severity];
+  const kinds = ANOMALY_KIND_ORDER.map((category) => ({
+    category,
+    alerts: found
+      .filter((item) => item.alert.category === category)
+      .sort((a, b) => severity(a.alert) - severity(b.alert) || b.weight - a.weight)
+      .map((item) => item.alert),
+  }))
+    .filter((kind) => kind.alerts.length > 0)
+    .sort((a, b) => severity(a.alerts[0]) - severity(b.alerts[0]));
+
+  const all: AnomalyAlert[] = [];
+  const deepest = Math.max(0, ...kinds.map((kind) => kind.alerts.length));
+  for (let place = 0; place < deepest; place++) {
+    const tier = kinds.flatMap((kind) => (kind.alerts[place] ? [kind.alerts[place]] : []));
+    all.push(...tier.sort((a, b) => severity(a) - severity(b)));
+  }
+  return { total: all.length, all, byCategory: kinds.map((kind) => ({ category: kind.category, count: kind.alerts.length })) };
+}
+
+/** What an automation writes down after its run: the true number, and the worst one by name. */
+export function anomalyRunSummary(scan: AnomalyScan): string {
+  if (scan.total === 0) return 'همه شاخص‌ها در وضعیت عادی هستند.';
+  return `${toPersianDigits(scan.total)} مورد شناسایی شد؛ مهم‌ترین: ${scan.all[0].title}.`;
+}
+
+/** The short list of anomalies: the worst of each kind, twelve at most. `scanAllBusinessAnomalies` has the count. */
 export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = todayIsoDate()): AnomalyAlert[] {
-  const alerts: AnomalyAlert[] = [];
+  return scanAllBusinessAnomalies(snapshot, asOfIso).all.slice(0, ANOMALY_SHORT_LIST);
+}
+
+export function scanAllBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = todayIsoDate()): AnomalyScan {
+  const found: Array<{ alert: AnomalyAlert; weight: number }> = [];
+  /** `weight` says how bad an alert is next to others of its kind: an amount in rial, or how soon. */
+  const add = (weight: number, alert: AnomalyAlert) => {
+    found.push({ alert, weight });
+  };
 
   // 1. Bounced checks & imminent checks
   for (const chk of snapshot.checks) {
     if (chk.status === 'bounced') {
-      alerts.push({
+      add(chk.amountRial, {
         id: `anom_chk_bounced_${chk.id}`,
         severity: 'high',
         category: 'check',
@@ -209,7 +277,7 @@ export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = tod
         targetSubTab: 'checks',
       });
     } else if ((chk.status === 'in_flow' || chk.status === 'deposited') && getCheckReminderStage(chk.dueDateIso, asOfIso)) {
-      alerts.push({
+      add(chk.amountRial, {
         id: `anom_chk_due_${chk.id}`,
         severity: 'medium',
         category: 'check',
@@ -228,7 +296,7 @@ export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = tod
     const avg = Math.round(confirmedExpenses.reduce((s, e) => s + e.amountRial, 0) / confirmedExpenses.length);
     for (const e of confirmedExpenses) {
       if (e.amountRial > avg * 2.2) {
-        alerts.push({
+        add(e.amountRial, {
           id: `anom_exp_${e.id}`,
           severity: 'medium',
           category: 'expense',
@@ -248,7 +316,7 @@ export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = tod
     if (inv.status !== 'confirmed') continue;
     const totalDiscount = inv.lineDiscountTotalRial + inv.invoiceDiscountRial;
     if (inv.grossTotalRial > 0 && totalDiscount / inv.grossTotalRial > 0.15) {
-      alerts.push({
+      add(totalDiscount, {
         id: `anom_disc_${inv.id}`,
         severity: 'medium',
         category: 'discount',
@@ -263,7 +331,7 @@ export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = tod
       for (const line of inv.lines) {
         const prod = line.productId ? productById.get(line.productId) : undefined;
         if (prod && prod.costPriceRial > 0 && line.unitPriceRial > prod.costPriceRial * 1.15) {
-          alerts.push({
+          add((line.unitPriceRial - prod.costPriceRial) * Math.max(1, line.qty), {
             id: `anom_sup_price_${inv.id}_${prod.id}`,
             severity: 'high',
             category: 'supplier_price',
@@ -289,7 +357,7 @@ export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = tod
   );
   for (const b of balances) {
     if (b.netReceivableRial > 0 && b.maxOverdueDays >= 15) {
-      alerts.push({
+      add(b.netReceivableRial, {
         id: `anom_overdue_${b.partyId}`,
         severity: b.maxOverdueDays >= 30 || b.riskLevel === 'بالا' ? 'high' : 'medium',
         category: 'overdue',
@@ -306,7 +374,8 @@ export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = tod
   for (const p of snapshot.products) {
     const threshold = p.reorderPoint ?? p.minStockThreshold;
     if (isLowStock(p)) {
-      alerts.push({
+      // How far under its reorder point, as a share of it: an item at a tenth of the point before one just under it.
+      add(threshold > 0 ? (threshold - p.stockQty) / threshold : 1, {
         id: `anom_stock_${p.id}`,
         severity: p.stockQty === 0 ? 'high' : 'medium',
         category: 'stock',
@@ -321,7 +390,7 @@ export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = tod
 
   const expiring = findExpiringBatches(snapshot.batches, snapshot.products, snapshot.warehouses, asOfIso, 45);
   for (const ex of expiring) {
-    alerts.push({
+    add(-ex.daysUntilExpiry, {
       id: `anom_exp_batch_${ex.batch.id}`,
       severity: ex.daysUntilExpiry <= 30 ? 'high' : 'medium',
       category: 'expiry',
@@ -336,7 +405,7 @@ export function scanBusinessAnomalies(snapshot: WorkspaceSnapshot, asOfIso = tod
     });
   }
 
-  return alerts.slice(0, 12);
+  return rankAnomalies(found);
 }
 
 export function generateMorningBriefing(
@@ -601,12 +670,36 @@ function executeDeterministicTool(
 
     case 'detect_anomalies': {
       if (!hasPermission('finance.reports.read')) return denied();
-      const anomalies = scanBusinessAnomalies(snapshot, today);
+      const scan = scanAllBusinessAnomalies(snapshot, today);
+      const shown = scan.all.slice(0, ANOMALY_SHORT_LIST);
+      const byKind = scan.byCategory.map((kind) => ({ kind: ANOMALY_KIND_FA[kind.category], count: kind.count }));
+      if (scan.total > 0) {
+        addEvidence(state, [
+          {
+            kind: 'table',
+            title: 'موردهای نیازمند توجه',
+            columns: [{ key: 'title', label: 'مورد' }, { key: 'kind', label: 'نوع' }, { key: 'importance', label: 'اهمیت' }],
+            rows: shown.slice(0, REPLY_LIMITS.tableRows).map((a) => ({
+              title: a.title,
+              kind: ANOMALY_KIND_FA[a.category],
+              importance: ANOMALY_SEVERITY_FA[a.severity],
+            })),
+            totalRows: scan.total,
+            note: scan.total > REPLY_LIMITS.tableRows ? 'از هر نوع، مهم‌ترین‌ها آمده است.' : undefined,
+          },
+          ...(byKind.length > 1
+            ? [{ kind: 'series' as const, title: 'تعداد هر نوع', unit: 'count' as const, points: byKind.map((kind) => ({ label: kind.kind, value: kind.count })) }]
+            : []),
+        ]);
+      }
       return {
-        count: anomalies.length,
-        anomalies: anomalies.map((a) => ({
-          severity: a.severity,
-          category: a.category,
+        // The number found, not the number listed: `anomalies` holds the worst of each kind only.
+        count: scan.total,
+        listedCount: shown.length,
+        byKind,
+        anomalies: shown.map((a) => ({
+          importance: ANOMALY_SEVERITY_FA[a.severity],
+          kind: ANOMALY_KIND_FA[a.category],
           title: a.title,
           description: a.description,
           evidence: a.evidence,
@@ -928,7 +1021,7 @@ const AGENT_TOOLS = [
   {
     type: 'function' as const,
     name: 'detect_anomalies',
-    description: 'Scan the business for unusual expenses, supplier price spikes, abnormal discounts, bounced checks, overdue debts, low stock, or expiring batches.',
+    description: 'Scan the business for unusual expenses, supplier price spikes, abnormal discounts, bounced checks, overdue debts, low stock, or expiring batches. Returns count (how many were found in all), byKind (how many of each kind) and anomalies: the worst of each kind first, twelve at most. Say the count, not the length of the list.',
     parameters: { type: 'object', properties: {} },
   },
   {
@@ -1583,6 +1676,7 @@ function answerByRules(
 
   // Anomaly intent
   if (
+    clean.includes('ناهنجاری') ||
     clean.includes('هشدار') ||
     clean.includes('ریسک') ||
     clean.includes('غیرعادی') ||
@@ -1596,6 +1690,7 @@ function answerByRules(
     if (isDenied(rawRes)) return noAccess();
     const res = rawRes as {
       count: number;
+      byKind: Array<{ kind: string; count: number }>;
       anomalies: Array<{ title: string; description: string }>;
     };
     const reply =
@@ -1604,11 +1699,13 @@ function answerByRules(
           ? 'No anomalies or urgent risks detected right now.'
           : 'در حال حاضر هیچ ناهنجاری، چک برگشتی یا هشدار بحرانی در داده‌ها یافت نشد.'
         : lang === 'en'
-          ? `Detected ${res.count} items needing attention: ${res.anomalies.slice(0, 3).map((a) => a.title).join('; ')}.`
-          : `${toPersianDigits(res.count)} مورد نیازمند توجه شناسایی شد: ${res.anomalies
+          ? `Detected ${res.count} items needing attention. The worst of each kind: ${res.anomalies.slice(0, 3).map((a) => a.title).join('; ')}.`
+          : `${toPersianDigits(res.count)} مورد نیازمند توجه پیدا شد (${res.byKind
+              .map((kind) => `${toPersianDigits(kind.count)} ${kind.kind}`)
+              .join('، ')}). مهم‌ترینِ هر نوع:\n${res.anomalies
               .slice(0, 3)
-              .map((a) => `${a.title} (${a.description})`)
-              .join(' | ')}`;
+              .map((a) => `• ${a.title}: ${a.description}`)
+              .join('\n')}`;
 
     return {
       providerName: 'دستیار قطعی بومی (آفلاین)',

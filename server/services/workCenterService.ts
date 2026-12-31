@@ -55,7 +55,7 @@ import type {
   WorkTask,
   WorkTaskStatus,
 } from '../../src/types/workCenter.ts';
-import { scanBusinessAnomalies } from '../ai/agent.ts';
+import { anomalyRunSummary, scanAllBusinessAnomalies } from '../ai/agent.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import {
   confirmDraftInvoiceTx,
@@ -1853,9 +1853,7 @@ export function retryAiMissionTx(
       resultSummary =
         low.length === 0 ? 'موجودی تمام کالاها کافی است.' : `${toPersianDigits(low.length)} قلم زیر نقطه سفارش`;
     } else {
-      const anomalies = scanBusinessAnomalies(snapshot, today);
-      resultSummary =
-        anomalies.length === 0 ? 'همه شاخص‌ها در وضعیت عادی هستند.' : `${toPersianDigits(anomalies.length)} مورد شناسایی شد`;
+      resultSummary = anomalyRunSummary(scanAllBusinessAnomalies(snapshot, today));
     }
 
     const nowIso = new Date().toISOString();

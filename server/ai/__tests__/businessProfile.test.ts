@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { tradeById } from '../../../src/engine/trades.ts';
 import type { UserRole } from '../../../src/engine/types.ts';
 import { db, initDatabase } from '../../db.ts';
 import { getUserScopedWorkspaceSnapshot } from '../../services/workspaceScopeService.ts';
@@ -47,7 +48,12 @@ describe('the business profile the assistant always has', () => {
   it('tells the owner what the business is, its shape, how much is recorded and from when to when', () => {
     const text = profileOf('owner');
     expect(text).toContain('پخش و فروشگاه لبنیات بهار');
-    expect(text).toContain('پخش مواد غذایی و لبنی');
+    // The trade is the one recorded for the business, in words: a fresh demo is a dairy distributor, and the
+    // demo database kept in the repository has had its trade changed since.
+    const business = snapshotOf('owner').business;
+    const trade = tradeById(business.settings.trade?.id) ?? tradeById(business.tradeSegment);
+    expect(trade?.fa ?? business.tradeSegment).toMatch(/پخش مواد غذایی/);
+    expect(text).toContain(`صنف: ${trade?.fa ?? business.tradeSegment}`);
     expect(text).toContain('کالا و انبار');
     // Shape, as counts: one office, two warehouses, four people who sign in.
     expect(text).toMatch(/۱ دفتر/);
