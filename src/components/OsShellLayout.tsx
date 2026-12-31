@@ -59,6 +59,8 @@ import {
 } from '../lib/workspaceTheme.ts';
 import { BerisIsland, ISLAND_HEADER_SLOT_ID, type IslandAttentionQueue, type IslandNotification } from './island/BerisIsland.tsx';
 import { requestIslandOpen } from './island/islandModel.ts';
+import { BerisActivityCapsule } from './island/BerisActivityCapsule.tsx';
+import { ISLAND_MOBILE_CAPSULE_SLOT_ID } from './island/slotIds.ts';
 import type { CommandIntent, GlobalSearchResultItem } from './island/searchTypes.ts';
 import { requestNewTask } from './workcenter/newTaskRequest.ts';
 import type { QuickCreateActionDef } from '../navigation/navigationRegistry.ts';
@@ -1013,7 +1015,7 @@ export function OsShellLayout({
               {/* CENTER: the island's slot. On a desk the island renders into it (one capsule: status, search,
                   this page's figure and action). Phones and Simple mode keep the island at the bottom. */}
               <div className="flex-1 min-w-0 flex justify-center">
-                <div id={ISLAND_HEADER_SLOT_ID} hidden={isSimpleShell} className="hidden md:block w-full max-w-[600px] min-w-0" />
+                <div id={ISLAND_HEADER_SLOT_ID} className="hidden md:block w-full max-w-[600px] min-w-0" />
               </div>
 
               {/* LEFT (RTL end): Quiet Utility Controls Pill + Notifications */}
@@ -1165,6 +1167,7 @@ export function OsShellLayout({
                 )}
               </div>
             </div>
+            <div id={ISLAND_MOBILE_CAPSULE_SLOT_ID} className="md:hidden flex justify-center w-full px-1 pt-1 pb-1" />
           </div>
           <div
             aria-hidden="true"
@@ -1178,8 +1181,25 @@ export function OsShellLayout({
           {children}
         </main>
 
-        {/* The one bottom surface: search, ask, create, attention and live status (replaces the top search,
-            the AI capsule, the command palette, quick create, the inbox orb and the bell). */}
+        {/* The assistant dock owns deliberate input; the activity capsule is a separate status surface in the header. */}
+        <BerisActivityCapsule
+          userId={hasProvider ? (ctx.activeUser?.id ?? userName) : userName}
+          workspaceId={hasProvider ? ctx.activeWorkspaceId : null}
+          warehouseId={hasProvider ? ctx.activeWarehouseId : null}
+          isEn={isEn}
+          capsuleEvent={capsuleEvent}
+          backgroundTasks={backgroundTasks}
+          grantedPermissions={grantedPermissions}
+          commandBusy={commandBusy}
+          isRecordingVoice={isRecordingVoice}
+          isOffline={isOffline}
+          pendingQueueCount={pendingQueueCount}
+          liveActivity={liveActivity}
+          onAction={onCapsuleAction}
+          onDismiss={onDismissCapsuleEvent}
+          onOpenTarget={(target) => handleNavClick(target.pillar as ShellPillarId, target.subTarget)}
+          onUndoInvoice={onUndoInvoice}
+        />
         <BerisIsland
           isEn={isEn}
           sidebarCollapsed={railCollapsed}
