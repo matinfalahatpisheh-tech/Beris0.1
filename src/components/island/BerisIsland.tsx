@@ -9,10 +9,8 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
-  useLayoutEffect,
 } from 'react';
 import { AnimatePresence, motion, useMotionValue, useReducedMotion } from 'motion/react';
-import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   ArrowUp,
@@ -206,9 +204,8 @@ const WAVE_SHORT = 5;
 const WAVE_LONG = 22;
 
 /**
- * The Beris island: ONE bottom surface for search, ask-the-assistant, create, notifications and
- * live status. The container element is never unmounted; it morphs between sizes with the shared
- * spring while its content cross-fades.
+ * The Beris assistant dock: deliberate search, text, voice, file and tool input.
+ * Live activity status is rendered by BerisActivityCapsule in the independent header slot.
  */
 /** The header element the island moves into on a desk screen. */
 export const ISLAND_HEADER_SLOT_ID = 'beris-island-slot';
@@ -295,13 +292,8 @@ export function BerisIsland(props: BerisIslandProps) {
 
   const isOpen = mode !== 'idle';
 
-  // On a desk the island lives in the header's centre slot, as one compact capsule that grows only while
-  // it is doing something. Phones and Simple mode keep it at the bottom, where their tab bar is.
-  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    setHeaderSlot(!isMobile && !tabsPersistent ? document.getElementById(ISLAND_HEADER_SLOT_ID) : null);
-  }, [isMobile, tabsPersistent]);
-  const topDocked = headerSlot !== null;
+  // The composer is always a bottom dock. The separate status capsule owns the header slot.
+  const topDocked = false;
 
   useEffect(() => {
     setRecent(loadRecentSearches(scopeKey));
@@ -829,7 +821,7 @@ export function BerisIsland(props: BerisIslandProps) {
       }),
     [isRecordingVoice, commandBusy, liveActivity, backgroundTasks, isOffline, pendingQueueCount, isEn, fmtNum]
   );
-  const takeover = !isOpen && live?.prominence === 'takeover' ? live : null;
+  const takeover: ReturnType<typeof deriveLiveActivity> = null;
 
   const announcement = live
     ? live.text
@@ -1354,18 +1346,6 @@ export function BerisIsland(props: BerisIslandProps) {
         </>
       )}
 
-      {!isOpen && live?.prominence === 'chip' && (
-        <button
-          type="button"
-          onClick={() => go({ type: 'open', mode: 'attention' })}
-          aria-label={live.text}
-          title={live.text}
-          className="island-status-chip island-press"
-        >
-          <WifiOff className="w-3.5 h-3.5" strokeWidth={1.75} />
-          {live.count ? <span className="tabular-nums">{fmtNum(live.count)}</span> : null}
-        </button>
-      )}
       {topDocked && !isOpen && !takeover && !query && !(showStrip && pageContext?.section) && (
         <kbd className="island-kbd island-top-kbd" aria-hidden="true">
           Ctrl K
@@ -1448,17 +1428,6 @@ export function BerisIsland(props: BerisIslandProps) {
               )}
             </p>
           )}
-          {!isOpen && !minimized && capsuleEvent && (
-            <motion.div key={`evt-${capsuleEvent.id}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={fadeIn} className="island-idle-card">
-              <IslandEventCard
-                event={capsuleEvent}
-                grantedPermissions={grantedPermissions}
-                onAction={onCapsuleAction}
-                onDismiss={onDismissCapsuleEvent}
-                isEn={isEn}
-              />
-            </motion.div>
-          )}
           {row}
           {mobileTabs && (
             <div
@@ -1473,5 +1442,5 @@ export function BerisIsland(props: BerisIslandProps) {
       </motion.div>
     </div>
   );
-  return topDocked && headerSlot ? createPortal(island, headerSlot) : island;
+  return island;
 }
