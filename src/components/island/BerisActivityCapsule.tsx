@@ -418,8 +418,7 @@ export function BerisActivityCapsule({
             </span>
           )}
         </div>
-        {expanded && (
-          <div id="beris-activity-capsule-details" className="beris-activity-capsule-details">
+        <div id="beris-activity-capsule-details" className="beris-activity-capsule-details" hidden={!expanded}>
             {subtitle && <p className="beris-activity-capsule-subtitle">{subtitle}</p>}
             {event && progress !== null && (
               <div className="beris-activity-capsule-progress-copy">
@@ -529,8 +528,7 @@ export function BerisActivityCapsule({
                 {isEn ? 'Dismiss' : 'بستن'}
               </button>
             )}
-          </div>
-        )}
+        </div>
       </section>
     </div>
   );
