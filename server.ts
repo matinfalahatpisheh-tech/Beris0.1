@@ -22,6 +22,7 @@ import { normalizeTradeSettings } from './src/engine/trades.ts';
 import { assertValuationMethodChange } from './server/services/valuationMethodService.ts';
 import type {
   OcrReviewItem,
+  PartyType,
   UserRole,
 } from './src/engine/types.ts';
 import { rulesStatus } from './server/ai/config.ts';
@@ -56,6 +57,7 @@ import { sodAudit } from './server/services/actorAuthorization.ts';
 import { registerBusinessTx } from './server/services/businessRegistrationService.ts';
 import { changeCheckStatusTx, createCheckTx } from './server/services/checkService.ts';
 import { createExpenseTx } from './server/services/expenseService.ts';
+import { assertCanEditParty } from './server/services/partyAccess.ts';
 import { createPartyTx } from './server/services/partyService.ts';
 import { createProductTx } from './server/services/productCatalogService.ts';
 import { completeFirstSignInTx, normalizeLoginName } from './server/services/userManagementService.ts';
@@ -909,10 +911,20 @@ app.post(
     }
 
     const party = db
-      .prepare('SELECT id, name, phone FROM parties WHERE id = ? AND business_id = ?')
-      .get(String(partyId), s.businessId) as { id: string; name: string; phone: string } | undefined;
+      .prepare('SELECT id, name, phone, type, assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?')
+      .get(String(partyId), s.businessId) as
+      | { id: string; name: string; phone: string; type: PartyType; assigned_salesperson_id: string | null }
+      | undefined;
     if (!party) {
       res.status(404).json({ error: 'طرف‌حساب انتخاب‌شده یافت نشد.' });
+      return;
+    }
+    // A message goes to a party the sender works with; the answer may name the party's number.
+    try {
+      assertCanEditParty(db, s, { type: party.type, assignedSalespersonId: party.assigned_salesperson_id });
+    } catch (err) {
+      if (!(err instanceof HttpServiceError)) throw err;
+      res.status(err.statusCode).json({ error: err.message });
       return;
     }
 
