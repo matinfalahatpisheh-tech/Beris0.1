@@ -37,15 +37,33 @@ function countBefore(text: string, nouns: string): number | undefined {
   return value >= 1 && value <= MAX_COUNT ? value : undefined;
 }
 
+/**
+ * Words that say nothing about the trade: too general, or the setup's own words for offices, warehouses
+ * and staff, which nearly every description holds.
+ */
+const NOT_A_TRADE = new Set(
+  normalizePersianText(`فروش لوازم خدمات ${OFFICE_WORDS} ${WAREHOUSE_WORDS} ${PEOPLE_WORDS}`.replace(/\|/g, ' ')).split(' ')
+);
+/** A word of at least this length also matches with an ending after it («لبنیاتی», «رستوران‌ها»). */
+const MIN_STEM = 4;
+
 function findTrade(text: string): string | undefined {
+  // Whole words only: «بار» inside «انبار» or «کار» inside «کارمند» is not a trade. A compound is
+  // compared as one word however it was typed («تره‌بار», «تره بار», «ترهبار»).
+  const tokens = text.split(/\s+/).filter(Boolean);
+  const pairs = tokens.slice(1).map((token, i) => tokens[i] + token);
   let best: { id: string; length: number } | undefined;
   for (const trade of TRADES) {
     if (trade.id === 'general') continue;
-    const words = normalizePersianText(`${trade.fa} ${trade.keywords ?? ''}`)
+    const words = normalizePersianText(`${trade.fa} ${trade.keywords ?? ''}`.replace(/\u200c/g, ''))
       .split(/[\s،,]+/)
-      .filter((word) => word.length >= 3 && word !== 'فروش' && word !== 'لوازم');
+      .filter((word) => word.length >= 3 && !NOT_A_TRADE.has(word));
     for (const word of words) {
-      if (text.includes(word) && (!best || word.length > best.length)) best = { id: trade.id, length: word.length };
+      if (best && word.length <= best.length) continue;
+      const found =
+        pairs.includes(word) ||
+        tokens.some((token) => token === word || (word.length >= MIN_STEM && token.startsWith(word) && !NOT_A_TRADE.has(token)));
+      if (found) best = { id: trade.id, length: word.length };
     }
   }
   return best?.id;
