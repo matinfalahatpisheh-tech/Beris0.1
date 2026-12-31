@@ -1892,6 +1892,41 @@ const MIGRATIONS: Migration[] = [
       db.exec('ALTER TABLE idempotency_records ADD COLUMN request_hash TEXT');
     },
   },
+  {
+    id: 49,
+    name: '049_multibusiness_demo_dataset',
+    run: (db) => {
+      addColumnIfMissing(db, 'products', 'kind', "TEXT NOT NULL DEFAULT 'goods'");
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS demo_dataset_imports (
+          id TEXT PRIMARY KEY,
+          dataset_version TEXT NOT NULL,
+          seed INTEGER NOT NULL,
+          imported_at_iso TEXT NOT NULL,
+          business_count INTEGER NOT NULL,
+          document_count INTEGER NOT NULL,
+          document_line_count INTEGER NOT NULL,
+          journal_entry_count INTEGER NOT NULL,
+          journal_line_count INTEGER NOT NULL,
+          payment_count INTEGER NOT NULL,
+          inventory_movement_count INTEGER NOT NULL,
+          extra_record_count INTEGER NOT NULL,
+          summary_json TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS demo_dataset_records (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          record_type TEXT NOT NULL,
+          source_id TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          UNIQUE (business_id, record_type, source_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_demo_dataset_records_biz_type
+          ON demo_dataset_records(business_id, record_type);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {
