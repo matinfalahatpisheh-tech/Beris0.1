@@ -201,23 +201,21 @@ describe('Beris island — one bottom surface', () => {
     expect(screen.getByTestId('beris-island')).toBe(container);
   });
 
-  it('shows the live activity in the pill while the assistant works or listens', () => {
+  it('keeps deliberate input available while a command or explicit voice input is active', () => {
     const { rerender, props } = renderIsland();
-    expect(screen.getByTestId('beris-island').getAttribute('data-live-activity')).toBe('none');
     rerender(<BerisIsland {...props} commandBusy onCancelCommand={vi.fn()} />);
-    expect(screen.getByTestId('beris-island').getAttribute('data-live-activity')).toBe('thinking');
-    expect(screen.getByTestId('ai-processing-fx')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'لغو' })).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: INPUT_LABEL })).toBeTruthy();
+    expect(screen.queryByTestId('ai-processing-fx')).toBeNull();
     rerender(<BerisIsland {...props} isRecordingVoice />);
-    expect(screen.getByTestId('ai-voice-waveform')).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: INPUT_LABEL })).toBeTruthy();
+    expect(screen.queryByTestId('ai-voice-waveform')).toBeNull();
     expect(screen.getByRole('button', { name: 'توقف ضبط صدا' })).toBeTruthy();
   });
 
-  it('offers undo for a confirmed document from the live activity', () => {
-    const onUndoInvoice = vi.fn();
-    renderIsland({ liveActivity: { message: 'فاکتور ثبت شد ✓', undoInvoiceId: 'inv_9' }, onUndoInvoice });
-    fireEvent.click(screen.getByRole('button', { name: /برگردان/ }));
-    expect(onUndoInvoice).toHaveBeenCalledWith('inv_9');
+  it('keeps the composer separate from one-off live status and undo controls', () => {
+    renderIsland({ liveActivity: { message: 'فاکتور ثبت شد ✓', undoInvoiceId: 'inv_9' }, onUndoInvoice: vi.fn() });
+    expect(screen.getByRole('combobox', { name: INPUT_LABEL })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /برگردان/ })).toBeNull();
   });
 
   it('shows a draft card with permission-gated confirm/cancel and never auto-confirms', () => {
@@ -234,9 +232,11 @@ describe('Beris island — one bottom surface', () => {
       ],
     };
     renderIsland({ capsuleEvent: event, onCapsuleAction, grantedPermissions: new Set() });
+    expect(screen.queryByTestId('capsule-card-draft')).toBeNull();
+    expect(onCapsuleAction).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', ctrlKey: true });
     expect(screen.getByTestId('capsule-card-draft')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'ثبت قطعی' })).toBeNull();
-    expect(onCapsuleAction).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'بررسی و تأیید سیاست' }));
     expect(onCapsuleAction).toHaveBeenCalledWith(event, 'open_policy');
   });
@@ -333,21 +333,18 @@ describe('Shell with the island', () => {
     );
   }
 
-  it('has one place to type: on a desk the island is the capsule in the top bar', () => {
-    renderShell();
+  it('keeps the composer at the bottom and reserves the header for activity status', () => {
+    const activity: CapsuleEvent = { id: 'activity-1', kind: 'document', priority: 'normal', title: 'در حال پردازش سند', actions: [] };
+    renderShell({ capsuleEvent: activity });
     const header = screen.getByRole('banner');
-    expect(within(header).queryByRole('textbox')).toBeNull();
-    expect(within(header).getAllByRole('combobox')).toHaveLength(1);
-    expect(screen.getByTestId('beris-island-anchor').getAttribute('data-island-dock')).toBe('top');
+    expect(within(header).queryByRole('combobox', { name: INPUT_LABEL })).toBeNull();
+    expect(screen.getByTestId('beris-island-anchor').getAttribute('data-island-dock')).toBe('bottom');
 
-    const island = screen.getByTestId('beris-island');
-    expect(header.contains(island)).toBe(true);
+    const dock = screen.getByTestId('beris-island');
+    expect(header.contains(dock)).toBe(false);
     expect(screen.getAllByRole('combobox', { name: INPUT_LABEL })).toHaveLength(1);
-    expect(within(island).getByRole('combobox', { name: INPUT_LABEL })).toBeTruthy();
-    expect(
-      within(screen.getByTestId('beris-island-anchor')).getByRole('button', { name: 'اعلان‌ها و موارد نیازمند توجه' })
-    ).toBeTruthy();
-    // The main column keeps its bottom clearance variable (a small margin now that nothing floats there).
+    expect(within(dock).getByRole('combobox', { name: INPUT_LABEL })).toBeTruthy();
+    expect(screen.getByTestId('beris-activity-capsule')).toBeTruthy();
     expect(document.querySelector('main')?.className).toContain('pb-[var(--island-clearance');
   });
 

@@ -173,13 +173,14 @@ describe('Header: new task, search and the icon group', () => {
     return { onSelectPillar };
   }
 
-  it('the island is the search of the header: one field, and focusing it opens the search', () => {
+  it('puts deliberate input in the bottom dock, separate from the header activity capsule', () => {
     renderShell();
     const header = screen.getByRole('banner');
-    // No separate search pill: the island itself sits in the header, so there is still one place to type.
     expect(within(header).queryByRole('button', { name: /جستجوی مشتری، فاکتور، کالا، چک یا وظیفه/ })).toBeNull();
-    const field = within(header).getByRole('combobox', { name: INPUT_LABEL });
-    expect(header.contains(island())).toBe(true);
+    expect(within(header).queryByRole('combobox', { name: INPUT_LABEL })).toBeNull();
+    const field = screen.getByRole('combobox', { name: INPUT_LABEL });
+    expect(header.contains(island())).toBe(false);
+    expect(screen.getByTestId('beris-island-anchor').getAttribute('data-island-dock')).toBe('bottom');
     fireEvent.focus(field);
     expect(mode()).toBe('open-search');
     expect(screen.getAllByRole('combobox', { name: INPUT_LABEL })).toHaveLength(1);
@@ -188,9 +189,12 @@ describe('Header: new task, search and the icon group', () => {
   it('the inbox is one button, inside the island, and the command button opens the island too', () => {
     renderShell();
     const header = screen.getByRole('banner');
-    // No second bell beside the island.
+    // The inbox orb stays beside the dock, not inside the status-only capsule.
     expect(within(header).queryByRole('button', { name: 'اعلان‌ها' })).toBeNull();
-    fireEvent.click(within(island()).getByRole('button', { name: INBOX_LABEL }));
+    const anchor = screen.getByTestId('beris-island-anchor');
+    const inbox = within(anchor).getByRole('button', { name: INBOX_LABEL });
+    expect(island().contains(inbox)).toBe(false);
+    fireEvent.click(inbox);
     expect(mode()).toBe('attention');
     fireEvent.keyDown(island(), { key: 'Escape' });
     fireEvent.click(within(header).getByRole('button', { name: 'فرمان‌ها و ایجاد سریع' }));
