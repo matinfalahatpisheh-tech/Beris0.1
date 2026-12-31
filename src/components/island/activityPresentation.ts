@@ -1,6 +1,7 @@
 import type { CapsuleEvent, CapsuleEventKind } from '../os/capsuleTypes.ts';
 
 export interface CapsuleAudienceContext {
+  businessId: string;
   userId: string;
   workspaceId?: string | null;
   officeIds?: readonly string[];
@@ -39,6 +40,7 @@ export function isCapsuleEventInAudience(
   const audience = event.audience;
   if (!audience) return true;
 
+  if (audience.businessIds?.length && !audience.businessIds.includes(context.businessId)) return false;
   if (audience.userIds?.length && !audience.userIds.includes(context.userId)) return false;
   if (audience.workspaceIds?.length) {
     if (!context.workspaceId || !audience.workspaceIds.includes(context.workspaceId)) return false;
@@ -82,7 +84,7 @@ export function selectCapsulePresentation(
   const pinned = new Map((preferences.pinnedEventIds ?? []).map((id, index) => [id, index]));
 
   const visibleEvents = events
-    .filter((event) => event.status !== 'dismissed')
+    .filter((event) => event.status !== 'dismissed' && event.status !== 'completed')
     .filter((event) => !hidden.has(event.kind))
     .filter((event) => isCapsuleEventInAudience(event, context))
     .slice()
