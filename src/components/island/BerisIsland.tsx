@@ -16,6 +16,7 @@ import {
   ArrowUp,
   Bell,
   CalendarDays,
+  Camera,
   Check,
   ChevronDown,
   Clock,
@@ -26,7 +27,6 @@ import {
   Loader2,
   MessageCircle,
   Mic,
-  Paperclip,
   Plus,
   RotateCcw,
   Search,
@@ -1303,15 +1303,16 @@ export function BerisDock(props: BerisIslandProps) {
           {
             <div className="island-tools" hidden={isOpen}>
               {!isOpen && voiceButton}
-              {(onTriggerUploadFile || onTriggerScanCamera) && (
+              {(onTriggerScanCamera || onTriggerUploadFile) && (
                 <button
                   type="button"
-                  onClick={onTriggerUploadFile ?? onTriggerScanCamera}
-                  aria-label={tr('افزودن تصویر یا فایل', 'Attach an image or file')}
-                  title={tr('عکس، PDF یا فایل؛ مقصد بر اساس محیط کاری بررسی می‌شود', 'Photo, PDF or file; destination is checked against the active workspace')}
+                  onClick={onTriggerScanCamera ?? onTriggerUploadFile}
+                  aria-label={tr('گرفتن عکس یا انتخاب تصویر', 'Take a photo or choose an image')}
+                  title={tr('ورود سریع تصویر؛ PDF و فایل از چهارخانه', 'Quick image capture; PDFs and files are in the tools grid')}
                   className="island-icon-btn island-press"
+                  data-testid="beris-dock-camera"
                 >
-                  <Paperclip className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                  <Camera className="w-[18px] h-[18px]" strokeWidth={1.75} />
                 </button>
               )}
               <button

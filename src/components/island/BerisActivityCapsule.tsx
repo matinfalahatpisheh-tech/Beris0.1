@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { createPortal } from 'react-dom';
 import { toPersianDigits } from '../../engine/persian.ts';
 import { AlertCircle, Check, CheckCircle2, ChevronDown, Clock, FileText, Package, RefreshCw, Sparkles, Timer, Users, X } from 'lucide-react';
@@ -328,7 +328,8 @@ export function BerisActivityCapsule({
         ? (isEn ? 'Last saved invoice' : 'آخرین فاکتور ثبت‌شده')
         : '');
 
-  if (!portalTarget || (!event && !fallbackTitle && !preferencesOpen)) return null;
+  const hasRenderableActivity = Boolean(event || fallbackTitle || preferencesOpen);
+  if (!portalTarget) return null;
 
   const hasBusinessAudience = Boolean(event?.audience?.businessIds?.includes(businessId));
   const isPrivate = Boolean(event && (event.privacy !== 'summary' || !hasBusinessAudience));
@@ -401,7 +402,10 @@ export function BerisActivityCapsule({
 
   const content = (
     <div className="beris-capsule-slot" dir={isEn ? 'ltr' : 'rtl'} data-has-activity={event || fallbackTitle ? 'true' : 'false'}>
+      <AnimatePresence initial={false}>
+      {hasRenderableActivity && (
       <motion.section
+        key="beris-live-activity"
         layout="size"
         initial={{ opacity: 0, y: -7, scale: 0.94 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -590,6 +594,8 @@ export function BerisActivityCapsule({
           </div>
         </motion.div>
       </motion.section>
+      )}
+      </AnimatePresence>
     </div>
   );
   return createPortal(content, portalTarget);

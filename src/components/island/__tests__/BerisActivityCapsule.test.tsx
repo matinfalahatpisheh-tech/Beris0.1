@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BerisActivityCapsule } from '../BerisActivityCapsule.tsx';
 import type { CapsuleEvent } from '../../os/capsuleTypes.ts';
@@ -104,6 +104,15 @@ describe('BerisActivityCapsule', () => {
     expect(capsule.getAttribute('data-presentation')).toBe('expanded');
     expect(capsule.className).toContain('is-expanded');
     expect(screen.getByText('سه قلم برای بازبینی استخراج شد')).toBeTruthy();
+  });
+
+  it('plays the capsule exit transition when its active event disappears', async () => {
+    addSlots();
+    const view = render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event()} />);
+    expect(await screen.findByTestId('beris-activity-capsule')).toBeTruthy();
+
+    view.rerender(<BerisActivityCapsule businessId="business-1" userId="buyer-1" />);
+    await waitFor(() => expect(screen.queryByTestId('beris-activity-capsule')).toBeNull(), { timeout: 1500 });
   });
 
   it('redacts private event titles and details', async () => {

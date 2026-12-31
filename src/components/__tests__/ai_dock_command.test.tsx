@@ -41,6 +41,20 @@ describe('Assistant entry in the bottom island', () => {
     expect(onAsk).toHaveBeenLastCalledWith('جزئیات بیشتر بده');
   });
 
+  it('opens image capture directly from the dock and keeps file upload in the tools grid', () => {
+    const onTriggerScanCamera = vi.fn();
+    const onTriggerUploadFile = vi.fn();
+    render(<IslandHarness onTriggerScanCamera={onTriggerScanCamera} onTriggerUploadFile={onTriggerUploadFile} />);
+
+    fireEvent.click(screen.getByTestId('beris-dock-camera'));
+    expect(onTriggerScanCamera).toHaveBeenCalledTimes(1);
+    expect(onTriggerUploadFile).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'ایجاد سریع' }));
+    fireEvent.click(screen.getByRole('option', { name: /بارگذاری تصویر یا PDF/ }));
+    expect(onTriggerUploadFile).toHaveBeenCalledTimes(1);
+  });
+
   it('opens the persistent conversation and history from the panel segment', () => {
     const onOpenConversation = vi.fn();
     render(<IslandHarness onOpenConversation={onOpenConversation} />);
