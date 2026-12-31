@@ -3,11 +3,48 @@ import { createPortal } from 'react-dom';
 import { AlertCircle, Check, CheckCircle2, ChevronDown, Clock, FileText, Package, RefreshCw, Sparkles, Timer, Users, X } from 'lucide-react';
 import type { CapsuleEvent } from '../os/capsuleTypes.ts';
 import { filterPermittedCapsuleActions } from '../os/capsuleTypes.ts';
-import { ISLAND_HEADER_SLOT_ID, ISLAND_MOBILE_CAPSULE_SLOT_ID } from './slotIds.ts';
-import { selectCapsulePresentation, type CapsuleAudienceContext } from './activityPresentation.ts';
+import { BERIS_TIMER_REQUEST_EVENT, ISLAND_HEADER_SLOT_ID, ISLAND_MOBILE_CAPSULE_SLOT_ID } from './slotIds.ts';
+import { getTimerElapsedSeconds, getTimerRemainingSeconds, selectCapsulePresentation, type CapsuleAudienceContext, type CapsuleTimerState } from './activityPresentation.ts';
 import './activity-capsule.css';
 
 type CapsuleTarget = NonNullable<CapsuleEvent['target']>;
+const PERSONAL_TIMER_EVENT_ID = 'beris-personal-timer';
+
+function timerStorageKey(businessId: string, userId: string): string {
+  return 'beris.personal-timer.' + encodeURIComponent(businessId) + '.' + encodeURIComponent(userId);
+}
+
+function readTimer(key: string): CapsuleTimerState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<CapsuleTimerState>;
+    if (
+      typeof value.startedAtIso !== 'string' ||
+      !Number.isFinite(Date.parse(value.startedAtIso)) ||
+      typeof value.durationSeconds !== 'number' ||
+      !Number.isFinite(value.durationSeconds) ||
+      value.durationSeconds < 1
+    ) return null;
+    return {
+      startedAtIso: value.startedAtIso,
+      durationSeconds: Math.min(8 * 60 * 60, Math.max(60, Math.floor(value.durationSeconds))),
+      accumulatedSeconds: Number.isFinite(value.accumulatedSeconds) ? Math.max(0, Math.floor(value.accumulatedSeconds ?? 0)) : 0,
+      pausedAtIso: typeof value.pausedAtIso === 'string' ? value.pausedAtIso : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function formatTimer(seconds: number, isEn: boolean): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(safe / 60);
+  const remainder = safe % 60;
+  const value = String(minutes).padStart(2, '0') + ':' + String(remainder).padStart(2, '0');
+  return isEn ? value : value.replace(/\\d/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)]);
+}
 
 interface BerisActivityCapsuleProps {
   businessId: string;
@@ -108,6 +145,45 @@ export function BerisActivityCapsule({
 }: BerisActivityCapsuleProps) {
   const [expanded, setExpanded] = useState(false);
   const portalTarget = useCapsulePortalTarget();
+  const storageKey = useMemo(() => timerStorageKey(businessId, userId), [businessId, userId]);
+  const [timer, setTimer] = useState<CapsuleTimerState | null>(() => readTimer(timerStorageKey(businessId, userId)));
+  const [clockNow, setClockNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    setTimer(readTimer(storageKey));
+  }, [storageKey]);
+
+  useEffect(() => {
+    const startTimer = (rawEvent: Event) => {
+      const detail = (rawEvent as CustomEvent<{ durationSeconds?: number }>).detail;
+      const durationSeconds = Math.min(8 * 60 * 60, Math.max(60, Math.floor(detail?.durationSeconds ?? 25 * 60)));
+      setTimer((current) => {
+        if (current && !current.pausedAtIso) return current;
+        return {
+          startedAtIso: new Date().toISOString(),
+          durationSeconds,
+          accumulatedSeconds: 0,
+          pausedAtIso: null,
+        };
+      });
+    };
+    window.addEventListener(BERIS_TIMER_REQUEST_EVENT, startTimer);
+    return () => window.removeEventListener(BERIS_TIMER_REQUEST_EVENT, startTimer);
+  }, []);
+
+  useEffect(() => {
+    if (!timer) {
+      try { window.localStorage.removeItem(storageKey); } catch { /* private browsing can block storage */ }
+      return;
+    }
+    try { window.localStorage.setItem(storageKey, JSON.stringify(timer)); } catch { /* private browsing can block storage */ }
+  }, [timer, storageKey]);
+
+  useEffect(() => {
+    if (!timer || timer.pausedAtIso) return;
+    const interval = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [timer?.startedAtIso, timer?.pausedAtIso]);
   const context = useMemo<CapsuleAudienceContext>(() => ({
     businessId,
     userId,
@@ -115,9 +191,35 @@ export function BerisActivityCapsule({
     officeIds,
     warehouseIds: warehouseId && warehouseId !== 'all' ? [warehouseId] : [],
   }), [businessId, userId, workspaceId, officeIds, warehouseId]);
+  const nowIso = new Date(clockNow).toISOString();
+  const timerElapsed = timer ? getTimerElapsedSeconds(timer, nowIso) : 0;
+  const timerRemaining = timer ? getTimerRemainingSeconds(timer, nowIso) : 0;
+
+  useEffect(() => {
+    if (timer && !timer.pausedAtIso && timerRemaining <= 0) setTimer(null);
+  }, [timer, timerRemaining]);
+
+  const timerEvent = useMemo<CapsuleEvent | null>(() => {
+    if (!timer || timerRemaining <= 0) return null;
+    return {
+      id: PERSONAL_TIMER_EVENT_ID,
+      kind: 'reminder',
+      priority: 'background',
+      title: isEn ? 'Personal timer' : 'زمان‌سنج شخصی',
+      subtitle: formatTimer(timerRemaining, isEn),
+      progress: Math.min(1, Math.max(0, timerElapsed / timer.durationSeconds)),
+      status: timer.pausedAtIso ? 'paused' : 'active',
+      startedAtIso: timer.startedAtIso,
+      updatedAtIso: timer.startedAtIso,
+      audience: { businessIds: [businessId], userIds: [userId] },
+      privacy: 'summary',
+      actions: [],
+    };
+  }, [timer, timerElapsed, timerRemaining, isEn, businessId, userId]);
+
   const events = useMemo(
-    () => (capsuleEvent ? [capsuleEvent, ...backgroundTasks] : backgroundTasks),
-    [capsuleEvent, backgroundTasks]
+    () => [...(capsuleEvent ? [capsuleEvent] : []), ...backgroundTasks, ...(timerEvent ? [timerEvent] : [])],
+    [capsuleEvent, backgroundTasks, timerEvent]
   );
   const presentation = useMemo(() => selectCapsulePresentation(events, context), [events, context]);
   const event = presentation.primary;
@@ -141,7 +243,7 @@ export function BerisActivityCapsule({
   const title = event ? (isPrivate ? labelForKind(event.kind, isEn) : event.title) : fallbackTitle;
   const subtitle = event && !isPrivate ? event.subtitle : undefined;
   const Icon = event ? iconForKind(event.kind) : isRecordingVoice ? Timer : commandBusy ? Sparkles : isOffline ? RefreshCw : Clock;
-  const status = event ? statusLabel(event, isEn) : isRecordingVoice
+  const status = event?.id === PERSONAL_TIMER_EVENT_ID ? (timer?.pausedAtIso ? (isEn ? 'Paused' : 'متوقف') : formatTimer(timerRemaining, isEn)) : event ? statusLabel(event, isEn) : isRecordingVoice
     ? (isEn ? 'Listening' : 'در حال شنیدن')
     : commandBusy ? (isEn ? 'Working' : 'در حال انجام')
     : pendingQueueCount > 0
@@ -153,6 +255,22 @@ export function BerisActivityCapsule({
   const remaining = presentation.remainingCount;
   const canOpenTarget = Boolean(event?.target && onOpenTarget);
   const additionalEvents = presentation.visibleEvents.slice(1, 3);
+  const isTimerActivity = event?.id === PERSONAL_TIMER_EVENT_ID;
+
+  const pauseTimer = () => {
+    if (!timer) return;
+    setTimer({ ...timer, pausedAtIso: new Date().toISOString() });
+  };
+  const resumeTimer = () => {
+    if (!timer) return;
+    setTimer({
+      ...timer,
+      startedAtIso: new Date().toISOString(),
+      accumulatedSeconds: timerElapsed,
+      pausedAtIso: null,
+    });
+  };
+  const finishTimer = () => setTimer(null);
   const progressLabel = progress === null ? '' : String(Math.round(progress * 100));
 
   const content = (
@@ -220,7 +338,21 @@ export function BerisActivityCapsule({
                 {isEn ? progressLabel + '% complete' : 'پیشرفت ' + progressLabel + '٪'}
               </div>
             )}
-            {liveActivity?.undoInvoiceId && onUndoInvoice ? (
+            {isTimerActivity && timer ? (
+              <>
+                <button
+                  type="button"
+                  className="beris-activity-capsule-action is-primary"
+                  onClick={timer.pausedAtIso ? resumeTimer : pauseTimer}
+                >
+                  {timer.pausedAtIso ? (isEn ? 'Resume timer' : 'ادامه زمان‌سنج') : (isEn ? 'Pause timer' : 'مکث زمان‌سنج')}
+                </button>
+                <button type="button" className="beris-activity-capsule-dismiss" onClick={finishTimer}>
+                  <X size={14} />
+                  {isEn ? 'End timer' : 'پایان زمان‌سنج'}
+                </button>
+              </>
+            ) : liveActivity?.undoInvoiceId && onUndoInvoice ? (
               <button type="button" className="beris-activity-capsule-action is-primary" onClick={() => onUndoInvoice(liveActivity.undoInvoiceId!)}>
                 {isEn ? 'Undo last invoice' : 'برگرداندن فاکتور'}
               </button>
