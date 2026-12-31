@@ -50,12 +50,13 @@ describe('Assistant entry in the bottom island', () => {
     expect(onOpenConversation).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the compact live activity only while processing', () => {
+  it('keeps the composer available while processing; live status belongs to the separate capsule', () => {
     const { rerender } = render(<IslandHarness />);
-    expect(screen.queryByTestId('ai-processing-fx')).toBeNull();
+    expect(screen.getByRole('combobox', { name: INPUT_LABEL })).toBeTruthy();
     rerender(<IslandHarness commandBusy />);
+    expect(screen.getByRole('combobox', { name: INPUT_LABEL })).toBeTruthy();
     expect(screen.getByTestId('beris-island').getAttribute('data-live-activity')).toBe('thinking');
-    expect(screen.getByTestId('ai-processing-fx')).toBeTruthy();
+    expect(screen.queryByTestId('ai-processing-fx')).toBeNull();
   });
 
   it('exposes a stable idle state and keeps the capture capabilities one tap away', () => {

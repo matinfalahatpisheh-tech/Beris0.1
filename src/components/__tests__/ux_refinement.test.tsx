@@ -142,7 +142,7 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     cleanup();
   });
 
-  // Updated for the bottom island: the AI controls AND the search now share one bottom surface.
+  // Updated for the separated Live Activity capsule and bottom assistant dock.
   it('removes narrow max-w-5xl clamp from OsShellLayout and keeps search + AI controls in the bottom island', () => {
     const shellSource = readFileSync(join(process.cwd(), 'src/components/OsShellLayout.tsx'), 'utf8');
     expect(shellSource).not.toContain('max-w-5xl');
@@ -185,13 +185,16 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     );
 
     const header = screen.getByRole('banner');
-    const island = screen.getByTestId('beris-island');
+    const dock = screen.getByTestId('beris-island');
+    const dockAnchor = screen.getByTestId('beris-island-anchor');
     const searchInput = screen.getByRole('combobox', { name: 'جست‌وجو یا پرسش از بریس' });
     const voice = screen.getByRole('button', { name: 'دستور صوتی' });
-    // On a desk the island is the capsule in the header: search and voice live there, once.
-    expect(header.contains(island)).toBe(true);
-    expect(island.contains(voice)).toBe(true);
-    expect(island.contains(searchInput)).toBe(true);
+    // The top slot is reserved for Live Activity status; deliberate input stays in the bottom dock.
+    expect(header.contains(dock)).toBe(false);
+    expect(dockAnchor.contains(dock)).toBe(true);
+    expect(header.querySelector('#beris-island-slot')).toBeTruthy();
+    expect(dock.contains(voice)).toBe(true);
+    expect(dock.contains(searchInput)).toBe(true);
 
     // Camera scan, upload and the conversation are one tap deeper, inside the same surface.
     fireEvent.click(screen.getByRole('button', { name: 'ایجاد سریع' }));
@@ -471,7 +474,8 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     // One input, in the island; the top bar keeps the Simple/Pro toggle but no search and no create button.
     const islandInput = screen.getByRole('combobox', { name: 'جست‌وجو یا پرسش از بریس' }) as HTMLInputElement;
     expect(island.contains(islandInput)).toBe(true);
-    expect(header.contains(island)).toBe(true);
+    expect(header.contains(island)).toBe(false);
+    expect(screen.getByTestId('beris-island-anchor').contains(island)).toBe(true);
     expect(screen.getAllByRole('combobox', { name: 'جست‌وجو یا پرسش از بریس' })).toHaveLength(1);
     expect(header.contains(screen.getByRole('button', { name: 'تغییر به نمای ساده' }))).toBe(true);
     expect(header.querySelectorAll('[aria-label="ثبت سریع"]').length).toBe(0);
@@ -485,7 +489,7 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     expect(island.getAttribute('data-island-mode')).toBe('conversation');
     fireEvent.keyDown(islandInput, { key: 'Escape' });
 
-    // Recording voice shows animated waveform visualizer
+    // Explicit voice capture shows its waveform in the dock; the capsule remains a separate surface.
     rerender(
       <OsShellLayout
         activePillar="home"
@@ -557,6 +561,7 @@ describe('BERIS UX & Functionality Refinement UI', () => {
         <div>Workspace Content</div>
       </OsShellLayout>
     );
-    expect(screen.getByTestId('ai-processing-fx')).toBeTruthy();
+    expect(screen.getByTestId('beris-activity-capsule').textContent).toContain('در حال انجام');
+    expect(screen.queryByTestId('ai-processing-fx')).toBeNull();
   });
 });

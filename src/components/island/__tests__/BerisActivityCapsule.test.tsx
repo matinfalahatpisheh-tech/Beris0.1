@@ -44,7 +44,9 @@ describe('BerisActivityCapsule', () => {
 
   it('renders status without composer or voice controls', async () => {
     addSlots();
-    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event()} />);
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event({
+      target: { pillar: 'business_space', subTarget: 'purchases', recordId: 'draft-42' },
+    })} />);
     const capsule = await screen.findByTestId('beris-activity-capsule');
     expect(capsule.textContent).toContain('فاکتور خرید تأمین‌کننده');
     expect(screen.queryByRole('textbox')).toBeNull();
