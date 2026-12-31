@@ -21,6 +21,7 @@ import type {
   HistoricalDocumentRecord,
 } from '../types/historicalDocument.ts';
 import { GlassCard, GlassSheet } from './os/GlassPrimitives.tsx';
+import { ListPager, usePagedList } from './os/ListPager.tsx';
 
 interface StagedImportResult {
   batchId: string;
@@ -96,7 +97,8 @@ const currencyLabel = (currency: HistoricalDocumentRecord['currency']) =>
   currency === 'rial' ? 'ریال' : currency === 'toman' ? 'تومان' : 'واحد نامشخص';
 
 /** Rows of the list that are drawn on the screen; a row past this cannot be checked here. */
-const SHOWN_ROWS = 80;
+/** Tall rows of editable fields: a few whole ones at a time (docs/design-tokens.md, section 14). */
+const RECORDS_PAGE_SIZE = 4;
 /** Below this a part read from a paper has to be corrected or confirmed by a person before it is imported. */
 const CONFIDENCE_FLOOR = 0.85;
 /** The parts of a row that an import would write into the business's books. */
@@ -421,10 +423,26 @@ export function HistoricalDocumentIntakeModal({
         .filter((row) => row.fields.length > 0),
     [activeRecords]
   );
-  const doubtfulRowHidden = doubtfulRows.some((row) => row.index >= SHOWN_ROWS);
+  const recordPages = usePagedList(activeRecords, RECORDS_PAGE_SIZE, selected?.intakeId ?? '');
+  // Which pages of each document have been on screen: a doubtful row nobody has seen cannot be vouched for.
+  const [seenPagesByIntakeId, setSeenPagesByIntakeId] = useState<Record<string, number[]>>({});
+  const selectedIntakeId = selected?.intakeId;
+  useEffect(() => {
+    if (!selectedIntakeId) return;
+    setSeenPagesByIntakeId((previous) => {
+      const seen = previous[selectedIntakeId] ?? [];
+      return seen.includes(recordPages.page) ? previous : { ...previous, [selectedIntakeId]: [...seen, recordPages.page] };
+    });
+  }, [selectedIntakeId, recordPages.page]);
+  const seenPages = selectedIntakeId ? seenPagesByIntakeId[selectedIntakeId] ?? [] : [];
+  const pageOfRecord = (index: number) => Math.floor(index / RECORDS_PAGE_SIZE) + 1;
+  const unseenDoubtfulRow = doubtfulRows.find((row) => {
+    const page = pageOfRecord(row.index);
+    return page !== recordPages.page && !seenPages.includes(page);
+  });
   const doubtCompared = Boolean(selected && doubtComparedByIntakeId[selected.intakeId]);
   // Numbers read with doubt (stock counts, prices, bank amounts) are not imported on the model's word alone.
-  const stageBlockedByDoubt = doubtfulRows.length > 0 && (doubtfulRowHidden || !doubtCompared);
+  const stageBlockedByDoubt = doubtfulRows.length > 0 && (Boolean(unseenDoubtfulRow) || !doubtCompared);
 
   const handleFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = event.target.files;
@@ -812,8 +830,9 @@ export function HistoricalDocumentIntakeModal({
               </button>
             </div>
 
-            <div className="max-h-[360px] overflow-y-auto rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
-              {activeRecords.slice(0, SHOWN_ROWS).map((record, recordIndex) => {
+            <div className="rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
+              {recordPages.items.map((record, position) => {
+                const recordIndex = recordPages.from - 1 + position;
                 const doubtfulFields = doubtfulImportedFields(record);
                 const candidateFields: Array<[string, unknown]> =
                   record.recordType === 'party'
@@ -917,11 +936,7 @@ export function HistoricalDocumentIntakeModal({
                   </div>
                 );
               })}
-              {activeRecords.length > SHOWN_ROWS && (
-                <div className="p-3 text-[12px] text-[var(--text-secondary)]">
-                  {t('۸۰ ردیف نخست نمایش داده شده؛ خروجی CSV همه ردیف‌ها را دارد.', 'Showing first 80 rows. CSV contains all rows.')}
-                </div>
-              )}
+              <ListPager paged={recordPages} className="px-3 pb-3" />
               {activeRecords.length === 0 && (
                 <p className="p-5 text-xs text-[var(--text-secondary)] text-center">{t('ردیف قابل‌استخراجی تشخیص داده نشد.', 'No extractable rows were detected.')}</p>
               )}
@@ -969,13 +984,17 @@ export function HistoricalDocumentIntakeModal({
                     `${doubtfulRows.length} rows were read with low confidence (${doubtfulRows.slice(0, 10).map((row) => `row ${row.rowIndex}`).join(', ')}${doubtfulRows.length > 10 ? ', …' : ''}). Compare their highlighted fields with the paper and correct them if they differ.`
                   )}
                 </p>
-                {doubtfulRowHidden ? (
-                  <p className="font-semibold">
+                {unseenDoubtfulRow ? (
+                  <button
+                    type="button"
+                    onClick={() => recordPages.setPage(pageOfRecord(unseenDoubtfulRow.index))}
+                    className="min-h-[34px] pointer-coarse:min-h-[44px] px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] font-semibold cursor-pointer"
+                  >
                     {t(
-                      `بعضی از این ردیف‌ها بعد از ردیف ${toPersianDigits(SHOWN_ROWS)} هستند و در این صفحه دیده نمی‌شوند. سند را به فایل‌های کوچک‌تر تقسیم کنید و هر بخش را جدا بدهید.`,
-                      `Some of these rows come after row ${SHOWN_ROWS} and are not shown on this screen. Split the document into smaller files and analyze each part separately.`
+                      `رفتن به ردیف کم‌اطمینان دیده‌نشده (ردیف ${toPersianDigits(unseenDoubtfulRow.rowIndex)})`,
+                      `Go to an unseen low-confidence row (row ${unseenDoubtfulRow.rowIndex})`
                     )}
-                  </p>
+                  </button>
                 ) : (
                   <label className="flex items-center gap-2 min-h-[28px] font-semibold cursor-pointer">
                     <input

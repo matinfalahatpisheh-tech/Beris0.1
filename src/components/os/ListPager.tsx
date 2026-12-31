@@ -4,7 +4,7 @@
  * `usePagedList` cuts the list; `ListPager` is the one quiet row under it: where the person is, and two
  * round buttons. A list that fits on one page gets no pager at all.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
@@ -82,5 +82,31 @@ export function ListPager<T>({ paged, className = '' }: { paged: PagedList<T>; c
         </button>
       </span>
     </nav>
+  );
+}
+
+/**
+ * The same paging where a hook cannot stand: under an early return, or one list inside each card of
+ * another. It takes the place of `items.map(...)`; `index` is the place in the whole list, not the page.
+ */
+export function PagedItems<T>({
+  items,
+  pageSize,
+  resetKey,
+  pagerClassName,
+  children,
+}: {
+  items: readonly T[];
+  pageSize?: number;
+  resetKey?: string | number;
+  pagerClassName?: string;
+  children: (item: T, index: number) => ReactNode;
+}) {
+  const paged = usePagedList(items, pageSize, resetKey);
+  return (
+    <>
+      {paged.items.map((item, position) => children(item, paged.from - 1 + position))}
+      <ListPager paged={paged} className={pagerClassName} />
+    </>
   );
 }

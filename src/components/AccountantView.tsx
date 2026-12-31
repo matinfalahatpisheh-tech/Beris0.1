@@ -10,7 +10,7 @@ import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { useAsyncAction } from './enterprise/useAsyncAction.ts';
 import { LedgerGapNotice } from './LedgerGapNotice.tsx';
 import { ConfirmAction } from './os/ConfirmAction.tsx';
-import { ListPager, LIST_PAGE_SIZE, usePagedList } from './os/ListPager.tsx';
+import { ListPager, LIST_PAGE_SIZE, PagedItems, usePagedList } from './os/ListPager.tsx';
 import { MoreDetails } from './os/MoreDetails.tsx';
 
 interface AccountantViewProps {
@@ -688,7 +688,7 @@ export function AccountantView({
               {bankReconciliation.bankMatched.length === 0 ? (
                 <div className="text-[var(--text-secondary)]">صورت‌حساب بانکی وارد نشده است.</div>
               ) : (
-                bankReconciliation.bankMatched.map((item) => (
+                <PagedItems items={bankReconciliation.bankMatched} pageSize={6} resetKey={bankCsv}>{(item) => (
                   <div
                     key={item.bank.idx}
                     className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-between gap-2"
@@ -709,7 +709,7 @@ export function AccountantView({
                       )}
                     </div>
                   </div>
-                ))
+                )}</PagedItems>
               )}
             </div>
 
@@ -717,8 +717,8 @@ export function AccountantView({
               <div className="font-bold">
                 گردش‌های دفتر بانک بدون ردیف متناظر در فایل ({toPersianDigits(bankReconciliation.unmatchedLedger.length)})
               </div>
-              <div className="max-h-56 overflow-y-auto space-y-1.5">
-                {bankReconciliation.unmatchedLedger.map((l) => (
+              <div className="space-y-1.5">
+                <PagedItems items={bankReconciliation.unmatchedLedger} pageSize={8} resetKey={bankCsv}>{(l) => (
                   <div
                     key={l.id}
                     className="p-2 rounded-xl bg-[var(--bg-surface)] flex items-center justify-between gap-2 tabular-nums"
@@ -726,7 +726,7 @@ export function AccountantView({
                     <span className="truncate">{l.description}</span>
                     <span className="font-semibold shrink-0">{formatToman(l.signedRial)}</span>
                   </div>
-                ))}
+                )}</PagedItems>
               </div>
             </div>
           </div>
@@ -807,7 +807,7 @@ export function AccountantView({
                 هنوز لینک اشتراکی ایجاد نشده است.
               </div>
             ) : (
-              shares.map((s) => {
+              <PagedItems items={shares} pageSize={5}>{(s) => {
                 const url = buildShareUrl(s.token);
                 const expired = s.expiresAt < todayIsoDate();
                 const active = !s.revoked && !expired;
@@ -856,7 +856,7 @@ export function AccountantView({
                     )}
                   </div>
                 );
-              })
+              }}</PagedItems>
             )}
           </div>
         </div>

@@ -14,6 +14,7 @@ import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
 import { GlassSheet } from '../os/GlassPrimitives.tsx';
+import { PagedItems } from '../os/ListPager.tsx';
 
 export interface DailyClosingBriefData {
   dateIso: string;
@@ -420,7 +421,7 @@ export function DailyClosingSheet({
                 </div>
               ) : (
                 <div className="divide-y divide-[var(--border-hairline)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/60 overflow-hidden">
-                  {brief.openTasks.slice(0, 6).map((task) => (
+                  <PagedItems items={brief.openTasks} pageSize={6} pagerClassName="px-3.5 pb-2.5">{(task) => (
                     <div key={task.id} className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="min-w-0 flex-1">
                         <div className="font-semibold text-[var(--text-primary)] truncate">
@@ -467,7 +468,7 @@ export function DailyClosingSheet({
                         </div>
                       )}
                     </div>
-                  ))}
+                  )}</PagedItems>
                 </div>
               )}
             </section>
@@ -495,7 +496,7 @@ export function DailyClosingSheet({
                   <span>{t('ریسک‌های باز برای پیگیری', 'Open Risks to Track')}</span>
                 </h3>
                 <div className="space-y-1.5">
-                  {brief.openRisks.map((risk) => (
+                  <PagedItems items={brief.openRisks} pageSize={5}>{(risk) => (
                     <button
                       key={risk.id}
                       type="button"
@@ -512,7 +513,7 @@ export function DailyClosingSheet({
                         {isEn ? risk.detailEn : risk.detailFa}
                       </div>
                     </button>
-                  ))}
+                  )}</PagedItems>
                 </div>
               </section>
             )}

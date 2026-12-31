@@ -25,8 +25,15 @@ import { createPersianMatcher, toPersianDigits } from '../engine/persian.ts';
 import type { Product } from '../engine/types.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { useAsyncAction } from './enterprise/useAsyncAction.ts';
+import { ListPager, PagedItems, usePagedList } from './os/ListPager.tsx';
 
-const CATALOG_PAGE_SIZE = 60;
+/** Three whole rows of cards, or one screenful of table rows (docs/design-tokens.md, section 14). */
+const GRID_PAGE_SIZE = 9;
+const TABLE_PAGE_SIZE = 12;
+/** Beyond this many, the categories are one menu instead of a wall of buttons. */
+const CATEGORY_BUTTONS_MAX = 8;
+/** Low items named in the banner before the rest are only counted. */
+const LOW_NAMES_SHOWN = 5;
 
 interface ProductCatalogViewProps {
   workspace: WorkspaceSnapshot;
@@ -150,24 +157,13 @@ export function ProductCatalogView({
     return map;
   }, [workspace.productSuppliers]);
 
-  // Pagination: show the first N matches, "show more" reveals the next page.
-  const [visibleCount, setVisibleCount] = useState(CATALOG_PAGE_SIZE);
-  useEffect(() => {
-    setVisibleCount(CATALOG_PAGE_SIZE);
-  }, [effectiveQuery, selectedCategory, lowOnly]);
-  const visibleProducts = filteredProducts.slice(0, visibleCount);
-  const showMoreButton =
-    filteredProducts.length > visibleProducts.length ? (
-      <div className="flex justify-center">
-        <button
-          type="button"
-          onClick={() => setVisibleCount((n) => n + CATALOG_PAGE_SIZE)}
-          className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
-        >
-          نمایش بیشتر ({toPersianDigits(filteredProducts.length - visibleProducts.length)})
-        </button>
-      </div>
-    ) : null;
+  // One screenful at a time; a new filter, search or view starts again at the first page.
+  const productPages = usePagedList(
+    filteredProducts,
+    viewMode === 'grid' ? GRID_PAGE_SIZE : TABLE_PAGE_SIZE,
+    `${viewMode}|${selectedCategory}|${lowOnly}|${effectiveQuery}`
+  );
+  const visibleProducts = productPages.items;
 
   const selectedProduct = selectedProductId
     ? workspace.products.find((p) => p.id === selectedProductId) ?? null
@@ -218,11 +214,9 @@ export function ProductCatalogView({
     ];
     const productBatches = workspace.batches.filter((b) => b.productId === selectedProduct.id);
     const productMovements = workspace.inventoryMovements
-      .filter((m) => m.productId === selectedProduct.id)
-      .slice(0, 10);
+      .filter((m) => m.productId === selectedProduct.id);
     const relatedInvoices = workspace.invoices
-      .filter((inv) => inv.status === 'confirmed' && inv.lines.some((l) => l.productId === selectedProduct.id))
-      .slice(0, 8);
+      .filter((inv) => inv.status === 'confirmed' && inv.lines.some((l) => l.productId === selectedProduct.id));
 
     const similarProducts = (selectedProduct.similarProductIds ?? [])
       .map((id) => workspace.products.find((p) => p.id === id))
@@ -548,7 +542,7 @@ export function ProductCatalogView({
                   بچ‌های فعال: {toPersianDigits(metrics.activeBatchQty)} · قرنطینه/فراخوان:{' '}
                   {toPersianDigits(metrics.quarantinedOrRecalledQty)}
                 </div>
-                {productBatches.map((b) => (
+                <PagedItems items={productBatches} pageSize={6} resetKey={selectedProduct.id}>{(b) => (
                   <div key={b.id} className="flex items-center justify-between py-1">
                     <span className="font-mono font-semibold">{b.lotNumber}</span>
                     <span className="text-[var(--text-secondary)]">انقضا: {jalaliDateLabel(b.expiryDateIso)}</span>
@@ -557,7 +551,7 @@ export function ProductCatalogView({
                       {b.recallStatus !== 'active' ? ' (قرنطینه)' : ''}
                     </span>
                   </div>
-                ))}
+                )}</PagedItems>
               </div>
             )}
           </div>
@@ -797,7 +791,7 @@ export function ProductCatalogView({
               </p>
             ) : (
               <div className="space-y-2.5">
-                {similarProducts.map((sp) => (
+                <PagedItems items={similarProducts} pageSize={4} resetKey={selectedProduct.id}>{(sp) => (
                   <button
                     key={sp.id}
                     type="button"
@@ -811,8 +805,8 @@ export function ProductCatalogView({
                       {toPersianDigits(sp.stockQty)} {sp.unit} · {formatToman(sp.unitPriceRial)}
                     </span>
                   </button>
-                ))}
-                {substituteProducts.map((sp) => (
+                )}</PagedItems>
+                <PagedItems items={substituteProducts} pageSize={4} resetKey={selectedProduct.id}>{(sp) => (
                   <button
                     key={sp.id}
                     type="button"
@@ -826,7 +820,7 @@ export function ProductCatalogView({
                       {toPersianDigits(sp.stockQty)} {sp.unit} · {formatToman(sp.unitPriceRial)}
                     </span>
                   </button>
-                ))}
+                )}</PagedItems>
               </div>
             )}
           </div>
@@ -836,8 +830,8 @@ export function ProductCatalogView({
             {relatedInvoices.length === 0 && productMovements.length === 0 ? (
               <p className="text-[var(--text-secondary)]">هنوز تراکنشی برای این کالا ثبت نشده است.</p>
             ) : (
-              <div className="divide-y divide-[var(--border-hairline)] max-h-56 overflow-y-auto">
-                {relatedInvoices.map((inv) => {
+              <div className="divide-y divide-[var(--border-hairline)]">
+                <PagedItems items={relatedInvoices} pageSize={6} resetKey={selectedProduct.id}>{(inv) => {
                   const line = inv.lines.find((l) => l.productId === selectedProduct.id);
                   return (
                     <div key={inv.id} className="py-2 flex items-center justify-between gap-2">
@@ -858,15 +852,15 @@ export function ProductCatalogView({
                       )}
                     </div>
                   );
-                })}
-                {productMovements.map((m) => (
+                }}</PagedItems>
+                <PagedItems items={productMovements} pageSize={6} resetKey={selectedProduct.id}>{(m) => (
                   <div key={m.id} className="py-2 flex items-center justify-between gap-2">
                     <span className="text-[var(--text-secondary)]">{m.notes || m.movementType}</span>
                     <span className={`font-bold ${m.qtyDelta >= 0 ? 'text-[var(--status-success)]' : 'text-[var(--status-danger)]'}`}>
                       {m.qtyDelta >= 0 ? `+${toPersianDigits(m.qtyDelta)}` : toPersianDigits(m.qtyDelta)}
                     </span>
                   </div>
-                ))}
+                )}</PagedItems>
               </div>
             )}
           </div>
@@ -913,7 +907,9 @@ export function ProductCatalogView({
                 پیشنهاد هوشمند انبار: {toPersianDigits(lowProducts.length)} کالا به نقطه سفارش یا حداقل موجودی رسیده است
               </div>
               <div className="text-xs text-[var(--text-secondary)] mt-0.5">
-                {lowProducts.map((p) => p.name).join('، ')}
+                {lowProducts.slice(0, LOW_NAMES_SHOWN).map((p) => p.name).join('، ')}
+                {lowProducts.length > LOW_NAMES_SHOWN &&
+                  ` و ${toPersianDigits(lowProducts.length - LOW_NAMES_SHOWN)} کالای دیگر`}
               </div>
             </div>
           </div>
@@ -960,6 +956,20 @@ export function ProductCatalogView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {categories.length > CATEGORY_BUTTONS_MAX ? (
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              aria-label="دسته‌بندی کالا"
+              className="min-h-[36px] pointer-coarse:min-h-[44px] px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs"
+            >
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat === 'همه' ? 'همه دسته‌ها' : cat}
+                </option>
+              ))}
+            </select>
+          ) : (
           <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">
             {categories.map((cat) => (
               <button
@@ -976,6 +986,7 @@ export function ProductCatalogView({
               </button>
             ))}
           </div>
+          )}
 
           <div className="inline-flex items-center p-1 rounded-xl bg-[var(--bg-surface-muted)]">
             <button
@@ -1100,7 +1111,7 @@ export function ProductCatalogView({
             );
           })}
         </div>
-        {showMoreButton}
+        <ListPager paged={productPages} />
         </>
       ) : (
         <>
@@ -1161,8 +1172,8 @@ export function ProductCatalogView({
               })}
             </tbody>
           </table>
+          <ListPager paged={productPages} />
         </div>
-        {showMoreButton}
         </>
       )}
     </div>

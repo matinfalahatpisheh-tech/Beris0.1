@@ -21,13 +21,18 @@ import {
   type RecallTraceReport,
 } from '../engine/inventory.ts';
 import { addDaysIso, todayIsoDate } from '../engine/jalali.ts';
+import { createPersianMatcher } from '../engine/persian.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { ApiTimeoutError, createIdempotencyKey, mutateApiJson } from '../lib/apiClient.ts';
 import type { RoleId } from '../engine/osContracts.ts';
 import type { Product } from '../engine/types.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { ProductCatalogView } from './ProductCatalogView.tsx';
+import { ListPager, PagedItems, usePagedList } from './os/ListPager.tsx';
 import { MoreDetails } from './os/MoreDetails.tsx';
+
+/** Dense table rows: one screenful (docs/design-tokens.md, section 14). */
+const TABLE_PAGE_SIZE = 12;
 
 interface WarehouseAndMedicalViewProps {
   workspace: WorkspaceSnapshot;
@@ -151,6 +156,37 @@ export function WarehouseAndMedicalView({
   /** System quantity for the stocktake: the chosen warehouse's stock (global stock when single-warehouse, like the server). */
   const systemQtyFor = (p: Product): number =>
     multiWarehouse ? (stockMap[p.id]?.[effectiveStocktakeWhId] ?? 0) : p.stockQty;
+
+  // The count and the stock-by-warehouse table list every item, so an item is found by name, not by paging to it.
+  const [stockFilter, setStockFilter] = useState('');
+  const stockProducts = useMemo(() => {
+    const query = stockFilter.trim();
+    if (!query) return workspace.products;
+    const matches = createPersianMatcher(query);
+    return workspace.products.filter((p) => matches([p.name, p.sku, p.barcode ?? ''].join(' ')));
+  }, [workspace.products, stockFilter]);
+  const abcPages = usePagedList(abcItems, TABLE_PAGE_SIZE, 'abc');
+  const stocktakePages = usePagedList(stockProducts, TABLE_PAGE_SIZE, `stocktake|${effectiveStocktakeWhId}|${stockFilter}`);
+  const stockPages = usePagedList(stockProducts, TABLE_PAGE_SIZE, `stock|${stockFilter}`);
+  const batchPages = usePagedList(workspace.batches, TABLE_PAGE_SIZE, 'batches');
+  /** Counted over the whole list: a difference typed on another page still posts with the form. */
+  const stocktakeDiffCount = workspace.products.filter(
+    (p) => stocktakeCounts[p.id] !== undefined && stocktakeCounts[p.id] !== systemQtyFor(p)
+  ).length;
+  const stockFilterInput = workspace.products.length > TABLE_PAGE_SIZE && (
+    <input
+      type="search"
+      value={stockFilter}
+      onChange={(e) => setStockFilter(e.target.value)}
+      onKeyDown={(e) => {
+        // Enter here looks for an item; it must never post the count.
+        if (e.key === 'Enter') e.preventDefault();
+      }}
+      aria-label={t('پیدا کردن کالا', 'Find an item')}
+      placeholder={t('پیدا کردن کالا', 'Find an item')}
+      className="min-h-[32px] pointer-coarse:min-h-[44px] px-3 py-1.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
+    />
+  );
 
   // One idempotency key per form attempt; cleared after the server has answered.
   const idemKeysRef = useRef<Record<string, string>>({});
@@ -457,7 +493,7 @@ export function WarehouseAndMedicalView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
-                {abcItems.map((item) => (
+                {abcPages.items.map((item) => (
                   <tr key={item.productId}>
                     <td className="py-2.5 font-medium">{item.productName}</td>
                     <td className="py-2.5 font-bold">
@@ -480,6 +516,7 @@ export function WarehouseAndMedicalView({
                 ))}
               </tbody>
             </table>
+            <ListPager paged={abcPages} />
           </div>
 
           {/* Supplier Price Comparison & Three-Way Matching Alerts */}
@@ -493,7 +530,7 @@ export function WarehouseAndMedicalView({
                 <p className="text-xs text-[var(--text-secondary)]">سابقه خرید کافی برای مقایسه قیمت ثبت نشده است.</p>
               ) : (
                 <div className="divide-y divide-[var(--border-hairline)] text-xs tabular-nums">
-                  {priceDeltas.map((d) => (
+                  <PagedItems items={priceDeltas} pageSize={6}>{(d) => (
                     <div key={d.productId} className="py-2.5 flex items-center justify-between gap-2">
                       <div>
                         <div className="font-semibold">{d.productName}</div>
@@ -514,7 +551,7 @@ export function WarehouseAndMedicalView({
                         </div>
                       </div>
                     </div>
-                  ))}
+                  )}</PagedItems>
                 </div>
               )}
             </div>
@@ -528,12 +565,12 @@ export function WarehouseAndMedicalView({
                 <p className="text-xs text-[var(--status-success)]">هیچ مغایرت قیمت یا سند تکراری در خریدها یافت نشد ✓</p>
               ) : (
                 <div className="space-y-2 text-xs">
-                  {threeWayIssues.map((iss, idx) => (
+                  <PagedItems items={threeWayIssues} pageSize={6}>{(iss, idx) => (
                     <div key={`${iss.invoiceId}_${idx}`} className="p-3 rounded-xl bg-[var(--bg-canvas)] space-y-1">
                       <div className="font-semibold text-[var(--status-warning)]">{iss.invoiceNumber} — {iss.partyName}</div>
                       <div>{iss.description}</div>
                     </div>
-                  ))}
+                  )}</PagedItems>
                 </div>
               )}
             </div>
@@ -554,6 +591,7 @@ export function WarehouseAndMedicalView({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {stockFilterInput}
               {multiWarehouse && (
                 <select
                   value={effectiveStocktakeWhId}
@@ -592,7 +630,7 @@ export function WarehouseAndMedicalView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
-                {workspace.products.map((p) => {
+                {stocktakePages.items.map((p) => {
                   const systemQty = systemQtyFor(p);
                   const counted = stocktakeCounts[p.id] ?? systemQty;
                   const diff = counted - systemQty;
@@ -630,9 +668,15 @@ export function WarehouseAndMedicalView({
                 })}
               </tbody>
             </table>
+            <ListPager paged={stocktakePages} />
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {stocktakeDiffCount > 0 && (
+              <span role="status" className="text-xs text-[var(--text-secondary)] tabular-nums">
+                {t(`${formatNum(stocktakeDiffCount)} کالا مغایرت دارد`, `${stocktakeDiffCount} items differ`)}
+              </span>
+            )}
             <button
               type="submit"
               disabled={stocktakeBusy}
@@ -738,7 +782,10 @@ export function WarehouseAndMedicalView({
 
           {/* Multi-warehouse stock matrix */}
           <div className="soft-card p-5 overflow-x-auto">
-            <h3 className="text-sm font-bold mb-3">{t('موجودی تفکیکی در هر انبار', 'Stock by Warehouse')}</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="text-sm font-bold">{t('موجودی تفکیکی در هر انبار', 'Stock by Warehouse')}</h3>
+              {stockFilterInput}
+            </div>
             <table className="w-full text-xs sm:text-sm tabular-nums">
               <thead>
                 <tr className="text-[var(--text-secondary)] border-b border-[var(--border-hairline)] text-start">
@@ -752,7 +799,7 @@ export function WarehouseAndMedicalView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
-                {workspace.products.map((p) => (
+                {stockPages.items.map((p) => (
                   <tr key={p.id}>
                     <td className="py-2.5 font-medium">{p.name}</td>
                     {workspace.warehouses.map((w) => (
@@ -765,6 +812,7 @@ export function WarehouseAndMedicalView({
                 ))}
               </tbody>
             </table>
+            <ListPager paged={stockPages} />
           </div>
 
           {/* Movement Ledger */}
@@ -773,11 +821,11 @@ export function WarehouseAndMedicalView({
               <ClipboardList className="w-4 h-4 text-[var(--brand-primary)]" />
               <span>{t('دفترچه گردش انبار (Inventory Ledger)', 'Traceable Inventory Movements')}</span>
             </h3>
-            <div className="divide-y divide-[var(--border-hairline)] max-h-64 overflow-y-auto text-xs">
+            <div className="divide-y divide-[var(--border-hairline)] text-xs">
               {workspace.inventoryMovements.length === 0 ? (
                 <div className="py-4 text-[var(--text-secondary)]">{t('هنوز گردشی ثبت نشده است.', 'No movements recorded yet.')}</div>
               ) : (
-                workspace.inventoryMovements.slice(0, 20).map((m) => {
+                <PagedItems items={workspace.inventoryMovements}>{(m) => {
                   const prod = workspace.products.find((p) => p.id === m.productId);
                   const wh = workspace.warehouses.find((w) => w.id === m.warehouseId);
                   return (
@@ -796,7 +844,7 @@ export function WarehouseAndMedicalView({
                       </span>
                     </div>
                   );
-                })
+                }}</PagedItems>
               )}
             </div>
           </div>
@@ -887,14 +935,14 @@ export function WarehouseAndMedicalView({
               </p>
               {recallTrace.affectedInvoices.length > 0 && (
                 <div className="text-xs space-y-1">
-                  {recallTrace.affectedInvoices.map((ai) => (
+                  <PagedItems items={recallTrace.affectedInvoices} pageSize={6} resetKey={recallTrace.lotNumber}>{(ai) => (
                     <div key={ai.invoiceId} className="p-2 rounded-xl bg-[var(--bg-surface)] flex justify-between">
                       <span>
                         {ai.partyName} — {ai.invoiceNumber} ({formatDate(ai.issueDateIso)})
                       </span>
                       <span className="font-bold">{formatNum(ai.qtyDelivered)}</span>
                     </div>
-                  ))}
+                  )}</PagedItems>
                 </div>
               )}
             </div>
@@ -915,7 +963,7 @@ export function WarehouseAndMedicalView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
-                {workspace.batches.map((b) => {
+                {batchPages.items.map((b) => {
                   const prod = workspace.products.find((p) => p.id === b.productId);
                   const wh = workspace.warehouses.find((w) => w.id === b.warehouseId);
                   return (
@@ -951,6 +999,7 @@ export function WarehouseAndMedicalView({
                 })}
               </tbody>
             </table>
+            <ListPager paged={batchPages} />
           </div>
         </div>
       )}
@@ -1008,7 +1057,7 @@ export function WarehouseAndMedicalView({
           </form>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {workspace.contracts.map((c) => (
+            <PagedItems items={workspace.contracts} pageSize={8} pagerClassName="md:col-span-2">{(c) => (
               <div key={c.id} className="soft-card p-4 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="font-bold text-sm">{c.title}</div>
@@ -1021,7 +1070,7 @@ export function WarehouseAndMedicalView({
                 </div>
                 {c.notes && <div className="text-xs text-[var(--text-secondary)]">{c.notes}</div>}
               </div>
-            ))}
+            )}</PagedItems>
           </div>
         </div>
       )}

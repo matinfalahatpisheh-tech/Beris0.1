@@ -12,6 +12,7 @@ import { toPersianDigits } from '../engine/persian.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { mutateApiJson } from '../lib/apiClient.ts';
 import { GlassCard, GlassSheet } from './os/GlassPrimitives.tsx';
+import { PagedItems } from './os/ListPager.tsx';
 
 interface WorkbookColumnEvidence {
   column: string;
@@ -327,7 +328,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
               <GlassCard className="p-4 space-y-3">
                 <h3 className="text-sm font-bold">{t('فرایندهای شناسایی‌شده', 'Detected workflows')}</h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {interpretation.workflows.map((workflow, index) => (
+                  <PagedItems items={interpretation.workflows} pageSize={4} pagerClassName="md:col-span-2">{(workflow, index) => (
                     <div key={workflow.name + index} className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-xs font-bold">{workflow.name}</p>
@@ -336,14 +337,14 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                       <p className="text-xs text-[var(--text-secondary)] leading-5">{workflow.description}</p>
                       <p className="text-[12px] text-[var(--text-tertiary)]">{workflow.sourceSheets.join(' · ')}</p>
                     </div>
-                  ))}
+                  )}</PagedItems>
                 </div>
               </GlassCard>
             ) : null}
 
             <div className="space-y-2">
               <h3 className="text-sm font-bold px-1">{t('نقشه شیت‌ها و معنی داده‌ها', 'Sheet map and data meaning')}</h3>
-              {(evidence?.sheets ?? []).map((sheet) => {
+              <PagedItems items={evidence?.sheets ?? []} pageSize={3}>{(sheet) => {
                 const meaning = interpretation?.sheets.find((item) => item.sheetName === sheet.name);
                 return (
                   <GlassCard key={sheet.name} className="p-3 space-y-2">
@@ -361,7 +362,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                     {meaning?.description && <p className="text-xs leading-5">{meaning.description}</p>}
                     {sheet.regions?.length ? (
                       <div className="space-y-2">
-                        {sheet.regions.map((region) => {
+                        <PagedItems items={sheet.regions} pageSize={3}>{(region) => {
                           const regionMeaning = meaning?.regions?.find((item) => item.regionId === region.id);
                           return (
                             <div key={region.id} className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-2">
@@ -398,7 +399,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                               ))}
                             </div>
                           );
-                        })}
+                        }}</PagedItems>
                       </div>
                     ) : meaning?.columns?.length ? (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -421,7 +422,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                     {meaning?.relationships?.length ? <p className="text-[12px] text-[var(--text-secondary)]">{t('ارتباط‌ها', 'Relationships')}: {meaning.relationships.join(' · ')}</p> : null}
                   </GlassCard>
                 );
-              })}
+              }}</PagedItems>
             </div>
 
             {interpretation?.dataRisks?.length ? (
@@ -430,13 +431,13 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                   <AlertTriangle className="w-4 h-4 text-[var(--status-warning)]" />
                   {t('ریسک‌ها و موارد نیازمند بررسی', 'Risks and items to verify')}
                 </h3>
-                {interpretation.dataRisks.map((risk, index) => (
+                <PagedItems items={interpretation.dataRisks} pageSize={5}>{(risk, index) => (
                   <div key={risk.sheetName + risk.issue + index} className="border-b border-[var(--border-hairline)] last:border-0 pb-2 last:pb-0 space-y-1">
                     <p className="text-xs font-bold">{risk.sheetName ? risk.sheetName + ' · ' : ''}{risk.issue}</p>
                     <p className="text-[12px] text-[var(--text-secondary)]">{risk.evidence}</p>
                     <p className="text-[12px] text-[var(--brand-primary)]">{risk.recommendedCheck}</p>
                   </div>
-                ))}
+                )}</PagedItems>
               </GlassCard>
             ) : null}
 
@@ -452,9 +453,9 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
             {interpretation?.warnings?.length ? (
               <GlassCard className="p-4 space-y-2">
                 <h3 className="text-xs font-bold text-[var(--status-warning)]">{t('هشدارهای تحلیل', 'Analysis warnings')}</h3>
-                {interpretation.warnings.slice(0, 20).map((warning, index) => (
+                <PagedItems items={interpretation.warnings} pageSize={6}>{(warning, index) => (
                   <p key={index} className="text-[12px] text-[var(--text-secondary)] leading-5">• {warning}</p>
-                ))}
+                )}</PagedItems>
               </GlassCard>
             ) : null}
 

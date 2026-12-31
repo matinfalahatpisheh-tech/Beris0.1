@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ListPager, usePagedList } from '../os/ListPager.tsx';
+import { ListPager, PagedItems, usePagedList } from '../os/ListPager.tsx';
 
 function Harness({ count, group = 'a' }: { count: number; group?: string }) {
   const items = Array.from({ length: count }, (_, index) => `${group}-${index + 1}`);
@@ -58,5 +58,17 @@ describe('a long list is shown a page at a time', () => {
     render(<Harness count={8} />);
     expect(screen.getAllByRole('listitem')).toHaveLength(8);
     expect(screen.queryByRole('button', { name: 'بعدی' })).toBeNull();
+  });
+
+  it('pages a list in place and numbers its rows by their place in the whole list', () => {
+    const items = Array.from({ length: 7 }, (_, index) => `ردیف ${index + 1}`);
+    render(
+      <PagedItems items={items} pageSize={3}>{(item, index) => (
+        <p key={item} data-testid="row">{index}: {item}</p>
+      )}</PagedItems>
+    );
+    expect(screen.getAllByTestId('row').map((row) => row.textContent)).toEqual(['0: ردیف 1', '1: ردیف 2', '2: ردیف 3']);
+    fireEvent.click(screen.getByRole('button', { name: 'بعدی' }));
+    expect(screen.getAllByTestId('row')[0].textContent).toBe('3: ردیف 4');
   });
 });

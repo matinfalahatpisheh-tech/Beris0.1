@@ -34,6 +34,7 @@ import type {
 import { PodSlaClearingStrip, usePodSla } from '../experience/PodSlaClearingStrip.tsx';
 import { GlassSheet } from '../os/GlassPrimitives.tsx';
 import { IdentityAvatar } from '../os/IdentityAvatar.tsx';
+import { PagedItems } from '../os/ListPager.tsx';
 import { MoreDetails } from '../os/MoreDetails.tsx';
 import { WorkCenterDetailPanel } from './WorkCenterDetailPanel.tsx';
 
@@ -497,7 +498,7 @@ export function WorkCenterView({
               </span>
             </div>
             <div className="divide-y divide-[var(--border-hairline)] text-xs tabular-nums">
-              {data.workload.map((w) => (
+              <PagedItems items={data.workload}>{(w) => (
                 <div key={w.userId} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="font-medium text-[var(--text-primary)]">{w.userName}</div>
                   <div className="flex items-center gap-3 text-[var(--text-secondary)]">
@@ -514,7 +515,7 @@ export function WorkCenterView({
                     )}
                   </div>
                 </div>
-              ))}
+              )}</PagedItems>
             </div>
           </section>
         )}

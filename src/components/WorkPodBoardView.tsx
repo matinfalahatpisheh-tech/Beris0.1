@@ -26,6 +26,7 @@ import { prepareUploadImageDataUrl } from '../lib/imageUpload.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { GlassCard, GlassSheet, InlineDecisionTwin } from './os/GlassPrimitives.tsx';
 import { MoreDetails } from './os/MoreDetails.tsx';
+import { PagedItems } from './os/ListPager.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 
 interface WorkPodBoardViewProps {
@@ -411,14 +412,14 @@ export function WorkPodBoardView({
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)]">
-                {activePod.items.map((item) => {
+                <PagedItems items={activePod.items} resetKey={activePod.id}>{(item) => {
                   const stageInfo = STAGE_META[item.stage];
                   const trace = buildItemTrace(item);
                   const isFinalStep = stageInfo.next === 'posted' || stageInfo.next === 'approved';
                   return (
                     <div
                       key={item.id}
-                      className="py-4 first:pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className="py-3 first:pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="text-sm font-semibold text-[var(--text-primary)] truncate">
@@ -498,7 +499,7 @@ export function WorkPodBoardView({
                       </div>
                     </div>
                   );
-                })}
+                }}</PagedItems>
               </div>
             )}
 

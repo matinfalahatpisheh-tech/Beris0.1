@@ -1,5 +1,6 @@
 import { AlertTriangle, ChevronLeft, ChevronRight, Inbox, WifiOff } from 'lucide-react';
 import { toPersianDigits } from '../../engine/persian.ts';
+import { PagedItems } from '../os/ListPager.tsx';
 
 export interface IslandNotification {
   id: string;
@@ -132,7 +133,7 @@ export default function IslandAttention({
           </p>
         ) : (
           <div className="island-hairline-list">
-            {notifications.map((notification) => (
+            <PagedItems items={notifications} pageSize={5} pagerClassName="px-2">{(notification) => (
               <button
                 key={notification.id}
                 type="button"
@@ -153,7 +154,7 @@ export default function IslandAttention({
                   </span>
                 </span>
               </button>
-            ))}
+            )}</PagedItems>
           </div>
         )}
       </section>

@@ -99,13 +99,22 @@ describe('opening stock read from an old paper with doubt', () => {
     expect(staged[0].rows[0]).toMatchObject({ stockQty: 100, costPriceRial: 90000 });
   });
 
-  it('cannot be confirmed for a doubtful row that this screen does not show', async () => {
+  it('shows a few rows at a time and cannot be confirmed before every doubtful row was on screen', async () => {
     const rows = Array.from({ length: 81 }, (_, index) => stockRow(index + 1, index === 80));
     const staged = await openWith(rows);
-    expect(screen.getByText(/در این صفحه دیده نمی‌شوند/)).toBeTruthy();
+    expect(screen.getByText('۱ تا ۴ از ۸۱')).toBeTruthy();
     expect(screen.queryByLabelText(/ردیف‌های کم‌اطمینان را با سند مقایسه کردم/)).toBeNull();
     expect(stageButton().disabled).toBe(true);
     expect(staged).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /رفتن به ردیف کم‌اطمینان دیده‌نشده \(ردیف ۸۱\)/ }));
+    expect(screen.getByText('۸۱ تا ۸۱ از ۸۱')).toBeTruthy();
+    expect(stageButton().disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(/ردیف‌های کم‌اطمینان را با سند مقایسه کردم/));
+    fireEvent.click(stageButton());
+    await waitFor(() => expect(staged).toHaveLength(1));
+    // All the rows are sent, not the page on screen.
+    expect(staged[0].rows).toHaveLength(81);
   });
 
   it('asks nothing extra when every row was read well', async () => {

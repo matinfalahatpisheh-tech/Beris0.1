@@ -23,6 +23,7 @@ import { SourceTraceButton } from './SourceTraceButton.tsx';
 import { chequeClearedQuestion } from './chequeWords.ts';
 import { useAsyncAction } from './enterprise/useAsyncAction.ts';
 import { ConfirmAction } from './os/ConfirmAction.tsx';
+import { PagedItems } from './os/ListPager.tsx';
 
 export type DetailPanelItem =
   | { kind: 'trace'; trace: SourceTrace }
@@ -296,7 +297,7 @@ export function DetailPanel({
                 </div>
 
                 <div className="space-y-2">
-                  {item.invoice.lines.map((l, idx) => (
+                  <PagedItems items={item.invoice.lines} pageSize={6} resetKey={item.invoice.id}>{(l, idx) => (
                     <div key={idx} className="p-2.5 rounded-xl bg-[var(--bg-canvas)] text-xs flex items-center justify-between tabular-nums">
                       <div>
                         <div className="font-medium">{l.description}</div>
@@ -306,7 +307,7 @@ export function DetailPanel({
                       </div>
                       <div className="font-semibold">{formatToman(l.netRial)}</div>
                     </div>
-                  ))}
+                  )}</PagedItems>
                 </div>
 
                 <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] space-y-1 text-sm tabular-nums">
@@ -1298,7 +1299,7 @@ export function QuickActionModal({
                   <div className="space-y-2 text-xs">
                     <span className="font-semibold">این کالا با کدام فاکتور فروخته شده بود؟</span>
                     <div className="flex flex-wrap gap-2">
-                      {returnCandidates.map((c) => (
+                      <PagedItems items={returnCandidates} pageSize={6} pagerClassName="basis-full">{(c) => (
                         <button
                           key={c.id}
                           type="button"
@@ -1308,7 +1309,7 @@ export function QuickActionModal({
                         >
                           {c.number} · {jalaliDateLabel(c.issueDateIso)}
                         </button>
-                      ))}
+                      )}</PagedItems>
                       <button
                         type="button"
                         disabled={busy}

@@ -6,6 +6,7 @@ import { normalizePersianText, toAsciiDigits, toPersianDigits } from '../../engi
 import { useI18n } from '../../i18n/index.tsx';
 import { fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
 import { GlassCard } from '../os/GlassPrimitives.tsx';
+import { PagedItems } from '../os/ListPager.tsx';
 import { useAsyncAction } from './useAsyncAction.ts';
 
 export interface TreasuryOverview {
@@ -530,8 +531,8 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
                   </div>
                 ))}
               </div>
-              <div className="max-h-64 overflow-y-auto divide-y divide-[var(--border-hairline)]">
-                {statementStage.previewRows.slice(0, 60).map((row) => (
+              <div className="divide-y divide-[var(--border-hairline)]">
+                <PagedItems items={statementStage.previewRows} pageSize={6} resetKey={statementStage.batchId}>{(row) => (
                   <div key={row.rowIndex} className="py-2 text-[12px] space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate">{fmtNum(row.rowIndex)} · {row.name || t('بدون شرح', 'No description')}</span>
@@ -542,7 +543,7 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
                     {row.warnings.length > 0 && <div className="text-[var(--status-warning)]">{row.warnings.join(' · ')}</div>}
                     {row.errors.length > 0 && <div className="text-[var(--status-danger)]">{row.errors.join(' · ')}</div>}
                   </div>
-                ))}
+                )}</PagedItems>
               </div>
               <div className="flex flex-wrap justify-end gap-2">
                 <button type="button" onClick={() => setStatementStage(null)} className="min-h-[36px] px-3 rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] text-xs">{t('بستن پیش‌نمایش', 'Close preview')}</button>
@@ -562,12 +563,12 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
                 <div className="font-semibold text-xs">{t('تاریخچه بسته‌های بانکی', 'Bank import batch history')}</div>
                 <button type="button" onClick={() => setStatementHistoryOpen(false)} aria-label={t('بستن تاریخچه', 'Close history')} className="w-7 h-7 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center"><X className="w-4 h-4" /></button>
               </div>
-              {statementHistory.length === 0 ? <div className="text-xs text-[var(--text-secondary)]">{t('بسته‌ای در تاریخچه وجود ندارد.', 'No batches in history.')}</div> : statementHistory.map((batch) => (
+              {statementHistory.length === 0 ? <div className="text-xs text-[var(--text-secondary)]">{t('بسته‌ای در تاریخچه وجود ندارد.', 'No batches in history.')}</div> : <PagedItems items={statementHistory} pageSize={6}>{(batch) => (
                 <button key={batch.batchId} type="button" disabled={statementHistoryBusy} onClick={() => void handleResumeStatementBatch(batch.batchId)} className="w-full rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-2.5 flex items-center justify-between gap-2 text-start">
                   <span className="min-w-0 truncate text-xs">{batch.sourceName} · {fmtNum(batch.totalRows)} {t('ردیف', 'rows')}</span>
                   <span className={batch.status === 'committed' ? 'text-[var(--status-success)] text-[12px]' : 'text-[var(--status-warning)] text-[12px]'}>{batch.status === 'committed' ? t('ثبت‌شده', 'Committed') : t('ناتمام', 'Incomplete')}</span>
                 </button>
-              ))}
+              )}</PagedItems>}
             </div>
           )}
         </GlassCard>
@@ -586,7 +587,7 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
           </p>
         ) : (
           <div className="divide-y divide-[var(--border-hairline)] text-xs">
-            {data?.statements.map((st) => (
+            <PagedItems items={data?.statements ?? []}>{(st) => (
               <div key={st.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5">
                   <div className="tabular-nums">
@@ -632,7 +633,7 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
                   </button>
                 )}
               </div>
-            ))}
+            )}</PagedItems>
           </div>
         )}
       </GlassCard>

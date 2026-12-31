@@ -36,6 +36,7 @@ import type {
 } from '../engine/types.ts';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 import { ConfirmAction } from './os/ConfirmAction.tsx';
+import { ListPager, LIST_PAGE_SIZE, PagedItems, usePagedList } from './os/ListPager.tsx';
 import { MoreDetails } from './os/MoreDetails.tsx';
 
 interface PartiesViewProps {
@@ -77,7 +78,6 @@ interface PartiesViewProps {
   onOpenProductDetail?: (productId: string) => void;
 }
 
-const PARTIES_PAGE_SIZE = 60;
 
 const GROUP_LABELS: Record<string, string> = {
   hospital: 'بیمارستان',
@@ -132,6 +132,7 @@ export function PartiesView({
   const [tab, setTab] = useState<'customer' | 'supplier' | 'all'>('customer');
   const [groupFilter, setGroupFilter] = useState<string>('all');
   const [selectedPartyId, setSelectedPartyId] = useState<string>(initialSelectedPartyId || parties[0]?.id || '');
+  const [partyToShow, setPartyToShow] = useState<string | null>(null);
   const [profileTab, setProfileTab] = useState<
     'summary' | 'activities' | 'invoices' | 'checks' | 'promises' | 'messages'
   >('summary');
@@ -158,6 +159,7 @@ export function PartiesView({
       else if (found.type === 'customer') setTab('customer');
       else setTab('all');
       setSelectedPartyId(found.id);
+      setPartyToShow(found.id);
       onClearInitialParty?.();
     }
   }, [initialSelectedPartyId, parties, onClearInitialParty]);
@@ -188,10 +190,17 @@ export function PartiesView({
     });
   }, [parties, tab, groupFilter, searchQuery]);
 
-  const [visibleCount, setVisibleCount] = useState(PARTIES_PAGE_SIZE);
+  const partyPages = usePagedList(filteredParties, LIST_PAGE_SIZE, `${tab}|${groupFilter}|${searchQuery}`);
+  // A party opened from another page is shown in the list too, not only in its dossier.
+  const showPartyPage = partyPages.setPage;
   useEffect(() => {
-    setVisibleCount(PARTIES_PAGE_SIZE);
-  }, [tab, groupFilter, searchQuery]);
+    if (!partyToShow) return;
+    const index = filteredParties.findIndex((p) => p.id === partyToShow);
+    if (index >= 0) showPartyPage(Math.floor(index / LIST_PAGE_SIZE) + 1);
+    setPartyToShow(null);
+    // Only a new request moves the list; the pager's identity is not one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [partyToShow, filteredParties]);
 
   const activeParty =
     filteredParties.find((p) => p.id === selectedPartyId) ?? filteredParties[0] ?? parties[0];
@@ -312,7 +321,7 @@ export function PartiesView({
               <span>هشدار هوشمند پرونده‌های تکراری احتمالی ({toPersianDigits(duplicates.length)} مورد)</span>
             </div>
             <div className="space-y-2">
-              {duplicates.slice(0, 3).map((d) => (
+              <PagedItems items={duplicates} pageSize={3}>{(d) => (
                 <div
                   key={`${d.primaryPartyId}_${d.duplicatePartyId}`}
                   className="p-2.5 rounded-xl bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -339,7 +348,7 @@ export function PartiesView({
                     </ConfirmAction>
                   )}
                 </div>
-              ))}
+              )}</PagedItems>
             </div>
           </div>
         )}
@@ -354,7 +363,7 @@ export function PartiesView({
           {filteredParties.length === 0 ? (
             <div className="p-6 text-center text-sm text-[var(--text-secondary)]">موردی یافت نشد.</div>
           ) : (
-            filteredParties.slice(0, visibleCount).map((p) => {
+            partyPages.items.map((p) => {
               const s = summaryByPartyId.get(p.id);
               const isSelected = activeParty?.id === p.id;
               const grp = p.customerGroup || p.organizationType;
@@ -366,7 +375,7 @@ export function PartiesView({
                     setSelectedPartyId(p.id);
                     setCustomBody('');
                   }}
-                  className={`w-full text-start p-4 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                  className={`w-full text-start px-4 py-3 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                     isSelected ? 'bg-[var(--brand-primary-soft)]/50' : 'hover:bg-[var(--bg-canvas)]/50'
                   }`}
                 >
@@ -419,17 +428,7 @@ export function PartiesView({
               );
             })
           )}
-          {filteredParties.length > visibleCount && (
-            <div className="p-3 flex justify-center">
-              <button
-                type="button"
-                onClick={() => setVisibleCount((n) => n + PARTIES_PAGE_SIZE)}
-                className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
-              >
-                نمایش بیشتر ({toPersianDigits(filteredParties.length - visibleCount)})
-              </button>
-            </div>
-          )}
+          <ListPager paged={partyPages} className="px-4 pb-3" />
         </div>
 
         {/* Full Profile Dossier */}
@@ -673,7 +672,7 @@ export function PartiesView({
                           کالاهای قابل تأمین و آخرین قیمت استعلام ({toPersianDigits(supplierLinkedCatalog.length)}):
                         </div>
                         <div className="divide-y divide-[var(--border-hairline)]">
-                          {supplierLinkedCatalog.map((link) => {
+                          <PagedItems items={supplierLinkedCatalog} pageSize={6} resetKey={activeParty.id}>{(link) => {
                             const prod = products.find((p) => p.id === link.productId);
                             return (
                               <div key={link.id} className="py-1.5 flex items-center justify-between gap-2">
@@ -691,7 +690,7 @@ export function PartiesView({
                                 </span>
                               </div>
                             );
-                          })}
+                          }}</PagedItems>
                         </div>
                       </div>
                     )}
@@ -699,7 +698,7 @@ export function PartiesView({
                     {supplierPriceDeltas.length > 0 && (
                       <div className="pt-2 border-t border-[var(--border-hairline)] space-y-1">
                         <div className="font-semibold text-[var(--text-secondary)]">تاریخچه تغییر قیمت اقلام:</div>
-                        {supplierPriceDeltas.slice(0, 4).map((d) => (
+                        <PagedItems items={supplierPriceDeltas} pageSize={4} resetKey={activeParty.id}>{(d) => (
                           <div key={d.productId} className="flex items-center justify-between">
                             <span>{d.productName}</span>
                             <span
@@ -714,7 +713,7 @@ export function PartiesView({
                               {formatToman(d.latestUnitCostRial)} ({d.deltaPct > 0 ? `+${toPersianDigits(d.deltaPct)}%` : `${toPersianDigits(d.deltaPct)}%`})
                             </span>
                           </div>
-                        ))}
+                        )}</PagedItems>
                       </div>
                     )}
                   </div>
@@ -938,7 +937,7 @@ export function PartiesView({
                     <p className="text-sm text-[var(--text-secondary)] py-3">هنوز تماس یا پیگیری ثبت نشده است.</p>
                   ) : (
                     <div className="divide-y divide-[var(--border-hairline)]">
-                      {activePartyActivities.map((act) => (
+                      <PagedItems items={activePartyActivities} pageSize={6} resetKey={activeParty.id}>{(act) => (
                         <div key={act.id} className="py-2.5 flex items-start justify-between gap-2">
                           <div className="flex items-start gap-2">
                             <History className="w-4 h-4 text-[var(--brand-primary)] mt-0.5 shrink-0" />
@@ -959,7 +958,7 @@ export function PartiesView({
                             <div>{act.createdBy}</div>
                           </div>
                         </div>
-                      ))}
+                      )}</PagedItems>
                     </div>
                   )}
                 </div>
@@ -970,7 +969,7 @@ export function PartiesView({
                   {partyInvoices.length === 0 ? (
                     <p className="text-sm text-[var(--text-secondary)] py-3">فاکتوری ثبت نشده است.</p>
                   ) : (
-                    partyInvoices.map((inv) => (
+                    <PagedItems items={partyInvoices} resetKey={activeParty.id}>{(inv) => (
                       <div key={inv.id} className="py-2.5 flex items-center justify-between text-sm">
                         <div>
                           <div className="font-medium">{inv.number}</div>
@@ -983,7 +982,7 @@ export function PartiesView({
                           </div>
                         </div>
                       </div>
-                    ))
+                    )}</PagedItems>
                   )}
                 </div>
               )}
@@ -993,7 +992,7 @@ export function PartiesView({
                   {partyChecks.length === 0 ? (
                     <p className="text-sm text-[var(--text-secondary)] py-3">چکی ثبت نشده است.</p>
                   ) : (
-                    partyChecks.map((c) => (
+                    <PagedItems items={partyChecks} resetKey={activeParty.id}>{(c) => (
                       <div key={c.id} className="py-2.5 flex items-center justify-between text-sm">
                         <div>
                           <div className="font-medium tabular-nums">چک {toPersianDigits(c.serialNumber)} ({c.bankName})</div>
@@ -1001,7 +1000,7 @@ export function PartiesView({
                         </div>
                         <div className="font-semibold tabular-nums">{formatToman(c.amountRial)}</div>
                       </div>
-                    ))
+                    )}</PagedItems>
                   )}
                 </div>
               )}
@@ -1058,7 +1057,7 @@ export function PartiesView({
                     <p className="text-sm text-[var(--text-secondary)] py-3">قول پرداختی ثبت نشده است.</p>
                   ) : (
                     <div className="divide-y divide-[var(--border-hairline)]">
-                      {partyPromises.map((pr) => (
+                      <PagedItems items={partyPromises} resetKey={activeParty.id}>{(pr) => (
                         <div key={pr.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                           <div className="flex items-center gap-2">
                             <CalendarCheck className="w-4 h-4 text-[var(--brand-primary)]" />
@@ -1101,7 +1100,7 @@ export function PartiesView({
                             )}
                           </div>
                         </div>
-                      ))}
+                      )}</PagedItems>
                     </div>
                   )}
                 </div>
@@ -1112,7 +1111,7 @@ export function PartiesView({
                   {partyMessages.length === 0 ? (
                     <p className="text-sm text-[var(--text-secondary)] py-3">هنوز پیامی ثبت نشده است.</p>
                   ) : (
-                    partyMessages.map((m) => (
+                    <PagedItems items={partyMessages} pageSize={5} resetKey={activeParty.id}>{(m) => (
                       <div key={m.id} className="p-3 rounded-xl bg-[var(--bg-canvas)] text-sm space-y-1">
                         <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
                           <span className="inline-flex items-center gap-1">
@@ -1123,7 +1122,7 @@ export function PartiesView({
                         </div>
                         <p className="text-[var(--text-primary)] leading-relaxed">{m.body}</p>
                       </div>
-                    ))
+                    )}</PagedItems>
                   )}
                 </div>
               )}

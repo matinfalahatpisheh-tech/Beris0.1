@@ -21,6 +21,7 @@ import { toPersianDigits } from '../engine/persian.ts';
 import { parseNaturalPolicyCommand } from '../engine/policies.ts';
 import type { UserPolicy } from '../engine/osContracts.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
+import { PagedItems } from './os/ListPager.tsx';
 
 export interface AdvisorSuggestedAction {
   label: string;
@@ -347,7 +348,7 @@ export function AiAdvisorDrawer({
                   </p>
                 ) : (
                   <div className="space-y-2">
-                    {personalMemories.map((memory) => (
+                    <PagedItems items={personalMemories} pageSize={4}>{(memory) => (
                       <article key={memory.id} className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 space-y-1.5">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -368,7 +369,7 @@ export function AiAdvisorDrawer({
                         </div>
                         <p className="text-[12px] leading-5 text-[var(--text-secondary)] whitespace-pre-wrap break-words">{memory.content}</p>
                       </article>
-                    ))}
+                    )}</PagedItems>
                   </div>
                 )}
               </section>
