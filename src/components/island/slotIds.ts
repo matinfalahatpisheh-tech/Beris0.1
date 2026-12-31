@@ -11,3 +11,11 @@ export function requestPersonalTimer(durationSeconds = 25 * 60): void {
     detail: { durationSeconds },
   }));
 }
+
+
+export const BERIS_CAPSULE_PREFERENCES_EVENT = 'beris-activity-capsule:open-preferences';
+
+export function requestCapsulePreferences(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new Event(BERIS_CAPSULE_PREFERENCES_EVENT));
+}
