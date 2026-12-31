@@ -89,7 +89,7 @@ export interface CapsuleEvent {
   audience?: CapsuleAudience;
   privacy?: CapsulePrivacy;
   /** The server-owned record destination; a UI deep link is not an authorization grant. */
-  target?: { pillar: string; subTarget?: string; recordId?: string };
+  target?: { pillar: string; subTarget?: string; recordId?: string; category?: 'customers' | 'suppliers' | 'products' | 'invoices' | 'orders' | 'documents' | 'tasks' | 'payments' | 'checks' | 'employees' | 'activities'; title?: string; subtitle?: string };
 }
 
 export interface CapsuleMachineSnapshot {
