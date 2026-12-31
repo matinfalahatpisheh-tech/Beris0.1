@@ -1489,7 +1489,7 @@ export function buildHomeDataBundle(
       targetType: log.targetType,
       targetId: log.targetId,
       timestampIso: log.timestampIso,
-      sourceLabelFa: 'گزارش ممیزی (Audit Log)',
+      sourceLabelFa: 'گزارش رخدادها',
     }));
 
   return {
@@ -1549,7 +1549,7 @@ export function buildPersonalWorkspaceBundle(params: {
       id: 'resp_role',
       titleFa: roleCfg.titleFa,
       titleEn: activeRoleId,
-      basisFa: policy ? 'سیاست کاربری ثبت‌شده (UserPolicy)' : 'نقش نشست احرازشده',
+      basisFa: policy ? 'سیاست دسترسی ثبت‌شده برای شما' : 'نقش شما در این ورود',
       basisEn: policy ? 'Saved UserPolicy' : 'Authenticated session role',
       scopeFa: policy
         ? `سقف تأیید فردی: ${formatToman(policy.approvalLimitRial)}`

@@ -52,6 +52,39 @@ describe('AiBriefingCard stale-response guard', () => {
   });
 });
 
+describe('AiBriefingCard follows the signed-in person and the live data', () => {
+  const ui = (scopeKey: string) => (
+    <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
+      <AiBriefingCard scopeKey={scopeKey} authToken="tok-1" onNavigateTarget={vi.fn()} onOpenAdvisor={vi.fn()} />
+    </I18nContext.Provider>
+  );
+
+  it('signs its request with the session, which lives in memory and not in a cookie', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => briefingResponse('FIRST'));
+    render(ui('b1-admin-fa-m1'));
+    await waitFor(() => expect(screen.getByText('FIRST')).toBeTruthy());
+    const headers = new Headers((fetchSpy.mock.calls[0][1] as RequestInit).headers);
+    expect(headers.get('Authorization')).toBe('Bearer tok-1');
+  });
+
+  it('reads the business again when its data has changed, keeping the last briefing on screen meanwhile', async () => {
+    const second = deferred<Response>();
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async () => briefingResponse('FIRST'))
+      .mockImplementationOnce(() => second.promise);
+    const { rerender } = render(ui('b1-admin-fa-m1'));
+    await waitFor(() => expect(screen.getByText('FIRST')).toBeTruthy());
+
+    rerender(ui('b1-admin-fa-m2')); // a colleague recorded something: the change mark moved
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('FIRST')).toBeTruthy(); // no flash of an empty card
+    second.resolve(briefingResponse('AFTER-CHANGE'));
+    await waitFor(() => expect(screen.getByText('AFTER-CHANGE')).toBeTruthy());
+    expect(screen.queryByText('FIRST')).toBeNull();
+  });
+});
+
 describe('DailyClosingSheet note handling', () => {
   const brief = (note: string): DailyClosingBriefData =>
     ({

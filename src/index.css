@@ -1162,6 +1162,12 @@ body {
 .details-toggle svg { transition: transform 200ms var(--ease-out-soft); }
 .details-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 
+/* A slider is grabbed by its thumb: the strip a pointer can land on is never under the 28px floor. */
+input[type="range"] { min-height: 28px; }
+@media (pointer: coarse) {
+  input[type="range"] { min-height: 44px; }
+}
+
 .more-details { display: grid; gap: 14px; min-width: 0; }
 .more-details-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .more-details-hint { font-size: var(--fs-12); color: var(--text-secondary); }

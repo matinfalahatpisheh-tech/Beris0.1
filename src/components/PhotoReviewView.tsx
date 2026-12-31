@@ -36,6 +36,10 @@ interface PhotoReviewViewProps {
 /** Photos in the queue strip at a time. */
 const QUEUE_PAGE_SIZE = 6;
 
+/** A line the reader was unsure of, or one with no price: a person has to look at it. */
+const lineNeedsReview = (line: { confidence: number; unitPriceRial: number }): boolean =>
+  line.confidence < 0.85 || line.unitPriceRial === 0;
+
 export function PhotoReviewView({
   items,
   parties,
@@ -56,6 +60,8 @@ export function PhotoReviewView({
   const [submitting, setSubmitting] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
   const [focusedFieldKey, setFocusedFieldKey] = useState<string | null>(null);
+  // The lines of a document are reviewed one at a time, so a long invoice stays one screen.
+  const [lineIndex, setLineIndex] = useState(0);
 
   const activeItem =
     pendingItems.find((i) => i.id === selectedId) ??
@@ -128,6 +134,8 @@ export function PhotoReviewView({
   );
   const productOptionById = useMemo(() => new Map(products.map((p, i) => [p.id, i] as const)), [products]);
   const currentLines = editedLines.length > 0 ? editedLines : activeItem?.lines ?? [];
+  const shownLine = Math.min(lineIndex, Math.max(0, currentLines.length - 1));
+  const linesToReview = currentLines.filter(lineNeedsReview).length;
   const purchaseLinesMatched =
     activeItem?.invoiceType !== 'purchase' || currentLines.every((line) => Boolean(line.productId));
 
@@ -145,6 +153,7 @@ export function PhotoReviewView({
     setEditedIssueDateIso(item.issueDateIso || '');
     setEditedLines(item.lines.map((line) => ({ ...line })));
     setFocusedFieldKey(null);
+    setLineIndex(0);
     setResolveError(null);
   };
 
@@ -172,6 +181,7 @@ export function PhotoReviewView({
     setEditedPartyId('');
     setEditedIssueDateIso('');
     setFocusedFieldKey(null);
+    setLineIndex(0);
     if (errors.length > 0) {
       setUploadError(errors.join(' | '));
     }
@@ -514,9 +524,42 @@ export function PhotoReviewView({
                   فی هر ردیف را با برگه مقایسه کنید؛ اگر برگه به تومان است، در «فی واحد (تومان)» همان عدد روی برگه را بنویسید.
                 </p>
               )}
+              {currentLines.length > 1 && (
+                <>
+                  <div role="tablist" aria-label="ردیف‌های سند" className="detail-tabs">
+                    {currentLines.map((line, idx) => {
+                      const unsure = lineNeedsReview(line);
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          role="tab"
+                          aria-selected={idx === shownLine}
+                          aria-label={`ردیف ${toPersianDigits(idx + 1)}${unsure ? '، نیاز به بررسی' : ''}`}
+                          data-tone={unsure ? 'warning' : undefined}
+                          onClick={() => {
+                            setLineIndex(idx);
+                            setFocusedFieldKey(`line_${idx}`);
+                          }}
+                          className="detail-tab"
+                        >
+                          {unsure && <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />}
+                          {toPersianDigits(idx + 1)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[12px] text-[var(--text-secondary)]">
+                    {linesToReview > 0
+                      ? `${toPersianDigits(linesToReview)} ردیف از ${toPersianDigits(currentLines.length)} ردیف نیاز به بررسی دارد.`
+                      : `${toPersianDigits(currentLines.length)} ردیف، همه با اطمینان خوانده شده‌اند.`}
+                  </p>
+                </>
+              )}
               {currentLines.map((line, idx) => {
+                if (idx !== shownLine) return null;
                 const fieldKey = `line_${idx}`;
-                const needsReview = line.confidence < 0.85 || line.unitPriceRial === 0;
+                const needsReview = lineNeedsReview(line);
                 const isFocused = focusedFieldKey === fieldKey;
                 return (
                   <div

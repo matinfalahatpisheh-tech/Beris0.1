@@ -70,7 +70,8 @@ describe('the cheque form filled from a photo', () => {
 
   it('does not invent a due date or an amount that the photo did not give', async () => {
     const onSubmitCheck = open({ ...readWell, dueDateIso: '', dateConfidence: 0, amountRial: 0, missingFields: ['dueDateIso'] });
-    await waitFor(() => expect(amountBox().value).toBe('0'));
+    // An amount nobody read is an empty field, not a zero to type over.
+    await waitFor(() => expect(amountBox().value).toBe(''));
     submit();
     expect(await screen.findByText('مبلغ چک را وارد کنید.')).toBeTruthy();
     fireEvent.change(amountBox(), { target: { value: '5000000' } });

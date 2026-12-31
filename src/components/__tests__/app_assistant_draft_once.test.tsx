@@ -48,6 +48,10 @@ afterEach(() => {
   localStorage.clear();
 });
 
+// The app and then the conversation screen are loaded on first use; on a busy machine that takes longer than
+// the one second a query waits by default, and the test is about the keys, not about how fast that is.
+const SLOW_START = { timeout: 15000 };
+
 const start = () => {
   const keys: string[] = [];
   stubAppServer(appSnapshot(), (url, init) => {
@@ -66,8 +70,8 @@ const start = () => {
 describe('a draft prepared by the assistant', () => {
   it('reaches the server under the same key every time it is saved, so the server keeps one document', async () => {
     const keys = start();
-    fireEvent.click(await screen.findByRole('button', { name: 'open assistant' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'save draft one' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'open assistant' }, SLOW_START));
+    fireEvent.click(await screen.findByRole('button', { name: 'save draft one' }, SLOW_START));
     await waitFor(() => expect(keys).toHaveLength(1));
     await screen.findByText(/پیش‌نویس ذخیره شد/);
 
@@ -81,8 +85,8 @@ describe('a draft prepared by the assistant', () => {
 
   it('uses a different key for a different draft', async () => {
     const keys = start();
-    fireEvent.click(await screen.findByRole('button', { name: 'open assistant' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'save draft one' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'open assistant' }, SLOW_START));
+    fireEvent.click(await screen.findByRole('button', { name: 'save draft one' }, SLOW_START));
     await waitFor(() => expect(keys).toHaveLength(1));
     fireEvent.click(screen.getByRole('button', { name: 'save draft two' }));
     await waitFor(() => expect(keys).toHaveLength(2));

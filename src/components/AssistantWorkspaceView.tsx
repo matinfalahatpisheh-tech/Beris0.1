@@ -145,6 +145,19 @@ function buildWelcomeMessage(
   };
 }
 
+/** What a saved rule is about. One list names it in the picker and on each saved rule. */
+const MEMORY_SCOPES: ReadonlyArray<{ id: AiMemoryItem['scope']; fa: string; en: string }> = [
+  { id: 'business', fa: 'عمومی', en: 'General' },
+  { id: 'pricing', fa: 'قیمت', en: 'Pricing' },
+  { id: 'inventory', fa: 'انبار', en: 'Inventory' },
+  { id: 'customer', fa: 'مشتری', en: 'Customer' },
+  { id: 'policy', fa: 'سیاست', en: 'Policy' },
+];
+const memoryScopeLabel = (scope: string, t: (fa: string, en: string) => string): string => {
+  const known = MEMORY_SCOPES.find((entry) => entry.id === scope);
+  return known ? t(known.fa, known.en) : t('عمومی', 'General');
+};
+
 export function AssistantWorkspaceView({
   workspace,
   currentRole,
@@ -935,11 +948,11 @@ export function AssistantWorkspaceView({
                 onChange={(e) => setMemScope(e.target.value as AiMemoryItem['scope'])}
                 className="px-2 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs"
               >
-                <option value="business">{t('عمومی', 'General')}</option>
-                <option value="pricing">{t('قیمت', 'Pricing')}</option>
-                <option value="inventory">{t('انبار', 'Inventory')}</option>
-                <option value="customer">{t('مشتری', 'Customer')}</option>
-                <option value="policy">{t('سیاست', 'Policy')}</option>
+                {MEMORY_SCOPES.map((scope) => (
+                  <option key={scope.id} value={scope.id}>
+                    {t(scope.fa, scope.en)}
+                  </option>
+                ))}
               </select>
             </div>
             <textarea
@@ -983,7 +996,7 @@ export function AssistantWorkspaceView({
                   </div>
                   <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{mem.content}</p>
                   <div className="text-[12px] text-[var(--text-secondary)]">
-                    {mem.scope} · {formatDate(mem.updatedAt)}
+                    {memoryScopeLabel(mem.scope, t)} · {formatDate(mem.updatedAt)}
                   </div>
                 </div>
               ))

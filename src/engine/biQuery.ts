@@ -1670,3 +1670,21 @@ export function answerBusinessQuestion(text: string, data: BiData, options: BiOp
   });
   return 'kind' in query ? query : runBiQuery(query, data, options);
 }
+
+/**
+ * The ready questions worth offering this business today: the ones that come back with figures.
+ * Nothing here is fixed to one business or one trade; a shop with no recorded cost is not offered
+ * gross profit, and is offered it the day a cost is recorded. A business with nothing recorded yet
+ * gets the standard questions, so the card still shows what can be asked.
+ */
+export function biStartersFor(
+  data: BiData,
+  options: Parameters<typeof answerBusinessQuestion>[2] = {}
+): ReadonlyArray<(typeof BI_QUERY_CATALOGUE.starters)[number]> {
+  const answerable = BI_QUERY_CATALOGUE.starters.filter((starter) => {
+    const result = answerBusinessQuestion(starter.questionFa, data, options);
+    return result.kind === 'answer' && !result.empty;
+  });
+  return answerable.length > 0 ? answerable : BI_QUERY_CATALOGUE.starters;
+}
+

@@ -186,7 +186,7 @@ describe('Phase 2C: WorkCenterView UI', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات بیشتر' }));
     expect(screen.getByText('بار کاری فعال تیم')).toBeTruthy();
-    expect(screen.getByText(/08:00 – 20:00/)).toBeTruthy();
+    expect(screen.getByText(/08:00 تا 20:00 به وقت تهران/)).toBeTruthy();
   });
 
   it('switches tabs/views and renders honest empty & error states', async () => {
@@ -208,3 +208,30 @@ describe('Phase 2C: WorkCenterView UI', () => {
     });
   });
 });
+
+describe('the work centre says the shift in words', () => {
+  it('shows the hours and the city, not the zone code', async () => {
+    render(<WorkCenterView fetchInbox={vi.fn().mockResolvedValue(makeFixture())} />);
+    const toggle = await screen.findByRole('button', { name: /نمایش جزئیات بیشتر|جزئیات بیشتر/ });
+    if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
+    await waitFor(() => expect(document.body.textContent).toContain('08:00 تا 20:00 به وقت تهران'));
+    expect(document.body.textContent).not.toContain('Asia/Tehran');
+  });
+});
+
+describe('the work centre follows the business while it is open', () => {
+  it('reads the inbox again when a colleague records something, and not otherwise', async () => {
+    const fetchInbox = vi.fn().mockResolvedValue(makeFixture());
+    const { rerender } = render(<WorkCenterView fetchInbox={fetchInbox} changeMark="m1" />);
+    await screen.findAllByRole('button');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const opened = fetchInbox.mock.calls.length;
+    expect(opened).toBeGreaterThan(0);
+    rerender(<WorkCenterView fetchInbox={fetchInbox} changeMark="m1" />);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fetchInbox).toHaveBeenCalledTimes(opened);
+    rerender(<WorkCenterView fetchInbox={fetchInbox} changeMark="m2" />);
+    await waitFor(() => expect(fetchInbox).toHaveBeenCalledTimes(opened + 1));
+  });
+});
+

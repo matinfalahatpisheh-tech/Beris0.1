@@ -301,7 +301,7 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--status-warning, #b45309) 14%, transparent);
   color: color-mix(in srgb, var(--status-warning, #b45309) 70%, var(--text-primary));
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 500;
 }
 .trade-cap-hint {

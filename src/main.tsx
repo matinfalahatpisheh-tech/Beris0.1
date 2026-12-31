@@ -6,6 +6,7 @@ import { lazy, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { LicenseGate } from './components/LicenseGate.tsx';
+import { AppErrorBoundary } from './components/os/AppErrorBoundary.tsx';
 import './index.css';
 
 const PrototypeApp = lazy(() => import('./prototype/PrototypeApp.tsx'));
@@ -34,8 +35,10 @@ if (isPrototypeRoute()) {
   );
 } else {
   root.render(
-    <LicenseGate>
-      <App />
-    </LicenseGate>
+    <AppErrorBoundary>
+      <LicenseGate>
+        <App />
+      </LicenseGate>
+    </AppErrorBoundary>
   );
 }

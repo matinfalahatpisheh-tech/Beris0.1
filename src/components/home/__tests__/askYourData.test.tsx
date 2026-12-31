@@ -55,6 +55,26 @@ describe('ask your data', () => {
     expect(card().querySelector('.ask-answer')).toBeNull();
   });
 
+  it('offers the ready questions this business can answer today, whatever business it is', () => {
+    // These invoices carry no recorded cost, so gross profit cannot be worked out: it is not offered.
+    show();
+    const ready = () => within(screen.getByRole('group', { name: 'پرسش‌های آماده' })).getAllByRole('button').map((button) => button.textContent);
+    expect(ready()).toContain('بهترین مشتری‌ها');
+    expect(ready()).toContain('چه کسانی بدهکارند؟');
+    expect(ready()).not.toContain('سود ناخالص این ماه');
+    cleanup();
+
+    // Once the cost of what was sold is recorded, the same card offers it.
+    const costed = { ...data, invoices: data.invoices.map((invoice) => ({ ...invoice, cogsTotalRial: Math.round(invoice.grandTotalRial * 0.6) })) };
+    show({ data: costed });
+    expect(ready()).toContain('سود ناخالص این ماه');
+    cleanup();
+
+    // A business with nothing recorded yet still sees what can be asked.
+    show({ data: { asOfIso: TODAY, invoices: [], partyBalances: [], expenses: [], checks: [], products: [] } });
+    expect(ready().length).toBeGreaterThan(0);
+  });
+
   it('answers with the sentence first, then the chart, and keeps the table and documents behind one disclosure', () => {
     show();
     ask('فروش این ماه در مقایسه با ماه قبل');

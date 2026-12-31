@@ -68,3 +68,24 @@ describe('AssistantWorkspaceView language toggle', () => {
     expect(captured?.aborted).toBe(true);
   });
 });
+
+describe('AssistantWorkspaceView business memory', () => {
+  it('names the kind of each saved rule in words, never by its internal code', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      new Response(JSON.stringify({ conversation: null }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    ));
+    const withMemory = {
+      business: { id: 'b1', name: 'فروشگاه' },
+      aiMemories: [
+        { id: 'm1', businessId: 'b1', scope: 'pricing', title: 'سقف تخفیف', content: 'بیشتر از ده درصد نه', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' },
+      ],
+      activeUserPolicy: { role: 'admin' },
+    } as never;
+    render(<AssistantWorkspaceView {...baseProps} workspace={withMemory} />);
+    fireEvent.click(screen.getByRole('button', { name: /گفتگو و حافظه/ }));
+    const card = (await screen.findByText('سقف تخفیف')).closest('div')!.parentElement!;
+    expect(card.textContent).toContain('قیمت');
+    expect(card.textContent).not.toContain('pricing');
+  });
+});
+

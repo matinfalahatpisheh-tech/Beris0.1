@@ -325,3 +325,96 @@ Nothing below has been pushed.
 After a hot reload or a full reload the app goes back to the sign-in page. With the stricter session check (2.16)
 a token whose session row is gone is refused, so a restart of the dev server with a fresh session table signs
 everybody out. Not investigated further.
+
+## Later on 2026-12-31 (same branch, first machine)
+
+The owner asked for five things in a row: no page that runs on down the screen, clutter not hidden behind
+«جزئیات بیشتر», an assistant that understands the whole business well enough that Power BI is not needed, live data
+for every business and every role, and a strict last check of logic and appearance. Section 14 of
+`docs/design-tokens.md` holds the rules that came out of it.
+
+### What changed
+
+- **Lists never run on.** One pager for every list filled from the business's data (`usePagedList`, `ListPager`,
+  `PagedItems` in `src/components/os/ListPager.tsx`, 8 rows by default). Settings and other long pages are tabs.
+- **Details are calm too.** What waits behind the disclosure is named parts in one tab row, one part on screen at a
+  time, remembered per page (`src/components/os/DetailSections.tsx`, `sections` on `MoreDetails`). Used on home, my
+  desk, the party dossier, warehouse, the intelligence pages and the modules browser. The home's insight part puts
+  the briefing and the insight in one column beside the key decision.
+- **Scan review.** The lines of a photographed document are reviewed one at a time under a row of line numbers;
+  a line that needs a look is marked there, and the photo stays beside the form (`PhotoReviewView.tsx`).
+- **Ask your data and the assistant share one engine.** `src/engine/biQuery.ts` answers a measure over a period,
+  broken down, ranked or compared (16 measures, 10 breakdowns), from posted documents and inside what the person
+  may see. The home card (`src/components/home/AskYourData.tsx`) and the assistant's tool `analyze_business`
+  (`server/ai/analysisTools.ts`) both call it, so they cannot give two figures for one question. The assistant
+  also has a business profile, reconciliation tools, replies that carry their evidence (table, bars, source
+  documents) and a check of the figures in a model's answer (`server/ai/businessProfile.ts`, `figureCheck.ts`,
+  `src/engine/assistantReply.ts`). With no model on the computer the rules path uses the same tools.
+- **Live data.** The server keeps a change mark per business (`server/services/changeMark.ts`): it moves after any
+  accepted request that is not a read, and `/api/workspace` returns it as `changeMark`. An open, visible screen
+  asks `GET /api/workspace/pulse` every 5 seconds and loads the workspace again only when the mark has moved
+  (`src/lib/liveWorkspace.ts`, wired in `src/App.tsx`); after a slow load it rests five times the load's duration.
+  The bell, the home briefing, the work centre inbox and the enterprise tabs follow the same mark. The mark is in
+  memory: correct for one server process on one database, which is how the app runs today. A second process
+  would need the mark in the database.
+- **Nothing fixed to the demo business.** The quick forms (cheque, expense, settlement, new item) opened with an
+  invented amount, price or opening stock already filled in; they now open empty and cannot be saved without an
+  amount. The ready questions of ask your data are the ones this business has figures for (`biStartersFor`).
+  Tests that counted the demo business's documents now count from the business itself.
+- **Found by the last check and fixed.** The home's daily briefing never sent the session and always showed
+  «نشست کاربری معتبر نیست». A role the app has no desk for blanked the whole app; it is now the most limited role
+  (`toKnownRoleId`), and a screen that fails to draw shows a recovery message (`AppErrorBoundary`). Internal
+  names on screen were replaced by words: the assistant's tools in the activity log (new rows and stored ones,
+  `humanizeAuditText`), the kind of a saved rule, three type names in labels, and the zone code in the work
+  centre's shift line (`shiftText`). Four controls under the size floor
+  were raised (catalogue view buttons, the period lock date, sliders, one 11px tag). A disabled save button now
+  looks disabled.
+- **Dev server.** Vite no longer watches `.claude/worktrees/` or `data/`, so an agent's build no longer reloads
+  the page.
+
+### Checked, and how
+
+- Last run with nothing edited after it: `npx tsc --noEmit` clean; the whole suite 256 files, 1583 passed, 2
+  skipped, none failed; `npm run build` succeeds. `app_assistant_draft_once.test.tsx` failed about one run in
+  ten on a busy machine because it waited one second for the conversation screen to load; it now waits longer.
+  The home snapshot file changed on purpose this time (45 label lines), so it is committed.
+- Server tests on a real server process: a colleague's change moves the mark for every role and a refused change
+  does not (`server/__tests__/live_change_mark.test.ts`); one purchase raises the stock, adds balanced ledger
+  entries, reaches the salesperson's screen and the assistant's next answer, and one sale does the reverse
+  (`server/__tests__/live_sections_connected.test.ts`).
+- In a browser at 1280 by 807, both themes, signed in as the demo owner: a draft saved by the accountant appeared
+  on the owner's open screen about four seconds later and left when it was discarded, with the open part and the
+  list page unchanged; the role lens was switched to the salesperson and back.
+  On the open work centre the same change was followed 1.7 seconds later by one read of the workspace, the bell
+  and the inbox, and in the next six quiet seconds only the small pulse question was asked.
+- Every page in the menu was measured with its details open and on every part: the tallest is 1599px (home),
+  under the limit of about twice the window; no sideways scroll; no text under 12px; no pointer target under 28px
+  after the four fixes; no internal names in the content. A contrast check of flat-background text found nothing
+  under 4.5:1 on nine pages in each theme (text over pictures and gradients is outside that check).
+- **Not checked**: widths under 1280 and touch devices in this pass, English mode, the assistant with a real model
+  (this computer has none), more than one server process.
+
+### Not done
+
+- Ask your data has no saved reports, pinned tiles, scheduled reports or export, and payroll is not a measure.
+  Gross profit needs a recorded cost on the sale.
+- Server limits that make old rows unreachable in some lists (250 stock movements and party activities, 120
+  activity rows, 100 missions, 12 closing tasks) are unchanged.
+- The cheque form still proposes a due date 30 days out, and the invoice form a 30-day term, where the party has
+  none recorded.
+- The open decisions of the owner in `docs/audits/2026-12-29-code-reading-findings.md` are unchanged, and so are
+  the three about the figure check (a sum the model adds up itself, figures from earlier turns, rounding within
+  3 percent).
+- The prototype with made-up data is still reachable at `?prototype=1`.
+- A run of the tests still touches the app's own database. During two runs, an owner session and an accountant
+  session of the demo business were made and ended in the same second in `data/business.db`, and the demo
+  accountant's other open sessions were ended with them; so a test run signs the demo accountant out of a running
+  dev server and changes the tracked database. Which test does it was not traced
+  (`src/components/__tests__/phase2c1_security_hardening.test.ts` names the demo business and imports the
+  server's database). Tests should run on a temporary file through `BERIS_DB_PATH`.
+- Every accepted request that is not a read moves the change mark, also one that only records a conversation
+  with the assistant, so each question makes the business's open screens load once.
+- With no model, a question outside the assistant's rules gets the general money summary instead of «این را
+  نمی‌دانم» (seen with «چند پیش‌نویس منتظر تأیید است؟»). The figures in that summary are right; the answer is to
+  another question.
+

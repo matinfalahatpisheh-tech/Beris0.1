@@ -634,7 +634,7 @@ export function QuickActionModal({
   const [sayadId, setSayadId] = useState('');
   const [serialNumber, setSerialNumber] = useState('');
   const [bankName, setBankName] = useState('');
-  const [checkAmountToman, setCheckAmountToman] = useState(5_000_000);
+  const [checkAmountToman, setCheckAmountToman] = useState(0);
   const [checkDueDays, setCheckDueDays] = useState(30);
   // A cheque read from a photo keeps the date written on it; the person says it matches before it is posted.
   const [checkDueDateIso, setCheckDueDateIso] = useState('');
@@ -643,7 +643,7 @@ export function QuickActionModal({
   // Expense state
   const [expTitle, setExpTitle] = useState('');
   const [expCategory, setExpCategory] = useState('حمل‌ونقل');
-  const [expAmountToman, setExpAmountToman] = useState(500_000);
+  const [expAmountToman, setExpAmountToman] = useState(0);
   const [expSource, setExpSource] = useState<'cash' | 'bank'>('cash');
 
   // Party state
@@ -654,17 +654,18 @@ export function QuickActionModal({
   // Settlement state
   const [settleDirection, setSettleDirection] = useState<'receive' | 'pay'>('receive');
   const [settleChannel, setSettleChannel] = useState<'cash' | 'bank'>('bank');
-  const [settleAmountToman, setSettleAmountToman] = useState(1_000_000);
+  const [settleAmountToman, setSettleAmountToman] = useState(0);
   const [settleNotes, setSettleNotes] = useState('');
 
   // Product state
   const [prodName, setProdName] = useState('');
   const [prodSku, setProdSku] = useState('');
   const [prodUnit, setProdUnit] = useState('عدد');
-  const [prodPriceToman, setProdPriceToman] = useState(100_000);
-  const [prodCostToman, setProdCostToman] = useState(80_000);
-  const [prodStock, setProdStock] = useState(10);
-  const [prodMinStock, setProdMinStock] = useState(5);
+  // A new item starts with no figures: a price, a cost or an opening stock is whatever the person types.
+  const [prodPriceToman, setProdPriceToman] = useState(0);
+  const [prodCostToman, setProdCostToman] = useState(0);
+  const [prodStock, setProdStock] = useState(0);
+  const [prodMinStock, setProdMinStock] = useState(0);
 
   const [error, setError] = useState<string | null>(null);
   const [receiptConflict, setReceiptConflict] = useState(false);
@@ -699,27 +700,27 @@ export function QuickActionModal({
     setSayadId('');
     setSerialNumber('');
     setBankName('');
-    setCheckAmountToman(5_000_000);
+    setCheckAmountToman(0);
     setCheckDueDays(30);
     setCheckDueDateIso('');
     setCheckComparedWithPhoto(false);
     setExpTitle('');
     setExpCategory('حمل‌ونقل');
-    setExpAmountToman(500_000);
+    setExpAmountToman(0);
     setExpSource('cash');
     setNewPartyName('');
     setNewPartyType('customer');
     setNewPartyPhone('');
     setSettleChannel('bank');
-    setSettleAmountToman(1_000_000);
+    setSettleAmountToman(0);
     setSettleNotes('');
     setProdName('');
     setProdSku('');
     setProdUnit('عدد');
-    setProdPriceToman(100_000);
-    setProdCostToman(80_000);
-    setProdStock(10);
-    setProdMinStock(5);
+    setProdPriceToman(0);
+    setProdCostToman(0);
+    setProdStock(0);
+    setProdMinStock(0);
     const known = partiesRef.current;
     const targetParty = initialPartyId ? known.find((p) => p.id === initialPartyId) : undefined;
     setPartyId(initialPartyId || (partyFromPhotoOnlyRef.current ? '' : known[0]?.id) || '');
@@ -1400,7 +1401,8 @@ export function QuickActionModal({
                 <input
                   type="number"
                   aria-label="مبلغ (تومان)"
-                  value={checkAmountToman}
+                  value={checkAmountToman || ''}
+                  placeholder="۰"
                   onChange={(e) => setCheckAmountToman(Math.max(0, parseInt(e.target.value || '0', 10)))}
                   className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
                 />
@@ -1503,7 +1505,7 @@ export function QuickActionModal({
                   setBusy(false);
                 }
               }}
-              className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer"
+              className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               {busy ? 'در حال ثبت...' : 'تأیید و ثبت چک'}
             </button>
@@ -1532,7 +1534,8 @@ export function QuickActionModal({
                 <label className="text-xs text-[var(--text-secondary)]">مبلغ (تومان)</label>
                 <input
                   type="number"
-                  value={expAmountToman}
+                  value={expAmountToman || ''}
+                  placeholder="۰"
                   onChange={(e) => setExpAmountToman(Math.max(0, parseInt(e.target.value || '0', 10)))}
                   className="w-full mt-1 px-3 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
                 />
@@ -1570,7 +1573,7 @@ export function QuickActionModal({
                   setBusy(false);
                 }
               }}
-              className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer"
+              className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               تأیید و ثبت هزینه
             </button>
@@ -1630,7 +1633,7 @@ export function QuickActionModal({
                   setBusy(false);
                 }
               }}
-              className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer"
+              className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               ذخیره طرف‌حساب
             </button>
@@ -1673,7 +1676,8 @@ export function QuickActionModal({
                 <input
                   type="number"
                   min={1}
-                  value={settleAmountToman}
+                  value={settleAmountToman || ''}
+                  placeholder="۰"
                   onChange={(e) => setSettleAmountToman(Math.max(0, parseInt(e.target.value || '0', 10)))}
                   className="w-full mt-1 px-3 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
                 />
@@ -1725,7 +1729,7 @@ export function QuickActionModal({
                   setBusy(false);
                 }
               }}
-              className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer"
+              className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               {busy ? 'در حال ثبت...' : 'تأیید و صدور سند تسویه'}
             </button>
@@ -1741,7 +1745,7 @@ export function QuickActionModal({
                   type="text"
                   value={prodName}
                   onChange={(e) => setProdName(e.target.value)}
-                  placeholder="مثلاً پنیر خامه‌ای ۲۰۰ گرمی"
+                  placeholder="نام کالا، همان‌طور که روی فاکتور می‌آید"
                   className="w-full mt-1 px-3 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
                 />
               </div>
@@ -1772,7 +1776,8 @@ export function QuickActionModal({
                 <input
                   type="number"
                   min={0}
-                  value={prodPriceToman}
+                  value={prodPriceToman || ''}
+                  placeholder="۰"
                   onChange={(e) => setProdPriceToman(Math.max(0, parseInt(e.target.value || '0', 10)))}
                   className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
                 />
@@ -1782,7 +1787,8 @@ export function QuickActionModal({
                 <input
                   type="number"
                   min={0}
-                  value={prodCostToman}
+                  value={prodCostToman || ''}
+                  placeholder="۰"
                   onChange={(e) => setProdCostToman(Math.max(0, parseInt(e.target.value || '0', 10)))}
                   className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
                 />
@@ -1795,7 +1801,8 @@ export function QuickActionModal({
                 <input
                   type="number"
                   min={0}
-                  value={prodStock}
+                  value={prodStock || ''}
+                  placeholder="۰"
                   onChange={(e) => setProdStock(Math.max(0, parseInt(e.target.value || '0', 10)))}
                   className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
                 />
@@ -1805,7 +1812,8 @@ export function QuickActionModal({
                 <input
                   type="number"
                   min={0}
-                  value={prodMinStock}
+                  value={prodMinStock || ''}
+                  placeholder="۰"
                   onChange={(e) => setProdMinStock(Math.max(0, parseInt(e.target.value || '0', 10)))}
                   className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
                 />
@@ -1836,7 +1844,7 @@ export function QuickActionModal({
                   setBusy(false);
                 }
               }}
-              className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer"
+              className="w-full min-h-[44px] rounded-full bg-[var(--brand-primary)] text-white text-sm font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
             >
               {busy ? 'در حال ثبت...' : 'افزودن کالا به انبار'}
             </button>

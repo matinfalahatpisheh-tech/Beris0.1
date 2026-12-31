@@ -41,6 +41,15 @@ export function userRoleToRoleId(role: UserRole): RoleId {
   }
 }
 
+/**
+ * The role a screen is drawn for, from wherever it came (a saved policy, a newer server, a picker).
+ * A role the app has no desk for is the most limited one: it must never open the app wider, and it
+ * must never leave the screens with nothing to draw.
+ */
+export function toKnownRoleId(role: unknown): RoleId {
+  return typeof role === 'string' && Object.prototype.hasOwnProperty.call(ROLE_WORKSPACES, role) ? (role as RoleId) : 'restricted';
+}
+
 export function roleIdToUserRole(roleId: RoleId): UserRole {
   switch (roleId) {
     case 'admin':

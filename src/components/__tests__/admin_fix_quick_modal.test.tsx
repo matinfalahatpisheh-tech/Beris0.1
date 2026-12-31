@@ -71,4 +71,43 @@ describe('QuickActionModal state handling', () => {
     expect(handlers.onSubmitCheck).not.toHaveBeenCalled();
     expect(screen.getByText('شماره سریال چک را وارد کنید.')).toBeTruthy();
   });
+
+  // A form that opens with an amount already in it lets a hurried person post a figure nobody chose.
+  it('opens the cheque, expense and settlement forms with the amount empty, and will not save without one', () => {
+    const onSubmitSettlement = vi.fn().mockResolvedValue(undefined);
+    const amountOf = () => screen.getAllByRole('spinbutton').find((input) => (input as HTMLInputElement).closest('div')?.textContent?.includes('مبلغ (تومان)')) as HTMLInputElement;
+
+    const expense = render(<QuickActionModal modalType="expense" parties={[]} products={[]} {...handlers} />);
+    expect(amountOf().value).toBe('');
+    fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'کرایه بار' } });
+    expect((screen.getByText('تأیید و ثبت هزینه').closest('button') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(amountOf(), { target: { value: '250000' } });
+    expect((screen.getByText('تأیید و ثبت هزینه').closest('button') as HTMLButtonElement).disabled).toBe(false);
+    expense.unmount();
+
+    const settlement = render(
+      <QuickActionModal modalType="settlement" parties={[party('p1', 'اول')]} products={[]} initialPartyId="p1" {...handlers} onSubmitSettlement={onSubmitSettlement} />
+    );
+    expect(amountOf().value).toBe('');
+    settlement.unmount();
+
+    render(<QuickActionModal modalType="check" parties={[party('p1', 'اول')]} products={[]} {...handlers} />);
+    expect(amountOf().value).toBe('');
+  });
+
+  it('adds a new item with only what the person typed: no invented price, cost or opening stock', async () => {
+    const onSubmitProduct = vi.fn().mockResolvedValue(undefined);
+    render(<QuickActionModal modalType="product" parties={[]} products={[]} {...handlers} onSubmitProduct={onSubmitProduct} />);
+    for (const input of screen.getAllByRole('spinbutton') as HTMLInputElement[]) expect(input.value).toBe('');
+    fireEvent.change(screen.getAllByRole('textbox')[0], { target: { value: 'کالای تازه' } });
+    fireEvent.click(screen.getByText('افزودن کالا به انبار'));
+    await vi.waitFor(() => expect(onSubmitProduct).toHaveBeenCalledTimes(1));
+    expect(onSubmitProduct.mock.calls[0][0]).toMatchObject({
+      name: 'کالای تازه',
+      unitPriceRial: 0,
+      costPriceRial: 0,
+      stockQty: 0,
+      minStockThreshold: 0,
+    });
+  });
 });

@@ -23,8 +23,14 @@ interface BriefingPayload {
 }
 
 interface AiBriefingCardProps {
-  /** Cache-busting key (e.g. businessId + roleId) so switching tenant/role refreshes cleanly. */
+  /**
+   * Names whose data this briefing is of: the business, the role, the language and the business's
+   * change mark. When any of them changes the briefing is read again, so it never lags the figures
+   * shown beside it.
+   */
   scopeKey: string;
+  /** The session. It lives in memory, never in a cookie, so every request has to carry it. */
+  authToken?: string | null;
   onNavigateTarget: (section: string, subTab?: string) => void;
   onOpenAdvisor: () => void;
   compact?: boolean;
@@ -32,6 +38,7 @@ interface AiBriefingCardProps {
 
 export function AiBriefingCard({
   scopeKey,
+  authToken,
   onNavigateTarget,
   onOpenAdvisor,
   compact = false,
@@ -58,6 +65,7 @@ export function AiBriefingCard({
     try {
       const res = await fetch(`/api/ai/briefing?lang=${encodeURIComponent(lang)}`, {
         credentials: 'same-origin',
+        headers: authToken ? { Authorization: `Bearer ${authToken}` } : undefined,
         signal: controller.signal,
       });
       if (!res.ok) {
@@ -84,7 +92,7 @@ export function AiBriefingCard({
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [lang, t]);
+  }, [lang, t, authToken]);
 
   useEffect(() => {
     void loadBriefing();

@@ -1103,7 +1103,8 @@ export function TodayPulseView({
       {/* Non-blocking Daily Briefing from real /api/ai/briefing */}
       {showBriefing && !isNewBusiness && (
         <AiBriefingCard
-          scopeKey={`${workspace.business.id}-${activeRoleId}-${lang}`}
+          scopeKey={`${workspace.business.id}-${activeRoleId}-${lang}-${workspace.changeMark ?? ''}`}
+          authToken={authToken}
           onOpenAdvisor={onOpenAdvisor}
           compact={isSimple}
           onNavigateTarget={(sec, subTab) => {
@@ -1486,15 +1487,20 @@ export function TodayPulseView({
     {
       id: 'insight',
       label: t('تحلیل و تصمیم', 'Insight and decisions'),
-      content: () => (
-        <>
-          {briefingPart()}
+      // The briefing and the insight read down one column, the key decision stands beside them:
+      // side by side the part stays about half a screen, stacked it ran well past one.
+      content: () => {
+        const decision = keyDecisionPart();
+        return (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {!isNewBusiness && intelligencePart()}
-            {keyDecisionPart()}
+            <div className={`${decision ? 'lg:col-span-7 2xl:col-span-8' : 'lg:col-span-12'} space-y-5 min-w-0`}>
+              {briefingPart()}
+              {!isNewBusiness && intelligencePart()}
+            </div>
+            {decision}
           </div>
-        </>
-      ),
+        );
+      },
     },
     activeRoleId === 'admin' && !isNewBusiness && { id: 'team', label: t('تیم و انحراف‌ها', 'Team'), content: teamPart },
     (hasRecords || !isNewBusiness) && {

@@ -993,7 +993,7 @@ export function ProductCatalogView({
               type="button"
               onClick={() => setViewMode('grid')}
               aria-label="نمای کارتی"
-              className={`p-1.5 rounded-lg cursor-pointer ${
+              className={`min-w-[28px] min-h-[28px] inline-flex items-center justify-center p-1.5 rounded-lg cursor-pointer ${
                 viewMode === 'grid' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)]' : 'text-[var(--text-secondary)]'
               }`}
             >
@@ -1003,7 +1003,7 @@ export function ProductCatalogView({
               type="button"
               onClick={() => setViewMode('table')}
               aria-label="نمای جدولی"
-              className={`p-1.5 rounded-lg cursor-pointer ${
+              className={`min-w-[28px] min-h-[28px] inline-flex items-center justify-center p-1.5 rounded-lg cursor-pointer ${
                 viewMode === 'table' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)]' : 'text-[var(--text-secondary)]'
               }`}
             >

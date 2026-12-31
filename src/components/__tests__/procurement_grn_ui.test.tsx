@@ -401,3 +401,31 @@ describe('procurement goods receipt UI', () => {
   });
 
 });
+
+describe('the lists of this screen follow the business while it is open', () => {
+  it('reads the tab again when a colleague records something, and not otherwise', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/enterprise/procurement') return mockResponse(procurement);
+      throw new Error(`Unexpected request: ${String(input)}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const i18n = buildI18nValue('fa', 'toman');
+    const onRefreshWorkspace = async () => undefined;
+    const view = (changeMark: string) => (
+      <I18nContext.Provider value={i18n}>
+        <EnterpriseOpsView workspace={{ ...workspace, changeMark }} authToken="test-token" onRefreshWorkspace={onRefreshWorkspace} />
+      </I18nContext.Provider>
+    );
+    const { rerender } = render(view('m1'));
+    expect(await screen.findByText('PO-1001')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    rerender(view('m1')); // drawn again with the same data: nothing is asked
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    rerender(view('m2')); // the business's change mark moved
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('PO-1001')).toBeTruthy(); // what was on screen stays while it loads
+  });
+});
+

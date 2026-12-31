@@ -3,6 +3,7 @@ import { Check, CheckCircle2, Copy, FileSpreadsheet, Link2, Lock, Plus, Share2, 
 import { ACCOUNT_NAMES, computeTrialBalance } from '../engine/accounting.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, tomanToRial } from '../engine/money.ts';
+import { humanizeAuditText } from '../engine/auditText.ts';
 import { toAsciiDigits, toPersianDigits } from '../engine/persian.ts';
 import type { AccountCode } from '../engine/types.ts';
 import { fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
@@ -483,7 +484,7 @@ export function AccountantView({
                 aria-label="تاریخ قفل دوره"
                 value={lockInput}
                 onChange={(e) => setLockInput(e.target.value)}
-                className="text-xs bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded-lg px-2 py-1"
+                className="min-h-[32px] text-xs bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded-lg px-2 py-1"
               />
               <ConfirmAction
                 key="lock"
@@ -740,8 +741,8 @@ export function AccountantView({
               <div className="flex items-start gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-[var(--brand-primary)] mt-0.5 shrink-0" />
                 <div>
-                  <div className="text-sm font-medium">{log.action}</div>
-                  <div className="text-xs text-[var(--text-secondary)] mt-0.5">{log.summary}</div>
+                  <div className="text-sm font-medium">{humanizeAuditText(log.action)}</div>
+                  <div className="text-xs text-[var(--text-secondary)] mt-0.5">{humanizeAuditText(log.summary)}</div>
                 </div>
               </div>
               <div className="text-xs text-[var(--text-secondary)] tabular-nums shrink-0">

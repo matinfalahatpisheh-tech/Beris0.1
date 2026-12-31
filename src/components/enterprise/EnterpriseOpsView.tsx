@@ -337,6 +337,16 @@ export function EnterpriseOpsView({
     void loadTabData(tab);
   }, [tab, loadTabData, isOffline]);
 
+  // Live: when the business's change mark moves (a colleague recorded something), this tab's lists
+  // are read again. What is on screen stays in place while they load.
+  const changeMark = workspace.changeMark;
+  const seenChangeMarkRef = useRef(changeMark);
+  useEffect(() => {
+    if (seenChangeMarkRef.current === changeMark) return;
+    seenChangeMarkRef.current = changeMark;
+    if (!isOffline) void loadTabData(tab);
+  }, [changeMark, isOffline, loadTabData, tab]);
+
   const previousQueueCountRef = useRef(pendingQueueCount);
   useEffect(() => {
     const queueWasDrained = pendingQueueCount < previousQueueCountRef.current;

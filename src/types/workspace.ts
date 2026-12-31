@@ -40,6 +40,11 @@ export type FinanceSubTab = 'checks' | 'receivables' | 'accountant' | 'hr_assets
 export type AnalyticsSubTab = 'overview' | 'reports' | 'simulator' | 'automations';
 
 export interface WorkspaceSnapshot {
+  /**
+   * The business's change mark at the moment this snapshot was read. The server moves it whenever
+   * something is recorded; a screen whose mark is behind loads again (see `src/lib/liveWorkspace.ts`).
+   */
+  changeMark?: string;
   business: Business & { demoUnlocked?: boolean };
   businesses: Array<Business & { demoUnlocked?: boolean }>;
   users: UserAccount[];

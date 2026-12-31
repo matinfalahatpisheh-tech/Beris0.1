@@ -13,6 +13,7 @@ const TOOL_LABELS: Record<string, { fa: string; en: string }> = {
   get_trial_balance: { fa: 'تراز آزمایشی', en: 'Trial balance' },
   analyze_customer_value: { fa: 'ارزش مشتریان', en: 'Customer value' },
   analyze_stock_abc: { fa: 'دسته‌بندی کالاها', en: 'Stock ABC analysis' },
+  analyze_business: { fa: 'پرسش از داده‌ها', en: 'Ask your data' },
   preview_bank_reconciliation: { fa: 'تطبیق بانک', en: 'Bank reconciliation' },
   get_uploaded_workbook: { fa: 'فایل اکسل شما', en: 'Your Excel file' },
   search_parties: { fa: 'حساب طرف‌حساب‌ها', en: 'Party accounts' },

@@ -54,6 +54,7 @@ import {
   parseNaturalPolicyCommand,
   ROLE_WORKSPACES,
   roleIdToUserRole,
+  toKnownRoleId,
   userRoleToRoleId,
   type RoleId,
   type UserPolicy,
@@ -249,6 +250,7 @@ function scheduleIdle(callback: () => void): void {
 }
 
 import { HttpJsonError, safeReadJson } from './lib/http.ts';
+import { watchWorkspace } from './lib/liveWorkspace.ts';
 import {
   createIdempotencyKey,
   flushOfflineMutationQueue,
@@ -631,6 +633,28 @@ export default function App() {
       active = false;
     };
   }, [token, currentUser?.id, fetchUserNotifications]);
+
+  // Live data: while the app is open it follows the business. What a colleague records (or this
+  // person, in another window) arrives within a few seconds, with no refresh button and no reload.
+  const shownChangeMarkRef = useRef<string | null>(null);
+  shownChangeMarkRef.current = workspace?.changeMark ?? null;
+  useEffect(() => {
+    if (!token) return;
+    return watchWorkspace({
+      readMark: async () => {
+        const res = await fetch('/api/workspace/pulse', { headers: { Authorization: `Bearer ${token}` } });
+        if (!res.ok) return null;
+        const body = (await res.json()) as { mark?: unknown };
+        return typeof body.mark === 'string' ? body.mark : null;
+      },
+      shownMark: () => shownChangeMarkRef.current,
+      refresh: async () => {
+        await fetchWorkspace(token);
+        // The bell follows too; a failure here leaves the last list on screen.
+        await fetchUserNotifications(token).then(setWorkNotifications, () => undefined);
+      },
+    });
+  }, [token, fetchWorkspace, fetchUserNotifications]);
 
   useEffect(() => {
     if (!notifOpen || !token) return;
@@ -1538,8 +1562,11 @@ export default function App() {
 
   const isLtr = i18n.dir === 'ltr';
 
-  const effectiveRoleId: RoleId =
-    activeRoleView ?? workspace.activeUserPolicy?.role ?? userRoleToRoleId(currentUser.role);
+  // A role this app has no desk for (a level from the organisation chart, one a newer server added)
+  // is shown as the most limited role, so no screen is ever left with nothing to draw.
+  const effectiveRoleId: RoleId = toKnownRoleId(
+    activeRoleView ?? workspace.activeUserPolicy?.role ?? userRoleToRoleId(currentUser.role)
+  );
   // Same team-shape lens as the menu: one person has nobody to hand work to. Display only.
   const isSolo = resolveTeamShape(workspace.users.length) === 'solo';
   const hrOrAssetsEnabled =
@@ -1685,6 +1712,7 @@ export default function App() {
       showToast('تغییر نقش فقط در محیط دمو مجاز است و از سطح دسترسی سرور کنترل می‌شود.');
       return;
     }
+    if (toKnownRoleId(nextRole) !== nextRole) return;
     setActiveRoleView(nextRole);
     if (nextRole === 'hr') {
       navigateTo('finance', 'hr_assets');
@@ -2131,6 +2159,7 @@ export default function App() {
                     {workflowTab === 'inbox' && (
                       <WorkCenterView
                         authToken={token}
+                        changeMark={workspace.changeMark}
                         onNavigateToModule={(target) => {
                           if (target === 'hr_assets') navigateTo('finance', 'hr_assets');
                           else if (target === 'ocr') navigateTo('business', 'review');

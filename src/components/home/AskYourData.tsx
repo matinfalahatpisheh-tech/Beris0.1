@@ -10,6 +10,7 @@ import { useId, useMemo, useState, type FormEvent } from 'react';
 import {
   answerBusinessQuestion,
   BI_QUERY_CATALOGUE,
+  biStartersFor,
   type BiAccess,
   type BiData,
   type BiQueryAnswer,
@@ -129,10 +130,11 @@ export function AskYourData({ data, access, isEn, formatMoney, onOpenInvoice }: 
       (measure) => (!measure.needs.wholeBusiness || access?.wholeBusiness === true) && (!measure.needs.cost || access?.cost === true)
     );
     const may = new Set(allowed.map((measure) => measure.id));
-    const first = BI_QUERY_CATALOGUE.starters.filter((starter) => may.has(starter.measure)).slice(0, STARTERS_SHOWN);
+    // Of those, the ones this business has figures for today (see `biStartersFor`).
+    const first = biStartersFor(data, { access }).filter((starter) => may.has(starter.measure)).slice(0, STARTERS_SHOWN);
     const shown = new Set(first.map((starter) => starter.questionFa));
     return { starters: first, further: allowed.filter((measure) => !shown.has(measure.questionFa)) };
-  }, [access]);
+  }, [access, data]);
 
   // Each new answer starts with its details closed: the sentence and the chart come first.
   const ask = (text: string | null) => {

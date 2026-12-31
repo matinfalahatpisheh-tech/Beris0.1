@@ -118,6 +118,7 @@ import {
   listAiAssistantConversations,
 } from './server/services/aiConversationService.ts';
 import { attachRequestContext, getRequestContext } from './server/services/requestContext.ts';
+import { changeMarkOf, markChangesOnSuccess } from './server/services/changeMark.ts';
 import { executeIdempotentMutation, runInTransaction } from './server/services/transaction.ts';
 import {
   commitOnboardingImportTx,
@@ -169,6 +170,8 @@ app.use((req, res, next) => {
   (isLarge ? largeJsonParser : defaultJsonParser)(req, res, next);
 });
 app.use(attachRequestContext);
+// Live data: whatever changes a business moves its mark, so open screens know to load again.
+app.use(markChangesOnSuccess);
 // Licensing: an installation that needs a licence answers nothing else until it has one for this computer.
 app.use(licenseGuard);
 registerLicenseRoutes(app);
@@ -467,7 +470,7 @@ app.get('/api/workspace', requireAuth, (req: AuthenticatedRequest, res) => {
       name: s.name,
       role: s.role,
     });
-    res.json(snapshot);
+    res.json({ ...snapshot, changeMark: changeMarkOf(s.businessId) });
   } catch (err) {
     if (err instanceof HttpServiceError) {
       res.status(err.statusCode).json({ error: err.message });
@@ -475,6 +478,12 @@ app.get('/api/workspace', requireAuth, (req: AuthenticatedRequest, res) => {
     }
     res.status(500).json({ error: 'خطا در بارگذاری فضای کاری.' });
   }
+});
+
+// The mark of the caller's business: a screen asks this every few seconds and loads the workspace
+// again only when the mark has moved.
+app.get('/api/workspace/pulse', requireAuth, (req: AuthenticatedRequest, res) => {
+  res.json({ mark: changeMarkOf(req.session!.businessId) });
 });
 
 // Create Party (Customer/Supplier)

@@ -43,6 +43,7 @@ import type {
   UserRole,
 } from '../../src/engine/types.ts';
 import type { WorkspaceSnapshot } from '../../src/types/workspace.ts';
+import { assistantRunSummary } from '../../src/engine/auditText.ts';
 import { appendAuditLog, db } from '../db.ts';
 import {
   listAllAiUserMemoriesForRanking,
@@ -1414,7 +1415,7 @@ export async function runBusinessAgent(params: {
         action: 'اجرای ابزار تحلیلی دستیار',
         targetType: 'ai_agent_tool',
         targetId: snapshot.business.id,
-        summary: `ابزارهای فراخوانی‌شده: ${Array.from(new Set(toolsUsed)).join('، ')}`,
+        summary: assistantRunSummary(toolsUsed),
       });
     }
 

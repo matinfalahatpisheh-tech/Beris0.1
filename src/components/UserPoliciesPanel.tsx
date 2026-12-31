@@ -189,7 +189,7 @@ export function UserPoliciesPanel({
 
       <form onSubmit={handleSave} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
         <div>
-          <label className="block text-[var(--text-secondary)] mb-1">نقش اختصاصی (RoleId)</label>
+          <label className="block text-[var(--text-secondary)] mb-1">نقش اختصاصی</label>
           <select
             value={role}
             onChange={(e) => setRole(e.target.value as RoleId)}

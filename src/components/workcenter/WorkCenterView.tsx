@@ -17,6 +17,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { jalaliDateLabel } from '../../engine/jalali.ts';
+import { shiftText } from '../../engine/auditText.ts';
 import { formatToman } from '../../engine/money.ts';
 import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
@@ -41,6 +42,11 @@ import { WorkCenterDetailPanel } from './WorkCenterDetailPanel.tsx';
 export interface WorkCenterViewProps {
   /** In-memory Bearer session token from React state (never localStorage). */
   authToken?: string | null;
+  /**
+   * The business's change mark (`WorkspaceSnapshot.changeMark`). When it moves, a colleague has
+   * recorded something: the inbox is read again, with what is on screen left in place meanwhile.
+   */
+  changeMark?: string | null;
   /** Optional injected loader for testing or custom integration. */
   fetchInbox?: (
     query: {
@@ -59,6 +65,7 @@ export interface WorkCenterViewProps {
 
 export function WorkCenterView({
   authToken = null,
+  changeMark = null,
   fetchInbox,
   onNavigateToModule,
   onRefreshWorkspace,
@@ -212,6 +219,14 @@ export function WorkCenterView({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Live: a task handed over or an approval asked for by a colleague shows up without reopening the page.
+  const seenChangeMarkRef = useRef(changeMark);
+  useEffect(() => {
+    if (seenChangeMarkRef.current === changeMark) return;
+    seenChangeMarkRef.current = changeMark;
+    void load();
+  }, [changeMark, load]);
 
   useEffect(
     () => () => {
@@ -521,7 +536,7 @@ export function WorkCenterView({
         )}
         {data && (
           <p className="page-note tabular-nums">
-            {t('شیفت', 'Shift')}: {data.shiftLabel} ·{' '}
+            {shiftText(data.shiftLabel, isEn ? 'en' : 'fa')} ·{' '}
             {data.withinShift ? t('در بازه کاری مجاز', 'Within shift') : t('خارج از ساعت شیفت', 'Outside shift')}
           </p>
         )}
