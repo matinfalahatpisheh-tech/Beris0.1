@@ -46,6 +46,7 @@ export interface CapsuleAction {
 }
 
 export interface CapsuleAudience {
+  businessIds?: string[];
   userIds?: string[];
   workspaceIds?: string[];
   officeIds?: string[];
