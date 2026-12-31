@@ -253,17 +253,18 @@ export function isSessionActiveInDb(db: DatabaseSync, jti: string): boolean {
     const row = db
       .prepare('SELECT revoked_at, expires_at FROM user_sessions WHERE token_jti = ?')
       .get(jti) as { revoked_at: string | null; expires_at: string } | undefined;
-    if (!row) return true; // Allows pure unit-test tokens if not stored; all HTTP logins store a row
+    // A session nobody stored is not a session: every sign-in stores its row.
+    if (!row) return false;
     if (row.revoked_at !== null) return false;
     if (row.expires_at <= new Date().toISOString()) return false;
     return true;
   } catch {
-    return true;
+    return false;
   }
 }
 
-// Prepared statements are cached per database handle, lazily on first use (tables may not exist
-// in minimal unit-test databases; a failed prepare is not cached and is retried next call).
+// Prepared statements are cached per database handle, lazily on first use (a failed prepare is not
+// cached and is retried next call).
 const authStatementCache = new WeakMap<DatabaseSync, Map<string, StatementSync>>();
 
 function getAuthStatement(db: DatabaseSync, sql: string): StatementSync {
@@ -280,53 +281,52 @@ function getAuthStatement(db: DatabaseSync, sql: string): StatementSync {
   return stmt;
 }
 
+const SESSION_NOT_VALID_FA = 'نشست کاربری معتبر نیست. لطفاً وارد شوید.';
+
+/**
+ * A signed token is only half of a session: the sign-in must also have stored its row, and the user
+ * must still be in the business with the same role. Anything missing, or a lookup that fails, refuses.
+ */
 export function validateSessionIdentityInDb(
   db: DatabaseSync,
   payload: SessionPayload
 ): { ok: true } | { ok: false; status: 401 | 403; error: string } {
-  let hasSessionRow = false;
-  if (payload.jti) {
-    try {
-      const sesRow = getAuthStatement(db, 'SELECT revoked_at, expires_at FROM user_sessions WHERE token_jti = ?')
-        .get(payload.jti) as { revoked_at: string | null; expires_at: string } | undefined;
-      if (sesRow) {
-        hasSessionRow = true;
-        if (sesRow.revoked_at !== null || sesRow.expires_at <= new Date().toISOString()) {
-          return {
-            ok: false,
-            status: 401,
-            error: 'این نشست کاربری لغو شده است. لطفاً مجدداً وارد شوید.',
-          };
-        }
-      }
-    } catch {
-      // Allow pure unit-test environments without user_sessions table
-    }
-  }
+  const refused = { ok: false, status: 401, error: SESSION_NOT_VALID_FA } as const;
+  if (!payload.jti) return refused;
 
   try {
+    const sesRow = getAuthStatement(
+      db,
+      'SELECT user_id, business_id, revoked_at, expires_at FROM user_sessions WHERE token_jti = ?'
+    ).get(payload.jti) as
+      | { user_id: string; business_id: string; revoked_at: string | null; expires_at: string }
+      | undefined;
+    if (!sesRow || sesRow.user_id !== payload.userId || sesRow.business_id !== payload.businessId) return refused;
+    if (sesRow.revoked_at !== null || sesRow.expires_at <= new Date().toISOString()) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'این نشست کاربری لغو شده است. لطفاً مجدداً وارد شوید.',
+      };
+    }
+
     const userRow = getAuthStatement(db, 'SELECT role FROM users WHERE id = ? AND business_id = ?')
       .get(payload.userId, payload.businessId) as { role: UserRole } | undefined;
     if (!userRow) {
-      if (hasSessionRow) {
-        return {
-          ok: false,
-          status: 401,
-          error: 'کاربر مرتبط با این نشست دیگر در این کسب‌وکار فعال نیست.',
-        };
-      }
-    } else if (userRow.role !== payload.role) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'کاربر مرتبط با این نشست دیگر در این کسب‌وکار فعال نیست.',
+      };
+    }
+    if (userRow.role !== payload.role) {
       return {
         ok: false,
         status: 401,
         error: 'نقش کاربری شما تغییر کرده است. لطفاً مجدداً وارد شوید.',
       };
     }
-  } catch {
-    // Allow pure unit-test environments without users table
-  }
 
-  try {
     const policyRow = getAuthStatement(db, 'SELECT active FROM user_policies WHERE business_id = ? AND user_id = ?')
       .get(payload.businessId, payload.userId) as { active: number } | undefined;
     if (policyRow && Number(policyRow.active) === 0) {
@@ -337,7 +337,7 @@ export function validateSessionIdentityInDb(
       };
     }
   } catch {
-    // Allow pure unit-test environments without user_policies table
+    return refused;
   }
 
   return { ok: true };
