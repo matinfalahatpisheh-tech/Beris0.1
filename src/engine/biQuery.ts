@@ -1550,9 +1550,10 @@ const SUPPLIER_SIDE: BiMeasure[] = ['purchases', 'payables', 'cheques_out'];
 
 function detectDimension(t: string, measure: BiMeasure): BiDimension | undefined {
   const has = (pattern: RegExp) => pattern.test(t);
-  if (has(/روزانه|روز به روز|هر روز|daily|by day|per day/)) return 'day';
-  if (has(/هفتگی|هفته به هفته|هر هفته|weekly|by week|per week/)) return 'week';
-  if (has(/ماهانه|ماه به ماه|هر ماه|ماه های|ماههای|monthly|by month|per month/)) return 'month';
+  const by = '(?:تفکیک|بر اساس|براساس|بر حسب|برحسب|به ازای)';
+  if (has(new RegExp(`روزانه|روز به روز|هر روز|${by} روز|daily|by day|per day`))) return 'day';
+  if (has(new RegExp(`هفتگی|هفته به هفته|هر هفته|${by} هفته|weekly|by week|per week`))) return 'week';
+  if (has(new RegExp(`ماهانه|ماه به ماه|هر ماه|ماه های|ماههای|${by} ماه|monthly|by month|per month`))) return 'month';
   if (has(/ سن | سنی |ageing|aging|تفکیک سررسید/)) return 'ageing';
   if (has(/هر انبار|تفکیک انبار|انبارها|by warehouse|per warehouse|each warehouse/)) return 'warehouse';
   if (has(/دسته|گروه|سرفصل|category|categories/)) return 'category';

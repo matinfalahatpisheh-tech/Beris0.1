@@ -126,6 +126,11 @@ describe('a question becomes a typed query by its words', () => {
   it('reads how the answer is to be broken down', () => {
     expect(ask('فروش روزانه این ماه')).toEqual({ measure: 'sales', dimension: 'day', period: { kind: 'this_month' } });
     expect(ask('خرید هفتگی').dimension).toBe('week');
+    // A grain asked for in the words used for every other breakdown is a grain, whatever the period says.
+    expect(ask('هزینه‌های سه ماه اخیر به تفکیک ماه')).toEqual({ measure: 'expenses', dimension: 'month', period: { kind: 'last_months', months: 3 } });
+    expect(ask('فروش این ماه به تفکیک هفته')).toEqual({ measure: 'sales', dimension: 'week', period: { kind: 'this_month' } });
+    expect(ask('فروش این ماه بر اساس روز').dimension).toBe('day');
+    expect(ask('فروش این ماه').dimension).toBeUndefined();
     expect(ask('هزینه‌های ماهانه')).toEqual({ measure: 'expenses', dimension: 'month', period: { kind: 'last_months', months: 6 } });
     expect(ask('هزینه‌ها به تفکیک دسته').dimension).toBe('category');
     expect(ask('فروش به تفکیک دسته‌بندی کالا').dimension).toBe('category');
