@@ -25,7 +25,7 @@ The interface should be calm, fast, legible and context-aware. The UI may reveal
 
 The current branch already contains useful foundations; reuse them rather than replacing them wholesale:
 
-- `src/components/island/BerisIsland.tsx` and `islandModel.ts`: search, conversation, quick-create, attention and live-activity behavior. The island is portalled to the header centre on desktop, but still contains the composer, microphone, camera, upload, history, quick-create, search and conversation panel. On mobile/Simple mode it becomes a bottom surface.
+- `src/components/island/BerisActivityCapsule.tsx`, `activityPresentation.ts`, `capsuleTypes.ts` and `slotIds.ts`: a status-only capsule, event audience filtering, progress, direct record destinations and a timestamp-based personal timer. `BerisIsland.tsx` exports the dedicated `BerisDock` implementation; `BerisDock.tsx` is the new import boundary. `OsShellLayout.tsx` mounts the activity capsule in a header slot and the dock at the bottom. The old `BerisIsland` export remains only as a compatibility alias.
 - `src/components/os/capsuleTypes.ts` and `IslandEventCard.tsx`: typed capsule events and permission-filtered event actions.
 - `src/components/OsShellLayout.tsx`, `WorkspaceContext.tsx` and `navigationRegistry.ts`: role-aware navigation, authorized quick actions and per-user UI preferences.
 - `src/components/setup/SetupWizard.tsx`, `src/engine/businessDescription.ts` and `server/services/businessStructureService.ts`: first-run business description and initial office/warehouse/person relationships. The description reader currently extracts a trade and counts; it is not yet a relationship-aware AI onboarding workflow.
@@ -263,7 +263,20 @@ Do not let OCR/model output directly create posted financial or stock records. L
 
 Follow the project's standing references: Apple HIG, Material Design, Nielsen Norman Group usability heuristics, Laws of UX, plus Fowler/Beck engineering principles. Apply the actual current page guidance, not merely a resemblance to a platform's visual style.
 
-For the island, use Apple's Live Activities principles: concise glanceable content, compact and expanded presentations, meaningful progress, direct navigation to related content, limited actions, privacy-safe summaries, and animation only when it clarifies a state change. Live Activities are not a general-purpose dock or permanent chatbot input.
+For Beris, apply Apple's Live Activities guidance as an in-app interaction model. This implementation is a web-app capsule; it is not native ActivityKit and must not be described as an operating-system Dynamic Island integration.
+
+**Presentation contract**
+- **Minimal:** on very narrow layouts or when the user minimizes the capsule, keep only a recognizable activity mark and attention count. Do not show a second composer or navigation rail.
+- **Compact:** show one active activity, its short status, and only genuine progress. Tapping the activity opens its exact related record when available. The compact surface never contains text entry, voice capture, attachments, history or tool grids.
+- **Expanded:** reveal a short source-safe description, progress details, at most one primary contextual action, and a small list of other relevant active activities. A separate disclosure control opens details; the main activity target remains a direct link.
+- **Multiplicity:** keep one stable primary activity and expose at most two secondary activities in the expanded view; summarize any remaining count rather than cycling unpredictably. A stable activity ID receives updates instead of generating a new item per update.
+- **Lifecycle:** only operations with a clear start and end belong in the capsule. Completed or dismissed work disappears immediately; ending the UI presentation never cancels a server operation. The personal timer is capped at eight hours and uses persisted timestamps as the source of truth.
+- **Actions:** offer one primary action in the expanded view. Timer controls are the deliberate exception: pause/resume plus an explicit end action. Every server operation rechecks effective permissions when invoked.
+- **Privacy:** summary visibility must be explicit. Missing privacy classification is treated as private and displayed only as a generic activity kind. Never expose customer, supplier, payroll, balance or document details in the collapsed state. Events should carry business, user and workspace audience scope; office and warehouse scopes are enforced when supplied.
+- **Update discipline:** no fake progress, no ambient listening, no permanent waveform or idle/online activity. Update visible state only when the underlying task changes. Do not use a completed operation as a lingering live activity or spam the person with repeated updates.
+- **Motion and legibility:** animations explain a real transition, stay subtle and short, and respect reduced-motion and reduced-transparency preferences. Compact text must remain readable at phone widths, in RTL and LTR, with dark and light themes.
+
+The bottom **BerisDock** is a separate component. It owns text, explicit voice input, one attachment entry point, history and permission-filtered tools. The dock may open a fast result panel or the full assistant, but it is never used as the live status capsule.
 
 Accessibility gate: WCAG 2.2 AA for web content, with the project's existing stronger floor retained where it is stricter. Test keyboard focus, focus not obscured, target sizes, contrast, reduced motion/transparency, text scaling, RTL/LTR and screen-reader names. Use semantic buttons and dialogs, correct expanded/controls state, and predictable focus return.
 
@@ -277,9 +290,9 @@ Each stage must be one or more independently reviewable commits on `feat/intelli
 |---|---|---|
 | 0 | Branch and baseline | New branch created from exact `full-project` SHA; completed. |
 | 1 | This specification and implementation map | Documentation committed; existing components and contracts mapped. |
-| 2 | Activity contract + pure reducer/selector tests | Typed lifecycle, stable IDs, priority, privacy and status transitions covered. |
-| 3 | True capsule UI | Capsule no longer contains composer, mic, upload, search or tool grid; compact/expanded views, direct deep links and user presets work. |
-| 4 | Separate dock | Text, explicit voice, attachments, tools, history, fast overlay and full assistant handoff work independently. |
+| 2 | Activity contract + pure reducer/selector tests | Typed lifecycle, stable IDs, business/user/workspace audience scope, priority, privacy and timestamp-based timer calculations covered; initial CI verified at the activity-model commit. |
+| 3 | True capsule UI | Status capsule is mounted separately from the dock, uses compact/expanded layouts, opens related records directly, filters by business/user/workspace, redacts unclassified details and supports a personal timer. User preset editor and minimal-width polish remain. |
+| 4 | Separate dock | Dedicated `BerisDock` entry point, bottom placement, explicit voice, one attachment entry point, history and role-scoped tools are wired. Fast result overlay and full assistant handoff still need end-to-end verification. |
 | 5 | Context routing | Tests prove page/workspace scoping, correct buyer/accountant/sales routing, ambiguity handling and no permission escalation. |
 | 6 | Organization graph | Schema/API supports titles, responsibilities, accounts, memberships, reporting lines and scoped location relationships without breaking historic data. |
 | 7 | Reopenable organization editor + adaptive onboarding | Reviewable proposals, confidence/source evidence and edit flows pass for solo/small/growing business profiles. |
