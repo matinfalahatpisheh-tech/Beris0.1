@@ -4,6 +4,7 @@
  */
 import { CheckCircle2, ChevronLeft, Lightbulb, Plus, TrendingDown, TrendingUp } from 'lucide-react';
 import { useMemo } from 'react';
+import type { BiAccess, BiData } from '../../engine/biQuery.ts';
 import { jalaliDateLabel } from '../../engine/jalali.ts';
 import { toPersianDigits } from '../../engine/persian.ts';
 import type { InvoiceRecord } from '../../engine/types.ts';
@@ -34,6 +35,11 @@ interface CalmHomeProps {
   activities: BusinessActivityItem[];
   invoices: InvoiceRecord[];
   partyBalances: PartyBalanceSummary[];
+  /** The wider snapshot "ask your data" reads; without it only sales questions can be answered. */
+  biData?: BiData;
+  /** What the signed-in person may see; anything not stated is closed. */
+  biAccess?: Partial<BiAccess>;
+  onOpenInvoice?: (invoiceId: string) => void;
   formatMoney: (rial: number) => string;
   onOpenTarget: (pillar: HomePriorityItem['target']['pillar'], subTarget?: string) => void;
   onOpenAllAttention: () => void;
@@ -54,6 +60,9 @@ export function CalmHome({
   activities,
   invoices,
   partyBalances,
+  biData: widerBiData,
+  biAccess,
+  onOpenInvoice,
   formatMoney,
   onOpenTarget,
   onOpenAllAttention,
@@ -77,7 +86,7 @@ export function CalmHome({
   const line = useMemo(() => sparklinePath(series, SPARK_W, SPARK_H), [series]);
   const trend = useMemo(() => trendPct(series), [series]);
 
-  const biData = useMemo(() => ({ invoices, partyBalances, asOfIso }), [invoices, partyBalances, asOfIso]);
+  const biData = useMemo(() => widerBiData ?? { invoices, partyBalances, asOfIso }, [widerBiData, invoices, partyBalances, asOfIso]);
   const insight = insights[0];
   const recent = activities.slice(0, 3);
 
@@ -230,7 +239,7 @@ export function CalmHome({
         )}
       </section>
 
-      <AskYourData data={biData} isEn={isEn} formatMoney={formatMoney} />
+      <AskYourData data={biData} access={biAccess} isEn={isEn} formatMoney={formatMoney} onOpenInvoice={onOpenInvoice} />
     </section>
   );
 }
