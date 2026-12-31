@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import type { NextFunction, Request, Response } from 'express';
 import type { UserRole, UserSessionRecord } from '../src/engine/types.ts';
+import { getRequestContext } from './services/requestContext.ts';
 
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
 let persistedFallbackSecret: string | null = null;
@@ -367,6 +368,8 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     }
   }
   req.session = payload;
+  const requestContext = getRequestContext();
+  if (requestContext) requestContext.userId = payload.userId;
   next();
 }
 

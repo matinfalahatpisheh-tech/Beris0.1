@@ -422,6 +422,7 @@ describe('Security guards and idempotent database migrations', () => {
       '043_drop_personal_ai_keys',
       '044_stock_by_product_indexes',
       '045_business_structure',
+      '048_idempotency_owner',
     ]);
 
     const second = runMigrations(db);

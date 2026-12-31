@@ -6,6 +6,10 @@ export interface RequestContextStore {
   requestId: string;
   ipAddress: string;
   actorType: 'human' | 'ai' | 'system';
+  /** Set by requireAuth once the session is verified. */
+  userId?: string;
+  /** The parsed body, so a repeated Idempotency-Key can be told from a different request. */
+  requestBody?: unknown;
 }
 
 const contextStorage = new AsyncLocalStorage<RequestContextStore>();
@@ -26,5 +30,5 @@ export function attachRequestContext(req: Request, res: Response, next: NextFunc
   const actorType: 'human' | 'ai' | 'system' = req.path.startsWith('/api/ai/') ? 'ai' : 'human';
 
   res.setHeader('X-Request-Id', requestId);
-  runWithRequestContext({ requestId, ipAddress, actorType }, () => next());
+  runWithRequestContext({ requestId, ipAddress, actorType, requestBody: req.body }, () => next());
 }
