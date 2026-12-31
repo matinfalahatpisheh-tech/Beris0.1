@@ -47,7 +47,13 @@ import { assertKeepsStock, SELL_BY_INVOICE_FA } from './catalogKindService.ts';
 import { consumeLayersTx } from './inventoryAdjustmentService.ts';
 import { cancelLinkedChequesTx, insertPaymentChequeTx, requireChequeDetails } from './checkLedgerService.ts';
 import { assertMatchesOwnReceipt, assertNoReceiptConflict } from './receiptLinkService.ts';
-import { assertReturnSource, hasConfirmedReturns, resolveReturnSource } from './returnLinkService.ts';
+import {
+  assertNoReturnConflict,
+  assertReturnSource,
+  creditOfWarehouseReturn,
+  hasConfirmedReturns,
+  resolveReturnSource,
+} from './returnLinkService.ts';
 import { runInTransaction } from './transaction.ts';
 import { docKindLabelFa } from '../../src/engine/auditText.ts';
 
@@ -782,11 +788,16 @@ function applyConfirmedInventoryEffects(
   biz: Business,
   inv: InvoiceRecord,
   nowIso: string,
-  options: { withoutOriginalInvoice?: boolean } = {}
+  options: { withoutOriginalInvoice?: boolean; separateFromReturns?: boolean } = {}
 ): InvoiceRecord {
   const valuationMethod: InventoryValuationMethod = biz.settings.inventoryValuationMethod ?? 'weighted_avg';
   const defaultWh = getDefaultWarehouseId(db, actor.businessId);
   const targetWhId = inv.warehouseId ?? defaultWh;
+
+  if (inv.type === 'sale_return' && inv.inventoryReturnManaged) {
+    return { ...inv, ...creditOfWarehouseReturn(db, inv) };
+  }
+  assertNoReturnConflict(db, actor.businessId, inv, options.separateFromReturns);
 
   if (inv.type === 'sale' && inv.salesOrderId) {
     return {
@@ -1276,6 +1287,10 @@ export interface CreateInvoiceTxParams {
   originalInvoiceId?: string;
   /** Sale return: a person confirmed that no invoice of these goods exists here. */
   withoutOriginalInvoice?: boolean;
+  /** Sale return: the credit of an existing warehouse return; stock stays with that return. */
+  customerReturnId?: string;
+  /** Sale return: a person confirmed that these goods are not the ones a warehouse return already took back. */
+  separateFromReturns?: boolean;
 }
 
 export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams): { invoice: InvoiceRecord } {
@@ -1421,6 +1436,9 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
       salesOrderId: params.salesOrderId,
       ...(originalInvoiceId ? { originalInvoiceId } : {}),
       ...(params.goodsReceiptId ? { goodsReceiptId: params.goodsReceiptId, inventoryReceiptManaged: true } : {}),
+      ...(type === 'sale_return' && params.customerReturnId
+        ? { customerReturnId: params.customerReturnId, inventoryReturnManaged: true }
+        : {}),
       cheque: computed.paidCheckRial > 0 && params.cheque ? requireChequeDetails(params.cheque) : undefined,
       moadianStatus: biz.settings.enableMoadianPrep
         ? validateMoadianReadiness(
@@ -1551,7 +1569,14 @@ function buildPurchaseMatchFingerprint(invoice: Pick<InvoiceRecord, 'lines'>): s
 
 export function confirmDraftInvoiceTx(
   db: DatabaseSync,
-  params: { actor: LifecycleActor; invoiceId: string; separateFromReceipts?: boolean; originalInvoiceId?: string; withoutOriginalInvoice?: boolean }
+  params: {
+    actor: LifecycleActor;
+    invoiceId: string;
+    separateFromReceipts?: boolean;
+    originalInvoiceId?: string;
+    withoutOriginalInvoice?: boolean;
+    separateFromReturns?: boolean;
+  }
 ): { invoice: InvoiceRecord } {
   return runInTransaction(db, () => {
     const { actor, invoiceId } = params;
@@ -1909,7 +1934,7 @@ export function reverseConfirmedInvoiceTx(
     if (inv.salesOrderId) {
       throw new HttpServiceError(
         409,
-        'این فاکتور به سفارش تحویل‌شده متصل است. برای اصلاح فروش، ابتدا مرجوعی واقعی کالا را در فرآیند قرنطینه و کنترل کیفیت ثبت کنید.'
+        'این فاکتور به سفارش تحویل‌شده متصل است و برگردان ندارد. برای اصلاح فروش، مرجوعی واقعی کالا را در قرنطینه و کنترل کیفیت ثبت کنید و سپس از همان مرجوعی فاکتور برگشت بسازید تا حساب مشتری بستانکار شود.'
       );
     }
 
@@ -2116,6 +2141,8 @@ export function reverseConfirmedInvoiceTx(
       });
     } else if (inv.type === 'purchase' && inv.inventoryReceiptManaged) {
       // GRNs own the physical stock; reversing this bill reverses only its journal.
+    } else if (inv.type === 'sale_return' && inv.inventoryReturnManaged) {
+      // The warehouse return owns the goods; reversing its credit reverses only the journal.
     } else if (inv.type === 'purchase' || inv.type === 'sale_return') {
       // Remove the layers added by this purchase or sale_return. Reversal is allowed only while
       // those goods are still fully on hand; otherwise stock, layers and ledger would diverge.

@@ -384,6 +384,10 @@ export interface InvoiceRecord extends ComputedInvoice {
   stockCostRial?: number;
   /** The goods receipt this purchase invoice was made from. */
   goodsReceiptId?: string;
+  /** The warehouse return this return invoice credits. */
+  customerReturnId?: string;
+  /** Credit of a warehouse return: quality control already put the goods back, the invoice moves none. */
+  inventoryReturnManaged?: boolean;
   /** What is still unpaid after settlements; the server sets it when a settlement was allocated to the invoice. */
   openBalanceRial?: number;
   status: InvoiceStatus;

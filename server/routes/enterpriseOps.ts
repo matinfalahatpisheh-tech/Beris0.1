@@ -29,6 +29,7 @@ import {
   runThreeWayMatchTx,
 } from '../services/procurementService.ts';
 import { createReceiptInvoiceDraftTx } from '../services/receiptLinkService.ts';
+import { createReturnCreditDraftTx } from '../services/returnLinkService.ts';
 import {
   createMixedSettlementTx,
   getSettlementOverview,
@@ -771,6 +772,31 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
       handleErr(res, err, 'خطا در ثبت مرجوعی قرنطینه.');
     }
   });
+
+  app.post(
+    '/api/enterprise/support/returns/:id/credit-draft',
+    requireAuth,
+    requirePermission('sales.return.create'),
+    (req: AuthenticatedRequest, res) => {
+      const s = req.session!;
+      const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
+      try {
+        const result = executeIdempotentMutation(db, {
+          businessId: s.businessId,
+          idempotencyKey: idemKey,
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 201,
+            body: createReturnCreditDraftTx(db, actorFrom(req), String(req.params.id)),
+          }),
+        });
+        res.status(result.statusCode).json(result.body);
+      } catch (err) {
+        handleErr(res, err, 'خطا در ساخت پیش‌نویس فاکتور برگشت از مرجوعی.');
+      }
+    }
+  );
 
   // ── B10: Unified Versioned Document Center ──
   app.get('/api/enterprise/documents', requireAuth, requirePermission('documents.internal.read'), (req: AuthenticatedRequest, res) => {

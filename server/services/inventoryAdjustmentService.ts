@@ -426,7 +426,11 @@ export function computeInventoryLedgerPosition(db: DatabaseSync, businessId: str
           `SELECT COALESCE(SUM(l.initial_qty * l.unit_cost_rial), 0) AS total
            FROM stock_valuation_layers l JOIN quality_inspections q ON q.id = l.source_id AND q.business_id = l.business_id
            WHERE l.business_id = ? AND l.source_type = 'sale_return' AND q.source_type = 'sale_return'
-             AND NOT EXISTS (SELECT 1 FROM delivery_orders d WHERE d.business_id = q.business_id AND d.customer_return_id = q.source_id)`
+             AND NOT EXISTS (SELECT 1 FROM delivery_orders d WHERE d.business_id = q.business_id AND d.customer_return_id = q.source_id)
+             AND NOT EXISTS (
+               SELECT 1 FROM invoices i
+               WHERE i.business_id = q.business_id AND i.type = 'sale_return' AND i.status = 'confirmed'
+                 AND json_valid(i.data_json) AND json_extract(i.data_json, '$.customerReturnId') = q.source_id)`
         )
         .get(businessId) as { total: number }
     ).total

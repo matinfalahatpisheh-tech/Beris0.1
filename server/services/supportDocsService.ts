@@ -6,6 +6,7 @@ import { insertAuditLogRow } from '../db.ts';
 import { assertActorHolds, resolveActorAuth, seesWholeBusiness } from './actorAuthorization.ts';
 import { assertKeepsStock, RETURN_BY_INVOICE_FA } from './catalogKindService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import { loadReturnCreditStates } from './returnLinkService.ts';
 import { runInTransaction } from './transaction.ts';
 
 function genId(prefix: string): string {
@@ -59,6 +60,7 @@ export function getSupportOverview(db: DatabaseSync, actor: LifecycleActor) {
     createdAtIso: String(t.created_at_iso),
   }));
 
+  const creditStates = loadReturnCreditStates(db, actor.businessId);
   const returns = (
     db
       .prepare(
@@ -81,6 +83,8 @@ export function getSupportOverview(db: DatabaseSync, actor: LifecycleActor) {
       []
     ),
     createdAtIso: String(r.created_at_iso),
+    creditState: creditStates.get(String(r.id))?.state ?? 'not_needed',
+    creditInvoiceNumber: creditStates.get(String(r.id))?.invoiceNumber ?? null,
   }));
 
   return { tickets, returns };

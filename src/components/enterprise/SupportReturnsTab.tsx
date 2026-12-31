@@ -32,6 +32,9 @@ export interface SupportOverview {
     totalReturnRial: number;
     lines: Array<{ productId: string; productName: string; qty: number; unitPriceRial: number }>;
     createdAtIso: string;
+    /** Where the return stands with the invoice that credits the customer. */
+    creditState?: 'not_needed' | 'waiting_qc' | 'open' | 'draft' | 'credited';
+    creditInvoiceNumber?: string | null;
   }>;
 }
 
@@ -118,6 +121,39 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
     } catch (err) {
       onError(err instanceof Error ? err.message : t('خطا در ثبت مرجوعی.', 'Return registration failed.'));
     }
+  };
+
+  const handleCreditDraft = async (ret: SupportOverview['returns'][number]) => {
+    try {
+      await run(`credit:${ret.id}`, async (idempotencyKey) => {
+        await mutateApiJson({
+          url: `/api/enterprise/support/returns/${ret.id}/credit-draft`,
+          method: 'POST',
+          token: authToken,
+          idempotencyKey,
+          body: {},
+        });
+        await onSuccess(
+          t(
+            `پیش‌نویس فاکتور برگشت ${ret.number} ساخته شد؛ با تأیید آن حساب مشتری بستانکار می‌شود و موجودی دوباره بالا نمی‌رود ✓`,
+            `Draft return invoice for ${ret.number} created; confirming it credits the customer without adding stock again ✓`
+          )
+        );
+      });
+    } catch (err) {
+      onError(err instanceof Error ? err.message : t('خطا در ساخت فاکتور برگشت.', 'Could not create the return invoice.'));
+    }
+  };
+
+  const creditNote = (ret: SupportOverview['returns'][number]): string | null => {
+    if (ret.creditState === 'waiting_qc') return t('فاکتور برگشت: منتظر کنترل کیفیت', 'Return invoice: waiting for QC');
+    if (ret.creditState === 'draft') {
+      return t(`فاکتور برگشت: پیش‌نویس ${ret.creditInvoiceNumber ?? ''} منتظر تأیید`, `Return invoice: draft ${ret.creditInvoiceNumber ?? ''} awaits confirmation`);
+    }
+    if (ret.creditState === 'credited') {
+      return t(`حساب مشتری با فاکتور ${ret.creditInvoiceNumber ?? ''} بستانکار شد`, `Customer credited by invoice ${ret.creditInvoiceNumber ?? ''}`);
+    }
+    return null;
   };
 
   return (
@@ -294,11 +330,24 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
           ) : (
             <div className="divide-y divide-[var(--border-hairline)] text-xs">
               {data?.returns.map((ret) => (
-                <div key={ret.id} className="py-2">
-                  <span className="font-bold">{ret.number}</span> · {ret.partyName} · {formatToman(ret.totalReturnRial)}
-                  <div className="text-[12px] text-[var(--text-secondary)]">
-                    {ret.status} · {ret.reason} — {t('برای آزادسازی به تب تدارکات/QC بروید', 'Release from Procurement/QC tab')}
+                <div key={ret.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="font-bold">{ret.number}</span> · {ret.partyName} · {formatToman(ret.totalReturnRial)}
+                    <div className="text-[12px] text-[var(--text-secondary)]">
+                      {ret.status} · {ret.reason} — {t('برای آزادسازی به تب تدارکات/QC بروید', 'Release from Procurement/QC tab')}
+                    </div>
+                    {creditNote(ret) && <div className="text-[12px] text-[var(--text-secondary)] tabular-nums">{creditNote(ret)}</div>}
                   </div>
+                  {ret.creditState === 'open' && (
+                    <button
+                      type="button"
+                      disabled={isBusy(`credit:${ret.id}`)}
+                      onClick={() => void handleCreditDraft(ret)}
+                      className="min-h-[30px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {t('ساخت فاکتور برگشت', 'Create return invoice')}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

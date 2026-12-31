@@ -643,6 +643,9 @@ export function QuickActionModal({
 
   const [error, setError] = useState<string | null>(null);
   const [receiptConflict, setReceiptConflict] = useState(false);
+  const [returnConflict, setReturnConflict] = useState(false);
+  // "It is another return" has to survive the next question (which sale it was), or the two would ask in turns for ever.
+  const [returnsSeparate, setReturnsSeparate] = useState(false);
   const [returnCandidates, setReturnCandidates] = useState<Array<{ id: string; number: string; issueDateIso: string }>>([]);
   const [busy, setBusy] = useState(false);
 
@@ -655,6 +658,8 @@ export function QuickActionModal({
     if (!modalType) return;
     setError(null);
     setReceiptConflict(false);
+    setReturnConflict(false);
+    setReturnsSeparate(false);
     setReturnCandidates([]);
     setBusy(false);
     setDueDays(30);
@@ -790,9 +795,14 @@ export function QuickActionModal({
     (modalType === 'purchase' || modalType === 'sale_return') &&
     Boolean(products.find((p) => p.id === l.productId)?.trackBatches);
 
-  const submitInvoice = async (answer: { separateFromReceipts?: true; originalInvoiceId?: string; withoutOriginalInvoice?: true } = {}) => {
+  const submitInvoice = async (
+    answer: { separateFromReceipts?: true; separateFromReturns?: true; originalInvoiceId?: string; withoutOriginalInvoice?: true } = {}
+  ) => {
+    const keepReturnsSeparate = answer.separateFromReturns === true || (returnsSeparate && Object.keys(answer).length > 0);
+    setReturnsSeparate(keepReturnsSeparate);
     setError(null);
     setReceiptConflict(false);
+    setReturnConflict(false);
     setReturnCandidates([]);
     const sayad = validateSayadId(sayadId);
     if (paymentMode === 'check' && (!sayad.valid || !serialNumber.trim() || !bankName.trim())) {
@@ -838,11 +848,13 @@ export function QuickActionModal({
           : {}),
         confirmNow: canPostInvoice,
         ...answer,
+        ...(keepReturnsSeparate ? { separateFromReturns: true } : {}),
       });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطا');
       setReceiptConflict(err instanceof ConflictHttpError && Array.isArray(err.payload?.uninvoicedReceipts));
+      setReturnConflict(err instanceof ConflictHttpError && Array.isArray(err.payload?.uncreditedCustomerReturns));
       const candidates = err instanceof ConflictHttpError ? err.payload?.originalInvoiceCandidates : undefined;
       setReturnCandidates(Array.isArray(candidates) ? candidates : []);
     } finally {
@@ -1207,6 +1219,16 @@ export function QuickActionModal({
                       className="flex-1 min-h-[44px] rounded-full border border-[var(--border-hairline)] text-sm font-semibold cursor-pointer disabled:opacity-60"
                     >
                       خرید جداگانه است؛ ثبت شود
+                    </button>
+                  )}
+                  {returnConflict && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void submitInvoice({ separateFromReturns: true })}
+                      className="flex-1 min-h-[44px] rounded-full border border-[var(--border-hairline)] text-sm font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      برگشت جداگانه است؛ ثبت شود
                     </button>
                   )}
                 </div>
