@@ -71,6 +71,25 @@ describe('BerisActivityCapsule', () => {
     expect(capsule.textContent).toContain('در حال پردازش سند');
   });
 
+
+  it('redacts unclassified activity details by default', async () => {
+    addSlots();
+    render(<BerisActivityCapsule
+      businessId="business-1"
+      userId="buyer-1"
+      capsuleEvent={event({ privacy: undefined, title: 'نام مشتری و مبلغ محرمانه' })}
+    />);
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(capsule.textContent).not.toContain('نام مشتری و مبلغ محرمانه');
+    expect(capsule.textContent).toContain('در حال پردازش سند');
+  });
+
+  it('does not create a live activity for an idle offline state with no queued operation', async () => {
+    addSlots();
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" isOffline />);
+    await act(async () => Promise.resolve());
+    expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
+  });
   it('does not show an event addressed to a different user or workspace', async () => {
     addSlots();
     render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" workspaceId="purchases" capsuleEvent={event({
