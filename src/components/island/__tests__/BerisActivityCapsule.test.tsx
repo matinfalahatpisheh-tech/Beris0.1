@@ -36,8 +36,6 @@ describe('BerisActivityCapsule', () => {
     document.getElementById(ISLAND_MOBILE_CAPSULE_SLOT_ID)?.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    vi.useRealTimers();
-    vi.useRealTimers();
     window.localStorage.clear();
     window.localStorage.clear();
   });
@@ -57,7 +55,9 @@ describe('BerisActivityCapsule', () => {
 
   it('exposes compact and expanded presentations with an independent disclosure control', async () => {
     addSlots();
-    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event()} />);
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event({
+      target: { pillar: 'business_space', subTarget: 'purchases', recordId: 'draft-42' },
+    })} />);
     const capsule = await screen.findByTestId('beris-activity-capsule');
     expect(capsule.getAttribute('data-presentation')).toBe('compact');
     fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات فعالیت' }));
@@ -164,7 +164,6 @@ describe('BerisActivityCapsule', () => {
     expect(screen.getByText('۰۱:۳۰')).toBeTruthy();
     const stored = JSON.parse(window.localStorage.getItem('beris.personal-timer.business-1.buyer-1') ?? 'null');
     expect(stored).toMatchObject({ durationSeconds: 90, startedAtIso: '2026-12-31T12:00:00.000Z' });
-    vi.useRealTimers();
   });
 
   it('pauses, resumes and ends the user timer through the expanded capsule', async () => {
@@ -184,7 +183,6 @@ describe('BerisActivityCapsule', () => {
     fireEvent.click(screen.getByRole('button', { name: 'پایان زمان‌سنج' }));
     expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
     expect(window.localStorage.getItem('beris.personal-timer.business-1.buyer-1')).toBeNull();
-    vi.useRealTimers();
   });
 
   it('keeps personal timers isolated by business and user', async () => {
@@ -225,6 +223,25 @@ describe('BerisActivityCapsule', () => {
     stored = JSON.parse(window.localStorage.getItem('beris.activity-prefs.business-1.buyer-1') ?? '{}');
     expect(stored.hiddenKinds).toEqual([]);
     expect(stored.pinnedEventIds).toEqual([]);
+  });
+
+  it('does not copy a timer or display preferences when the active business/user changes', async () => {
+    addSlots();
+    const view = render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" />);
+    await act(async () => Promise.resolve());
+
+    act(() => window.dispatchEvent(new CustomEvent('beris-personal-timer:start', { detail: { durationSeconds: 600 } })));
+    expect(screen.getByTestId('beris-activity-capsule')).toBeTruthy();
+    expect(window.localStorage.getItem('beris.personal-timer.business-1.buyer-1')).not.toBeNull();
+
+    view.rerender(<BerisActivityCapsule businessId="business-2" userId="accountant-1" />);
+    await act(async () => Promise.resolve());
+    expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
+    expect(window.localStorage.getItem('beris.personal-timer.business-2.accountant-1')).toBeNull();
+
+    view.rerender(<BerisActivityCapsule businessId="business-1" userId="buyer-1" />);
+    expect(screen.getByTestId('beris-activity-capsule')).toBeTruthy();
+    expect(window.localStorage.getItem('beris.personal-timer.business-1.buyer-1')).not.toBeNull();
   });
   it('uses the mobile slot on a narrow viewport', async () => {
     addSlots();

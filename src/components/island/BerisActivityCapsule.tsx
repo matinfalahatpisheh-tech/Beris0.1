@@ -180,15 +180,33 @@ export function BerisActivityCapsule({
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const portalTarget = useCapsulePortalTarget();
   const preferencesKey = useMemo(() => capsulePreferencesKey(businessId, userId), [businessId, userId]);
-  const [preferences, setPreferences] = useState<CapsulePresetPreferences>(() => readCapsulePreferences(capsulePreferencesKey(businessId, userId)));
+  const [preferencesEntry, setPreferencesEntry] = useState<{ key: string; value: CapsulePresetPreferences }>(() => ({
+    key: preferencesKey,
+    value: readCapsulePreferences(preferencesKey),
+  }));
+  const preferences = preferencesEntry.key === preferencesKey
+    ? preferencesEntry.value
+    : readCapsulePreferences(preferencesKey);
+  const setPreferences = (next: CapsulePresetPreferences | ((current: CapsulePresetPreferences) => CapsulePresetPreferences)) => {
+    setPreferencesEntry((current) => {
+      const base = current.key === preferencesKey ? current.value : readCapsulePreferences(preferencesKey);
+      return {
+        key: preferencesKey,
+        value: typeof next === 'function' ? next(base) : next,
+      };
+    });
+  };
 
   useEffect(() => {
-    setPreferences(readCapsulePreferences(preferencesKey));
-  }, [preferencesKey]);
+    if (preferencesEntry.key !== preferencesKey) {
+      setPreferencesEntry({ key: preferencesKey, value: readCapsulePreferences(preferencesKey) });
+    }
+  }, [preferencesKey, preferencesEntry.key]);
 
   useEffect(() => {
-    try { window.localStorage.setItem(preferencesKey, JSON.stringify(preferences)); } catch { /* private storage */ }
-  }, [preferencesKey, preferences]);
+    if (preferencesEntry.key !== preferencesKey) return;
+    try { window.localStorage.setItem(preferencesKey, JSON.stringify(preferencesEntry.value)); } catch { /* private storage */ }
+  }, [preferencesKey, preferencesEntry]);
 
   useEffect(() => {
     const open = () => {
@@ -199,12 +217,27 @@ export function BerisActivityCapsule({
     return () => window.removeEventListener(BERIS_CAPSULE_PREFERENCES_EVENT, open);
   }, []);
   const storageKey = useMemo(() => timerStorageKey(businessId, userId), [businessId, userId]);
-  const [timer, setTimer] = useState<CapsuleTimerState | null>(() => readTimer(timerStorageKey(businessId, userId)));
+  const [timerEntry, setTimerEntry] = useState<{ key: string; value: CapsuleTimerState | null }>(() => ({
+    key: storageKey,
+    value: readTimer(storageKey),
+  }));
+  const timer = timerEntry.key === storageKey ? timerEntry.value : readTimer(storageKey);
+  const setTimer = (next: CapsuleTimerState | null | ((current: CapsuleTimerState | null) => CapsuleTimerState | null)) => {
+    setTimerEntry((current) => {
+      const base = current.key === storageKey ? current.value : readTimer(storageKey);
+      return {
+        key: storageKey,
+        value: typeof next === 'function' ? next(base) : next,
+      };
+    });
+  };
   const [clockNow, setClockNow] = useState(() => Date.now());
 
   useEffect(() => {
-    setTimer(readTimer(storageKey));
-  }, [storageKey]);
+    if (timerEntry.key !== storageKey) {
+      setTimerEntry({ key: storageKey, value: readTimer(storageKey) });
+    }
+  }, [storageKey, timerEntry.key]);
 
   useEffect(() => {
     const startTimer = (rawEvent: Event) => {
@@ -225,12 +258,13 @@ export function BerisActivityCapsule({
   }, []);
 
   useEffect(() => {
-    if (!timer) {
+    if (timerEntry.key !== storageKey) return;
+    if (!timerEntry.value) {
       try { window.localStorage.removeItem(storageKey); } catch { /* private browsing can block storage */ }
       return;
     }
-    try { window.localStorage.setItem(storageKey, JSON.stringify(timer)); } catch { /* private browsing can block storage */ }
-  }, [timer, storageKey]);
+    try { window.localStorage.setItem(storageKey, JSON.stringify(timerEntry.value)); } catch { /* private browsing can block storage */ }
+  }, [storageKey, timerEntry]);
 
   useEffect(() => {
     if (!timer || timer.pausedAtIso) return;
