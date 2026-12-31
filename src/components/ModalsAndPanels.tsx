@@ -73,22 +73,23 @@ export function DetailPanel({
     <AnimatePresence>
       {item && (
         <>
-          {/* Mobile backdrop */}
+          {/* Backdrop: the panel floats over the page at every width, and a click outside closes it. */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0, transition: exitFast }}
             onClick={onClose}
-            className="scrim-blur fixed inset-0 bg-black/35 backdrop-blur-xs z-40 xl:hidden"
+            className="scrim-blur fixed inset-0 bg-black/35 backdrop-blur-xs z-40"
           />
 
-          {/* Collapsible left-edge panel */}
+          {/* Left-edge panel. It is drawn after the whole page, so it must stay fixed: in the page's flow it
+              would land below the last screenful and opening a document would look like nothing happened. */}
           <motion.aside
             initial={{ ...surface.initial, x: edgeX }}
             animate={{ ...surface.animate, x: 0 }}
             exit={{ ...surface.exit, x: edgeX }}
             aria-label="جزئیات انتخاب‌شده"
-            className="mac-glass-window fixed top-0 left-0 bottom-0 w-full max-w-[360px] z-50 xl:static xl:w-[340px] xl:shrink-0 frosted-surface border-r border-[var(--border-hairline)] p-5 overflow-y-auto xl:shadow-none"
+            className="mac-glass-window fixed top-0 left-0 bottom-0 w-full max-w-[360px] z-50 frosted-surface border-r border-[var(--border-hairline)] p-5 overflow-y-auto"
           >
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-[var(--border-hairline)]">
               <div className="font-semibold text-sm flex items-center gap-2">

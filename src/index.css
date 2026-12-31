@@ -794,6 +794,8 @@ body {
   backdrop-filter: blur(28px) saturate(175%);
   -webkit-backdrop-filter: blur(28px) saturate(175%);
 }
+/* A panel pinned to the window keeps its place: the rule above is outside any layer and would beat the utility. */
+.mac-glass-window.fixed { position: fixed; }
 .mac-glass-window::before {
   content: ''; position: absolute; inset: 0 18px auto; height: 1px; pointer-events: none;
   background: linear-gradient(90deg, transparent, color-mix(in srgb, white 72%, transparent), transparent);
