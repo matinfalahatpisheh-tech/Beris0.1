@@ -699,6 +699,11 @@ button.island-row:hover:not(:disabled) { background: var(--island-fill); }
 .island-anchor-top .island-input { height: 34px; font-size: 13px; min-width: 96px; }
 .island-anchor-top .island-context-action { height: 30px; }
 .island-anchor-top .island-context-kbd { display: none; }
+/* In the header the capsule is only as wide as its slot. When the figure and the action do not both fit,
+   the figure's label shortens; the action button is never cut off at the capsule's edge. */
+.island-anchor-top .island-context { flex: 0 1 auto; min-width: 0; }
+.island-anchor-top .island-context-fact { flex: 0 1 auto; overflow: hidden; }
+.island-anchor-top .island-context-action { flex: none; }
 .island-status-dot {
   flex: none;
   width: 8px;
