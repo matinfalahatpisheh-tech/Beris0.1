@@ -53,16 +53,28 @@ describe('BerisActivityCapsule', () => {
   });
 
 
-  it('exposes compact and expanded presentations with an independent disclosure control', async () => {
+  it('keeps direct navigation on the compact activity and reveals details separately', async () => {
     addSlots();
-    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event({
-      target: { pillar: 'business_space', subTarget: 'purchases', recordId: 'draft-42' },
-    })} />);
+    const onOpenTarget = vi.fn();
+    render(<BerisActivityCapsule
+      businessId="business-1"
+      userId="buyer-1"
+      onOpenTarget={onOpenTarget}
+      capsuleEvent={event({
+        target: { pillar: 'business_space', subTarget: 'purchases', recordId: 'draft-42' },
+      })}
+    />);
     const capsule = await screen.findByTestId('beris-activity-capsule');
     expect(capsule.getAttribute('data-presentation')).toBe('compact');
+    const mainAction = screen.getByRole('button', { name: /رفتن به فاکتور خرید تأمین‌کننده/ });
+    expect(mainAction).toBeTruthy();
+    fireEvent.click(mainAction);
+    expect(onOpenTarget).toHaveBeenCalledWith({ pillar: 'business_space', subTarget: 'purchases', recordId: 'draft-42' });
+
     fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات فعالیت' }));
     expect(capsule.getAttribute('data-presentation')).toBe('expanded');
-    expect(screen.getByRole('button', { name: /رفتن به فاکتور خرید تأمین‌کننده/ })).toBeTruthy();
+    expect(screen.getByText('سه قلم برای بازبینی استخراج شد')).toBeTruthy();
+    expect(screen.getByText('پیشرفت ۴۰٪')).toBeTruthy();
   });
   it('redacts private event titles and details', async () => {
     addSlots();
