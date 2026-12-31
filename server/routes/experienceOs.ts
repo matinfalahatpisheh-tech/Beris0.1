@@ -9,7 +9,7 @@ import {
   performDailyClosingActionTx,
   updateOnboardingProgressTx,
 } from '../services/experienceOsService.ts';
-import { getBusinessStructure, saveBusinessStructureTx } from '../services/businessStructureService.ts';
+import { readBusinessStructure, saveBusinessStructureTx } from '../services/businessStructureService.ts';
 import { HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import { executeIdempotentMutation } from '../services/transaction.ts';
 
@@ -98,8 +98,9 @@ export function registerExperienceOsRoutes(app: Express): void {
 
   // First-run setup: offices, warehouses, people and the links between them.
   app.get('/api/setup/structure', requireAuth, (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
     try {
-      res.json(getBusinessStructure(db, req.session!.businessId));
+      res.json(readBusinessStructure(db, { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role }));
     } catch (err) {
       handleErr(res, err, 'خطا در دریافت ساختار کسب‌وکار.');
     }

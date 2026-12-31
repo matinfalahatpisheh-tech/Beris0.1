@@ -84,12 +84,23 @@ export function getBusinessStructure(db: DatabaseSync, businessId: string): Busi
   return { offices, warehouses, people };
 }
 
+function assertOwner(db: DatabaseSync, actor: LifecycleActor, messageFa: string): void {
+  const auth = resolveActorAuth(db, actor);
+  if (!auth.active || !auth.isOwnerOrAdmin) throw new HttpServiceError(403, messageFa);
+}
+
+/**
+ * The whole structure, for the owner. It names every warehouse and every member of staff, which other
+ * roles only see in part (their own warehouses) or not at all (the staff list), so it is not theirs to read.
+ */
+export function readBusinessStructure(db: DatabaseSync, actor: LifecycleActor): BusinessStructure {
+  assertOwner(db, actor, 'دیدن ساختار کسب‌وکار فقط با مالک است.');
+  return getBusinessStructure(db, actor.businessId);
+}
+
 /** Adds what the setup form holds, all of it or none of it. Existing offices, warehouses and staff stay. */
 export function saveBusinessStructureTx(db: DatabaseSync, actor: LifecycleActor, input: BusinessStructureInput): BusinessStructure {
-  const auth = resolveActorAuth(db, actor);
-  if (!auth.active || !auth.isOwnerOrAdmin) {
-    throw new HttpServiceError(403, 'ثبت ساختار کسب‌وکار فقط با مالک است.');
-  }
+  assertOwner(db, actor, 'ثبت ساختار کسب‌وکار فقط با مالک است.');
   const offices = named(input?.offices, 'دفتر یا شعبه', LIMITS.offices);
   const warehouses = named(input?.warehouses, 'انبار', LIMITS.warehouses);
   const people = named(input?.people, 'کارمند', LIMITS.people);
