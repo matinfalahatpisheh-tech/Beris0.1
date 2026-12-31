@@ -15,6 +15,7 @@ import {
   AlertCircle,
   ArrowUp,
   Bell,
+  CalendarDays,
   Check,
   ChevronDown,
   Clock,
@@ -31,6 +32,7 @@ import {
   Search,
   Sparkles,
   Square,
+  Timer,
   WifiOff,
   X,
   type LucideIcon,
@@ -69,6 +71,7 @@ import type { IslandPageContext } from './pageContext.ts';
 import type { CommandIntent, GlobalSearchResultItem } from './searchTypes.ts';
 import { SEARCH_DEBOUNCE_MS, clearRecentSearches, loadRecentSearches, saveRecentSearch, useScopedSearch } from './useScopedSearch.ts';
 import { useSheetDrag } from './useSheetDrag.ts';
+import { requestPersonalTimer } from './slotIds.ts';
 import './island.css';
 
 const IslandAttention = lazy(() => import('./IslandAttention.tsx'));
@@ -613,6 +616,34 @@ export function BerisDock(props: BerisIslandProps) {
         onSelect: () => {
           close();
           propsRef.current.onTriggerUploadFile?.();
+        },
+      });
+    }
+    rows.push({
+      id: 'personal_timer',
+      group: 'actions',
+      title: tr('زمان‌سنج شخصی', 'Personal timer'),
+      subtitle: tr('شروع زمان‌سنج ۲۵ دقیقه‌ای؛ زمان با ساعت واقعی محاسبه می‌شود', 'Start a 25-minute timer based on persisted timestamps'),
+      icon: Timer,
+      onSelect: () => {
+        close();
+        requestPersonalTimer(25 * 60);
+      },
+    });
+    if (visiblePages.some((item) => item.pillar === 'work_center')) {
+      rows.push({
+        id: 'personal_calendar',
+        group: 'actions',
+        title: tr('تقویم و برنامه شخصی', 'Personal calendar and schedule'),
+        subtitle: tr('وظایف و موعدهای متعلق به شما، بدون نمایش اطلاعات دیگران', 'Your assigned tasks and due dates, without other users’ private data'),
+        icon: CalendarDays,
+        onSelect: () => {
+          close();
+          const run = propsRef.current.onRunAiPrompt ?? propsRef.current.onAsk;
+          run(tr(
+            'برنامه شخصی من را بر اساس وظایف و موعدهای مجاز خودم، به ترتیب تاریخ و اولویت خلاصه کن. فقط اطلاعات موجود را گزارش کن؛ اگر ساعت یا رویدادی در داده‌ها نیست، آن را حدس نزن.',
+            'Summarize my personal schedule using only tasks and due dates assigned to me and permitted in my workspace. Do not invent times or events missing from the data.'
+          ));
         },
       });
     }
