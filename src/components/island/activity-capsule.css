@@ -16,7 +16,7 @@
   50% { filter: drop-shadow(0 0 7px rgba(128,168,255,.58)); transform: scale(1.055); }
 }
 .beris-activity-capsule[data-activity-kind="command"] .beris-activity-capsule-icon {
-  animation: beris-live-ai-pulse 2.35s ease-in-out infinite;
+  animation: beris-live-ai-pulse 1.8s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .beris-activity-capsule[data-activity-kind="command"] .beris-activity-capsule-icon { animation: none; }

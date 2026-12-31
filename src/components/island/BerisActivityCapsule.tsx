@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { createPortal } from 'react-dom';
+import { toPersianDigits } from '../../engine/persian.ts';
 import { AlertCircle, Check, CheckCircle2, ChevronDown, Clock, FileText, Package, RefreshCw, Sparkles, Timer, Users, X } from 'lucide-react';
 import type { CapsuleActivityStatus, CapsuleEvent, CapsuleEventKind } from '../os/capsuleTypes.ts';
 import { filterPermittedCapsuleActions } from '../os/capsuleTypes.ts';
@@ -394,7 +395,9 @@ export function BerisActivityCapsule({
     });
   };
   const resetActivityPreferences = () => setPreferences({ hiddenKinds: [], pinnedEventIds: [] });
-  const progressLabel = progress === null ? '' : String(Math.round(progress * 100));
+  const progressValue = progress === null ? '' : String(Math.round(progress * 100));
+  const progressLabel = !progressValue ? '' : isEn ? progressValue : toPersianDigits(progressValue);
+  const progressAriaLabel = progress === null ? '' : isEn ? progressLabel + '%' : progressLabel + '٪';
 
   const content = (
     <div className="beris-capsule-slot" dir={isEn ? 'ltr' : 'rtl'} data-has-activity={event || fallbackTitle ? 'true' : 'false'}>
@@ -431,7 +434,7 @@ export function BerisActivityCapsule({
               <span className="beris-activity-capsule-status">{status}</span>
             </span>
             {progress !== null && (
-              <span className="beris-activity-capsule-progress" aria-label={progressLabel + '%'}>
+              <span className="beris-activity-capsule-progress" aria-label={progressAriaLabel}>
                 <span style={{ transform: 'scaleX(' + progress + ')' }} />
               </span>
             )}
