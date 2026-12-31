@@ -19,6 +19,7 @@ function event(overrides: Partial<CapsuleEvent> = {}): CapsuleEvent {
 }
 
 const context = {
+  businessId: 'business-a',
   userId: 'buyer-1',
   workspaceId: 'purchases',
   officeIds: ['office-a'],
@@ -35,6 +36,14 @@ describe('capsule audience and activity selection', () => {
     expect(isCapsuleEventInAudience(event({ audience: { userIds: ['buyer-1'], workspaceIds: ['purchases'], officeIds: ['office-a'], warehouseIds: ['warehouse-a'] } }), context)).toBe(true);
   });
 
+  it('filters another business before selecting the primary activity', () => {
+    const result = selectCapsulePresentation([
+      event({ id: 'foreign', audience: { businessIds: ['business-b'] } }),
+      event({ id: 'current', audience: { businessIds: ['business-a'] } }),
+    ], { ...context, businessId: 'business-a' });
+    expect(result.visibleEvents.map((item) => item.id)).toEqual(['current']);
+  });
+
   it('selects by explicit pin, then priority, then most recently updated', () => {
     const low = event({ id: 'low', priority: 'background', updatedAtIso: '2026-01-01T00:00:00Z' });
     const urgent = event({ id: 'urgent', priority: 'attention', updatedAtIso: '2026-01-01T00:00:00Z' });
@@ -43,9 +52,10 @@ describe('capsule audience and activity selection', () => {
     expect(selectCapsulePresentation([low, recent, urgent], context, { pinnedEventIds: ['low'] }).primary?.id).toBe('low');
   });
 
-  it('hides dismissed events and user-disabled activity kinds', () => {
+  it('hides dismissed and completed events as well as user-disabled activity kinds', () => {
     const result = selectCapsulePresentation([
       event({ id: 'dismissed', status: 'dismissed' }),
+      event({ id: 'completed', status: 'completed' }),
       event({ id: 'timer', kind: 'reminder' }),
       event({ id: 'invoice', kind: 'document' }),
     ], context, { hiddenKinds: ['reminder'] });
