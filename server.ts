@@ -16,7 +16,7 @@ import {
 import { isService } from './src/engine/inventory.ts';
 import { todayIsoDate } from './src/engine/jalali.ts';
 import { formatToman } from './src/engine/money.ts';
-import { persianMatch, normalizePersianTight } from './src/engine/persian.ts';
+import { persianMatch, normalizePersianText, normalizePersianTight } from './src/engine/persian.ts';
 import { suggestPurchaseProductMatches } from './src/engine/purchaseMatching.ts';
 import { normalizeTradeSettings } from './src/engine/trades.ts';
 import { assertValuationMethodChange } from './server/services/valuationMethodService.ts';
@@ -657,7 +657,8 @@ app.post(
           }),
         }),
       });
-      res.status(result.statusCode).json(result.body);
+      // `replayed` tells the screen that this same request was already saved and no second document was made.
+      res.status(result.statusCode).json({ ...result.body, replayed: result.replayed });
     } catch (err) {
       if (err instanceof HttpServiceError) {
         res.status(err.statusCode).json({ error: err.message, ...(err.details ?? {}) });
@@ -1184,7 +1185,7 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
   }
 
   let scopedParties: Array<{ id: string; name: string; type: string }> = [];
-  let scopedProducts: Array<{ id: string; name: string; unit: string; unitPriceRial: number; stockQty?: number }> = [];
+  let scopedProducts: Array<{ id: string; name: string; unit: string; unitPriceRial: number; costPriceRial?: number; stockQty?: number }> = [];
   let businessSummary: {
     businessName: string;
     tradeSegment: string;
@@ -1213,6 +1214,8 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
       name: p.name,
       unit: p.unit,
       unitPriceRial: p.unitPriceRial,
+      // 0 for a role that may not see costs: a purchase asked by such a person gets a question, not a price.
+      costPriceRial: p.costPriceRial,
       stockQty: isService(p) ? undefined : p.stockQty,
     }));
 
@@ -1695,6 +1698,7 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
       dueDateIso: extracted.issueDateIso,
       lines: reviewedLines,
       extractedTotalRial: extracted.extractedPrintedTotalRial,
+      priceCurrency: extracted.priceCurrency,
       computedCheck,
       fields: extracted.fields,
       status: 'pending',
@@ -1774,10 +1778,11 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
       await localAiFor(db, s.businessId)
     );
 
-    const matchedParty =
-      parties.find((p) => persianMatch(p.name, extracted.partyName)) ??
-      parties.find((p) => p.type === 'customer') ??
-      parties[0];
+    // Only a name that fits exactly one party is offered. Anything else stays empty for the person to pick:
+    // a cheque is never put on somebody's account by a guess.
+    const readName = normalizePersianText(String(extracted.partyName ?? ''));
+    const nameMatches = readName.length >= 2 ? parties.filter((p) => persianMatch(p.name, readName)) : [];
+    const matchedParty = nameMatches.length === 1 ? nameMatches[0] : undefined;
 
     res.json({
       extracted: {

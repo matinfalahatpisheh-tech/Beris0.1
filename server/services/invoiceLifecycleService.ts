@@ -31,7 +31,7 @@ import type {
   StockValuationLayer,
   UserRole,
 } from '../../src/engine/types.ts';
-import { buildOcrDocumentDraft } from '../../src/engine/policies.ts';
+import { buildOcrDocumentDraft, ocrFieldsChangedByReviewer } from '../../src/engine/policies.ts';
 import { insertAuditLogRow } from '../db.ts';
 import {
   assertActorPermission,
@@ -2442,17 +2442,16 @@ export function resolveReviewItemTx(
     if (Array.isArray(verifiedFieldKeys)) {
       persistedVerified.push(...verifiedFieldKeys.map(String));
     }
-    if (editedPartyId) persistedVerified.push('partyName');
-    if (editedIssueDateIso) persistedVerified.push('issueDateIso');
-    if (Array.isArray(editedLines) && editedLines.length > 0) {
-      persistedVerified.push('lines', 'totalAmountRial');
-    }
+    // The screen sends the party, the date and the rows every time; only what differs from the photo is a review.
+    persistedVerified.push(
+      ...ocrFieldsChangedByReviewer(item, { partyId: editedPartyId, issueDateIso: editedIssueDateIso, lines: editedLines })
+    );
 
     const ocrDraft = buildOcrDocumentDraft(item, persistedVerified);
     if (ocrDraft.requiresManualLock) {
       throw new HttpServiceError(
         400,
-        'فیلدهای با اطمینان زیر ۸۵٪ باید پیش از تأیید نهایی بررسی یا ویرایش شوند.'
+        'بخشی از این سند با اطمینان کم خوانده شده است. پیش از ثبت، آن را اصلاح کنید یا تیک «تأیید دستی» همان بخش را بزنید.'
       );
     }
 

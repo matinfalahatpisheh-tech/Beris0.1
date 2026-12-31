@@ -569,6 +569,35 @@ export function buildOcrDocumentDraft(
   };
 }
 
+/**
+ * Which parts of a photographed document the reviewer really changed. A value sent back as it was read
+ * is not a review: a doubtful part counts only when it differs from what the photo gave.
+ * Rows count when every doubtful row (or, with none, any row) has a new quantity or price, or rows were added or removed.
+ */
+export function ocrFieldsChangedByReviewer(
+  item: OcrReviewItem,
+  edits: {
+    partyId?: string;
+    issueDateIso?: string;
+    lines?: Array<{ qty: number; unitPriceRial: number }>;
+  }
+): string[] {
+  const changed: string[] = [];
+  if (edits.partyId && edits.partyId !== (item.partyId ?? '')) changed.push('partyName');
+  if (edits.issueDateIso && edits.issueDateIso !== (item.issueDateIso ?? '')) changed.push('issueDateIso');
+  const lines = edits.lines;
+  if (Array.isArray(lines) && lines.length > 0) {
+    const numbersDiffer = (index: number) =>
+      lines[index]?.qty !== item.lines[index].qty || lines[index]?.unitPriceRial !== item.lines[index].unitPriceRial;
+    const doubtful = item.lines.map((line, index) => (line.confidence < 0.85 ? index : -1)).filter((index) => index >= 0);
+    const rowsChanged =
+      lines.length !== item.lines.length ||
+      (doubtful.length > 0 ? doubtful.every(numbersDiffer) : item.lines.some((_, index) => numbersDiffer(index)));
+    if (rowsChanged) changed.push('lines', 'totalAmountRial');
+  }
+  return changed;
+}
+
 export interface ComputePayrollRunInput {
   id: string;
   periodJalali: string;

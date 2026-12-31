@@ -571,6 +571,8 @@ export interface OcrReviewItem {
     productMatchCandidates?: PurchaseProductMatchCandidate[];
   }>;
   extractedTotalRial?: number; // raw printed total on paper for mismatch comparison ONLY
+  /** The money unit written on the paper; `unknown` means the amounts were not converted and must be checked. */
+  priceCurrency?: 'rial' | 'toman' | 'unknown';
   computedCheck?: ComputedInvoice;
   fields: ReviewField[];
   status: 'pending' | 'approved' | 'rejected';

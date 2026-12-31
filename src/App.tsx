@@ -74,6 +74,7 @@ import { buildI18nValue, I18nContext } from './i18n/index.tsx';
 import {
   type AssistantDraftPreview,
   type CheckPrefill,
+  type ExpensePrefill,
   CommandDraftSheet,
   DetailPanel,
   type DetailPanelItem,
@@ -347,6 +348,8 @@ export default function App() {
   const [fatigueConfirm, setFatigueConfirm] = useState<{
     messageFa: string;
     onProceed: () => Promise<void>;
+    /** Runs when the person goes back to look again, so the form that asked can stay open. */
+    onCancel?: () => void;
   } | null>(null);
 
   // Offline-first & Conflict State (scoped per active business + user)
@@ -385,6 +388,7 @@ export default function App() {
   const [quickModal, setQuickModal] = useState<QuickModalKind>(null);
   const [initialModalPartyId, setInitialModalPartyId] = useState<string | undefined>(undefined);
   const [checkPrefill, setCheckPrefill] = useState<CheckPrefill | null>(null);
+  const [expensePrefill, setExpensePrefill] = useState<ExpensePrefill | null>(null);
   const [importWizardOpen, setImportWizardOpen] = useState(false);
   const [historicalDocumentOpen, setHistoricalDocumentOpen] = useState(false);
   const [workbookIntelligenceOpen, setWorkbookIntelligenceOpen] = useState(false);
@@ -850,9 +854,11 @@ export default function App() {
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     body: unknown,
     offlineLabel: string,
-    expectedVersion?: number
+    expectedVersion?: number,
+    /** For a request that must stay one document however many times it is sent, such as a draft the assistant prepared. */
+    sameRequestKey?: string
   ) => {
-    const idempotencyKey = createIdempotencyKey();
+    const idempotencyKey = sameRequestKey || createIdempotencyKey();
     if (isOffline) {
       const nextQueue = enqueueOfflineMutation(
         {
@@ -884,7 +890,7 @@ export default function App() {
   };
 
   const draftSavingRef = useRef(false);
-  const runWithFatigueGuard = async (isHighRisk: boolean, onProceed: () => Promise<void>) => {
+  const runWithFatigueGuard = async (isHighRisk: boolean, onProceed: () => Promise<void>, onCancel?: () => void) => {
     const check = checkApprovalFatigue({
       recentTimestampsMs: recentRiskyApprovalsRef.current,
       isHighRisk,
@@ -897,6 +903,7 @@ export default function App() {
           setRecentRiskyApprovals(recentRiskyApprovalsRef.current);
           await onProceed();
         },
+        onCancel,
       });
       return;
     }
@@ -1030,18 +1037,13 @@ export default function App() {
       );
       setDraftSheetOpen(true);
     } else if (parsed.action === 'create_expense_draft' && parsed.expenseAmountRial) {
-      await apiMutate(
-        '/api/expenses',
-        'POST',
-        {
-          title: parsed.expenseTitle || rawText,
-          amountRial: parsed.expenseAmountRial,
-          paymentSource: parsed.paymentMode === 'bank' ? 'bank' : 'cash',
-          dateIso: todayIsoDate(),
-        },
-        'ثبت هزینه از دستور دستیار'
-      );
-      showToast(`هزینه «${parsed.expenseTitle}» ثبت شد ✓`);
+      // What was read from the command is only a suggestion: the person checks it in the form and posts it.
+      setExpensePrefill({
+        title: parsed.expenseTitle || rawText,
+        amountRial: parsed.expenseAmountRial,
+        paymentSource: parsed.paymentMode === 'bank' ? 'bank' : 'cash',
+      });
+      setQuickModal('expense');
     } else if (data.draftPreview) {
       setDraftPreview({
         ...data.draftPreview,
@@ -1195,8 +1197,19 @@ export default function App() {
         // Quotes, proformas and orders always remain drafts; final confirmation is invoice-only.
         confirmNow: draft.docKind === 'invoice' ? confirmNow : false,
       },
-      'ثبت سند از دستیار هوشمند'
+      'ثبت سند از دستیار هوشمند',
+      undefined,
+      draft.draftId ? `assistant-draft:${draft.draftId}` : undefined
     );
+    if (res?.replayed === true) {
+      showToast(
+        i18n.t(
+          'این پیش‌نویس قبلاً در بریس ذخیره شده است و دوباره ساخته نشد. آن را در فهرست فاکتورها باز کنید.',
+          'This draft was already saved in Beris and was not created again. Open it from the invoice list.'
+        )
+      );
+      return;
+    }
     showToast(
       confirmNow && draft.docKind === 'invoice'
         ? i18n.t('سند با موفقیت ثبت قطعی شد ✓', 'Invoice confirmed ✓')
@@ -3022,28 +3035,44 @@ export default function App() {
             products={workspace.products}
             initialPartyId={initialModalPartyId}
             prefillCheck={checkPrefill}
+            prefillExpense={expensePrefill}
             currentLiquidRial={currentLiquidRial}
             onClose={() => {
               setQuickModal(null);
               setCheckPrefill(null);
+              setExpensePrefill(null);
               setInitialModalPartyId(undefined);
             }}
             onRestartOnboarding={() => {
               navigateTo('home');
               setImportWizardOpen(true);
             }}
-            onSubmitInvoice={async (payload) => {
-              const res = await apiMutate('/api/invoices', 'POST', payload, 'ثبت فاکتور');
-              // Queued offline: the queue has already said so. Otherwise say what really happened.
-              if (!res) return;
-              const saved = res.invoice as { id?: string; status?: string } | undefined;
-              showToast(
-                saved?.status === 'draft'
-                  ? i18n.t('پیش‌نویس ذخیره شد و منتظر تأیید است ✓', 'Draft saved, waiting for approval ✓')
-                  : i18n.t('فاکتور ثبت قطعی شد ✓', 'Invoice posted ✓'),
-                saved?.id
-              );
-            }}
+            onSubmitInvoice={(payload, info) =>
+              // Posting from this form counts toward the same pause as confirming drafts. The form waits for the
+              // answer: `false` means the person went back to look again and nothing was saved.
+              new Promise<void | false>((resolve, reject) => {
+                const save = async () => {
+                  try {
+                    const res = await apiMutate('/api/invoices', 'POST', payload, 'ثبت فاکتور');
+                    // Queued offline: the queue has already said so. Otherwise say what really happened.
+                    if (res) {
+                      const saved = res.invoice as { id?: string; status?: string } | undefined;
+                      showToast(
+                        saved?.status === 'draft'
+                          ? i18n.t('پیش‌نویس ذخیره شد و منتظر تأیید است ✓', 'Draft saved, waiting for approval ✓')
+                          : i18n.t('فاکتور ثبت قطعی شد ✓', 'Invoice posted ✓'),
+                        saved?.id
+                      );
+                    }
+                    resolve();
+                  } catch (err) {
+                    reject(err);
+                  }
+                };
+                const posts = payload.confirmNow === true && isHighValueDocument(info?.grandTotalRial ?? 0);
+                void runWithFatigueGuard(posts, save, () => resolve(false));
+              })
+            }
             onSubmitCheck={async (payload) => {
               await apiMutate('/api/checks', 'POST', payload, 'ثبت چک');
               showToast('چک صیادی ثبت شد ✓');
@@ -3078,7 +3107,11 @@ export default function App() {
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
-                    onClick={() => setFatigueConfirm(null)}
+                    onClick={() => {
+                      const cancel = fatigueConfirm.onCancel;
+                      setFatigueConfirm(null);
+                      cancel?.();
+                    }}
                     className="min-h-[38px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-xs font-medium cursor-pointer"
                   >
                     انصراف و بررسی دوباره

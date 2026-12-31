@@ -202,19 +202,22 @@ export class OpenAiCompatibleTransport implements AiTransport {
       function: { name: tool.name, description: tool.description, parameters: tool.parameters },
     }));
     return {
-      send: async (results?: AgentToolResult[]): Promise<AgentTurn> => {
+      send: async (results?: AgentToolResult[], options: { answerNow?: boolean } = {}): Promise<AgentTurn> => {
         for (const result of results ?? []) {
           messages.push({ role: 'tool', tool_call_id: result.callId, content: result.result });
         }
+        if (options.answerNow) {
+          messages.push({ role: 'user', content: 'دیگر ابزاری صدا نزن. با همین نتیجه‌هایی که گرفته‌ای، جواب کاربر را کوتاه و روشن بنویس؛ اگر داده کافی نیست همین را بگو.' });
+        }
         const completion = await this.chat(
           endpoint,
-          { messages, ...(tools.length > 0 ? { tools } : {}) },
+          { messages, ...(tools.length > 0 && !options.answerNow ? { tools } : {}) },
           AGENT_STEP_TIMEOUT_MS,
           start.signal
         );
         const message = completion.choices?.[0]?.message ?? {};
         const turn = messages.length;
-        const calls = (message.tool_calls ?? []).map((call, index) => ({
+        const calls = (options.answerNow ? [] : message.tool_calls ?? []).map((call, index) => ({
           id: call.id || `call_${turn}_${index}`,
           name: call.function?.name ?? 'unknown',
           args: parseArgs(call.function?.arguments),

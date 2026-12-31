@@ -5,7 +5,7 @@ import { exitFast, materialise } from '../lib/motion.ts';
 import { AlertCircle, CheckCircle2, CreditCard, Info, Plus, Trash2, X } from 'lucide-react';
 import { computeInvoiceTotals, computePartyBalance, invoiceOpenBalanceRial, simulateInvoiceImpact, validateSayadId } from '../engine/accounting.ts';
 import { invoiceConfirmPermissions } from '../engine/authorization.ts';
-import { addDaysIso, diffDaysIso, jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
+import { addDaysIso, jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
 import type {
@@ -537,7 +537,24 @@ export interface CheckPrefill {
   amountConfidence?: number;
   dueDateIso?: string;
   dateConfidence?: number;
+  /** Parts the photo did not give (serialNumber, bankName, dueDateIso): the person fills them in. */
+  missingFields?: string[];
   providerName?: string;
+}
+
+/** Below this a part read from a photo has to be corrected or confirmed by a person. */
+const PHOTO_CONFIDENCE_FLOOR = 0.85;
+const MISSING_CHEQUE_FIELD_FA: Record<string, string> = {
+  serialNumber: 'شماره سریال',
+  bankName: 'نام بانک',
+  dueDateIso: 'تاریخ سررسید',
+};
+
+/** An expense read from a typed or spoken command: shown in the form, posted only by the person. */
+export interface ExpensePrefill {
+  title: string;
+  amountRial: number;
+  paymentSource: 'cash' | 'bank';
 }
 
 export type QuickModalKind =
@@ -574,6 +591,7 @@ export function QuickActionModal({
   products,
   initialPartyId,
   prefillCheck,
+  prefillExpense,
   currentLiquidRial = 0,
   onClose,
   onSubmitInvoice,
@@ -589,9 +607,11 @@ export function QuickActionModal({
   products: Product[];
   initialPartyId?: string;
   prefillCheck?: CheckPrefill | null;
+  prefillExpense?: ExpensePrefill | null;
   currentLiquidRial?: number;
   onClose: () => void;
-  onSubmitInvoice: (payload: Record<string, unknown>) => Promise<void>;
+  /** Answers `false` when nothing was saved and the form should stay open (the person went back to look again). */
+  onSubmitInvoice: (payload: Record<string, unknown>, info?: { grandTotalRial: number }) => Promise<void | false>;
   onSubmitCheck: (payload: Record<string, unknown>) => Promise<void>;
   onSubmitExpense: (payload: Record<string, unknown>) => Promise<void>;
   onSubmitParty: (payload: Record<string, unknown>) => Promise<void>;
@@ -614,6 +634,9 @@ export function QuickActionModal({
   const [bankName, setBankName] = useState('');
   const [checkAmountToman, setCheckAmountToman] = useState(5_000_000);
   const [checkDueDays, setCheckDueDays] = useState(30);
+  // A cheque read from a photo keeps the date written on it; the person says it matches before it is posted.
+  const [checkDueDateIso, setCheckDueDateIso] = useState('');
+  const [checkComparedWithPhoto, setCheckComparedWithPhoto] = useState(false);
 
   // Expense state
   const [expTitle, setExpTitle] = useState('');
@@ -651,6 +674,10 @@ export function QuickActionModal({
 
   const partiesRef = useRef(parties);
   partiesRef.current = parties;
+  // With a cheque photo the party is the one that was read, or nobody: the first party is never put in its place.
+  const partyFromPhotoOnly = modalType === 'check' && Boolean(prefillCheck);
+  const partyFromPhotoOnlyRef = useRef(partyFromPhotoOnly);
+  partyFromPhotoOnlyRef.current = partyFromPhotoOnly;
 
   // Reset every form each time the modal opens (or is opened for another party): no drafts carry over.
   // Deliberately NOT dependent on `parties`/`partyId`, so a workspace refetch cannot undo the user's choices.
@@ -672,6 +699,8 @@ export function QuickActionModal({
     setBankName('');
     setCheckAmountToman(5_000_000);
     setCheckDueDays(30);
+    setCheckDueDateIso('');
+    setCheckComparedWithPhoto(false);
     setExpTitle('');
     setExpCategory('حمل‌ونقل');
     setExpAmountToman(500_000);
@@ -691,30 +720,36 @@ export function QuickActionModal({
     setProdMinStock(5);
     const known = partiesRef.current;
     const targetParty = initialPartyId ? known.find((p) => p.id === initialPartyId) : undefined;
-    setPartyId(initialPartyId || known[0]?.id || '');
+    setPartyId(initialPartyId || (partyFromPhotoOnlyRef.current ? '' : known[0]?.id) || '');
     setSettleDirection(targetParty?.type === 'supplier' ? 'pay' : 'receive');
   }, [modalType, initialPartyId]);
 
   // Parties may arrive after the modal opened: only fill an empty selection.
   useEffect(() => {
-    if (modalType && !partyId && parties[0]?.id) setPartyId(parties[0].id);
-  }, [modalType, parties, partyId]);
+    if (modalType && !partyFromPhotoOnly && !partyId && parties[0]?.id) setPartyId(parties[0].id);
+  }, [modalType, parties, partyId, partyFromPhotoOnly]);
 
   useEffect(() => {
     if (modalType === 'check' && prefillCheck) {
-      if (prefillCheck.partyId) setPartyId(prefillCheck.partyId);
+      setPartyId(prefillCheck.partyId || '');
       if (prefillCheck.sayadId) setSayadId(prefillCheck.sayadId);
       if (prefillCheck.serialNumber) setSerialNumber(prefillCheck.serialNumber);
       if (prefillCheck.bankName) setBankName(prefillCheck.bankName);
-      if (prefillCheck.amountRial && prefillCheck.amountRial > 0) {
-        setCheckAmountToman(rialToToman(prefillCheck.amountRial));
-      }
-      if (prefillCheck.dueDateIso) {
-        const diff = diffDaysIso(today, prefillCheck.dueDateIso);
-        setCheckDueDays(Math.max(0, diff));
-      }
+      // What the photo did not give stays empty: no stand-in amount, no stand-in date.
+      setCheckAmountToman(prefillCheck.amountRial && prefillCheck.amountRial > 0 ? rialToToman(prefillCheck.amountRial) : 0);
+      setCheckDueDateIso(prefillCheck.dueDateIso || '');
+      setCheckComparedWithPhoto(false);
     }
-  }, [modalType, prefillCheck, today]);
+  }, [modalType, prefillCheck]);
+
+  useEffect(() => {
+    if (modalType === 'expense' && prefillExpense) {
+      setExpTitle(prefillExpense.title.slice(0, 120));
+      const readRial = prefillExpense.amountRial;
+      setExpAmountToman(Number.isSafeInteger(readRial) && readRial > 0 ? rialToToman(readRial) : 0);
+      setExpSource(prefillExpense.paymentSource);
+    }
+  }, [modalType, prefillExpense]);
 
   useEffect(() => {
     if (!modalType) return;
@@ -795,6 +830,32 @@ export function QuickActionModal({
     (modalType === 'purchase' || modalType === 'sale_return') &&
     Boolean(products.find((p) => p.id === l.productId)?.trackBatches);
 
+  // Parts of a photographed cheque that were read with doubt and still stand as they were read.
+  const doubtfulChequeParts: string[] = [];
+  if (modalType === 'check' && prefillCheck) {
+    const doubt = (confidence: number | undefined) => (confidence ?? 0) < PHOTO_CONFIDENCE_FLOOR;
+    if (prefillCheck.partyId && partyId === prefillCheck.partyId && doubt(prefillCheck.partyConfidence)) {
+      doubtfulChequeParts.push('صادرکننده');
+    }
+    if (prefillCheck.sayadId && sayadId === prefillCheck.sayadId && doubt(prefillCheck.sayadConfidence)) {
+      doubtfulChequeParts.push('شناسه صیاد');
+    }
+    if (
+      prefillCheck.amountRial &&
+      prefillCheck.amountRial > 0 &&
+      checkAmountToman === rialToToman(prefillCheck.amountRial) &&
+      doubt(prefillCheck.amountConfidence)
+    ) {
+      doubtfulChequeParts.push('مبلغ');
+    }
+    if (prefillCheck.dueDateIso && checkDueDateIso === prefillCheck.dueDateIso && doubt(prefillCheck.dateConfidence)) {
+      doubtfulChequeParts.push('تاریخ سررسید');
+    }
+  }
+  const missingChequeParts = (prefillCheck?.missingFields ?? [])
+    .map((key) => MISSING_CHEQUE_FIELD_FA[key])
+    .filter(Boolean);
+
   const submitInvoice = async (
     answer: { separateFromReceipts?: true; separateFromReturns?: true; originalInvoiceId?: string; withoutOriginalInvoice?: true } = {}
   ) => {
@@ -825,7 +886,7 @@ export function QuickActionModal({
         ...(needsLot(l) ? { lotNumber: l.lotNumber?.trim(), expiryDateIso: l.expiryDateIso } : {}),
       }));
       const totalRial = invPreview?.grandTotalRial ?? 0;
-      await onSubmitInvoice({
+      const saved = await onSubmitInvoice({
         type: modalType,
         partyId,
         issueDateIso: today,
@@ -849,7 +910,8 @@ export function QuickActionModal({
         confirmNow: canPostInvoice,
         ...answer,
         ...(keepReturnsSeparate ? { separateFromReturns: true } : {}),
-      });
+      }, { grandTotalRial: totalRial });
+      if (saved === false) return;
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطا');
@@ -883,7 +945,7 @@ export function QuickActionModal({
             {modalType === 'sale_return' && 'ثبت برگشت از فروش'}
             {modalType === 'purchase_return' && 'ثبت برگشت از خرید'}
             {modalType === 'check' && (prefillCheck ? 'تأیید چک استخراج‌شده از عکس' : 'ثبت دریافت چک صیادی')}
-            {modalType === 'expense' && 'ثبت هزینه جدید'}
+            {modalType === 'expense' && (prefillExpense ? 'تأیید هزینهٔ خوانده‌شده از دستور' : 'ثبت هزینه جدید')}
             {modalType === 'party' && 'افزودن مشتری / تأمین‌کننده'}
             {modalType === 'settlement' && 'ثبت دریافت یا پرداخت وجه (تسویه)'}
             {modalType === 'product' && 'تعریف کالای جدید در انبار'}
@@ -1274,21 +1336,31 @@ export function QuickActionModal({
                   اطمینان مبلغ: {toPersianDigits(Math.round((prefillCheck.amountConfidence ?? 0.7) * 100))}٪ · اطمینان صیاد:{' '}
                   {toPersianDigits(Math.round((prefillCheck.sayadConfidence ?? 0.7) * 100))}٪
                 </div>
+                {missingChequeParts.length > 0 && (
+                  <div className="text-[12px]">روی عکس خوانده نشد و باید خودتان وارد کنید: {missingChequeParts.join('، ')}.</div>
+                )}
               </div>
             )}
             <div>
               <label className="text-xs text-[var(--text-secondary)]">صادرکننده چک (مشتری)</label>
               <select
+                aria-label="صادرکننده چک (مشتری)"
                 value={partyId}
                 onChange={(e) => setPartyId(e.target.value)}
                 className="w-full mt-1 px-3 py-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
               >
+                {!partyId && <option value="">صادرکننده را انتخاب کنید…</option>}
                 {parties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
                 ))}
               </select>
+              {prefillCheck && !partyId && (
+                <p role="status" className="mt-1 text-[12px] text-[var(--status-warning)]">
+                  «{prefillCheck.partyName || 'نام روی چک'}» در طرف‌حساب‌های شما پیدا نشد؛ صادرکننده را خودتان انتخاب کنید.
+                </p>
+              )}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -1325,22 +1397,56 @@ export function QuickActionModal({
                 <label className="text-xs text-[var(--text-secondary)]">مبلغ (تومان)</label>
                 <input
                   type="number"
+                  aria-label="مبلغ (تومان)"
                   value={checkAmountToman}
                   onChange={(e) => setCheckAmountToman(Math.max(0, parseInt(e.target.value || '0', 10)))}
                   className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
                 />
               </div>
             </div>
-            <div>
-              <label className="text-xs text-[var(--text-secondary)]">تعداد روز تا سررسید</label>
-              <input
-                type="number"
-                min={0}
-                value={checkDueDays}
-                onChange={(e) => setCheckDueDays(Math.max(0, parseInt(e.target.value || '0', 10)))}
-                className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
-              />
-            </div>
+            {prefillCheck ? (
+              <div>
+                <label className="text-xs text-[var(--text-secondary)]">
+                  تاریخ سررسید چک ({checkDueDateIso ? jalaliDateLabel(checkDueDateIso) : 'خوانده نشد'})
+                </label>
+                <input
+                  type="date"
+                  aria-label="تاریخ سررسید چک"
+                  value={checkDueDateIso}
+                  onChange={(e) => setCheckDueDateIso(e.target.value)}
+                  className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
+                />
+                {checkDueDateIso && checkDueDateIso < today && (
+                  <p role="status" className="mt-1 text-[12px] text-[var(--status-warning)]">
+                    سررسید این چک گذشته است؛ همان تاریخ روی چک ثبت می‌شود.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div>
+                <label className="text-xs text-[var(--text-secondary)]">تعداد روز تا سررسید</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={checkDueDays}
+                  onChange={(e) => setCheckDueDays(Math.max(0, parseInt(e.target.value || '0', 10)))}
+                  className="w-full mt-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm tabular-nums"
+                />
+              </div>
+            )}
+            {doubtfulChequeParts.length > 0 && (
+              <div className="p-3 rounded-xl border border-[var(--status-warning)] bg-[var(--brand-gold-soft)]/50 text-xs space-y-2">
+                <div>با اطمینان کم خوانده شده: {doubtfulChequeParts.join('، ')}. اگر با چک یکی نیست اصلاح کنید.</div>
+                <label className="flex items-center gap-2 min-h-[28px] text-[var(--text-primary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={checkComparedWithPhoto}
+                    onChange={(e) => setCheckComparedWithPhoto(e.target.checked)}
+                  />
+                  <span>با عکس چک مقایسه کردم و درست است</span>
+                </label>
+              </div>
+            )}
 
             <button
               type="button"
@@ -1360,6 +1466,22 @@ export function QuickActionModal({
                   setError('نام بانک را وارد کنید.');
                   return;
                 }
+                if (!partyId) {
+                  setError('صادرکننده چک را انتخاب کنید.');
+                  return;
+                }
+                if (checkAmountToman <= 0) {
+                  setError('مبلغ چک را وارد کنید.');
+                  return;
+                }
+                if (prefillCheck && !checkDueDateIso) {
+                  setError('تاریخ سررسید چک خوانده نشد؛ آن را از روی چک وارد کنید.');
+                  return;
+                }
+                if (doubtfulChequeParts.length > 0 && !checkComparedWithPhoto) {
+                  setError(`${doubtfulChequeParts.join('، ')} با اطمینان کم خوانده شده است. آن را با عکس چک مقایسه کنید و تیک «مقایسه کردم» را بزنید.`);
+                  return;
+                }
                 setBusy(true);
                 try {
                   await onSubmitCheck({
@@ -1370,7 +1492,7 @@ export function QuickActionModal({
                     bankName: bankName.trim(),
                     amountRial: tomanToRial(checkAmountToman),
                     issueDateIso: today,
-                    dueDateIso: addDaysIso(today, checkDueDays),
+                    dueDateIso: prefillCheck ? checkDueDateIso : addDaysIso(today, checkDueDays),
                   });
                   onClose();
                 } catch (err) {
@@ -1388,6 +1510,11 @@ export function QuickActionModal({
 
         {modalType === 'expense' && (
           <div className="space-y-3">
+            {prefillExpense && (
+              <div className="p-3 rounded-xl bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-xs font-semibold leading-relaxed">
+                این هزینه از دستور شما خوانده شد و هنوز ثبت نشده است. شرح، مبلغ و محل پرداخت را بررسی کنید و بعد ثبت کنید.
+              </div>
+            )}
             <div>
               <label className="text-xs text-[var(--text-secondary)]">شرح هزینه</label>
               <input
@@ -1422,7 +1549,7 @@ export function QuickActionModal({
             </div>
             <button
               type="button"
-              disabled={busy || !expTitle.trim()}
+              disabled={busy || !expTitle.trim() || expAmountToman <= 0}
               onClick={async () => {
                 setError(null);
                 setBusy(true);

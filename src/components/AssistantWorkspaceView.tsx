@@ -33,6 +33,8 @@ import { AiCommandCenterPanel } from './ai/AiCommandCenterPanel.tsx';
 import { MoreDetails } from './os/MoreDetails.tsx';
 
 export interface AgentDraftPreview {
+  /** Given by the server; the same draft keeps it when the conversation is opened again. */
+  draftId?: string;
   docKind: 'invoice' | 'quote' | 'proforma' | 'order';
   invoiceType: 'sale' | 'purchase' | 'sale_return' | 'purchase_return';
   partyId: string;

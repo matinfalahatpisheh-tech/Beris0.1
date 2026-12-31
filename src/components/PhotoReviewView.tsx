@@ -5,7 +5,7 @@ import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
 import type { WorkPod } from '../engine/osContracts.ts';
 import { toPersianDigits } from '../engine/persian.ts';
-import { buildOcrDocumentDraft } from '../engine/policies.ts';
+import { buildOcrDocumentDraft, ocrFieldsChangedByReviewer } from '../engine/policies.ts';
 import type { OcrReviewItem, Party, Product, SourceTrace, UserAccount } from '../engine/types.ts';
 import { prepareUploadDocumentDataUrl } from '../lib/imageUpload.ts';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
@@ -89,7 +89,7 @@ export function PhotoReviewView({
   const currentPartyId =
     (editedPartyId && eligibleParties.some((party) => party.id === editedPartyId) ? editedPartyId : '') ||
     (activeItem?.partyId && eligibleParties.some((party) => party.id === activeItem.partyId) ? activeItem.partyId : '') ||
-    eligibleParties[0]?.id ||
+    // A name that matched nobody stays unpicked: the person chooses, the screen never guesses.
     '';
   // Never invent a date: a missing OCR date stays empty and blocks approval until entered.
   const currentIssueDateIso = editedIssueDateIso || activeItem?.issueDateIso || '';
@@ -128,7 +128,7 @@ export function PhotoReviewView({
     setEditedPartyId(
       item.partyId && itemParties.some((party) => party.id === item.partyId)
         ? item.partyId
-        : itemParties[0]?.id ?? ''
+        : ''
     );
     setEditedIssueDateIso(item.issueDateIso || '');
     setEditedLines(item.lines.map((line) => ({ ...line })));
@@ -176,7 +176,7 @@ export function PhotoReviewView({
       deterministicPreview = computeInvoiceTotals(
         {
           type: activeItem.invoiceType,
-          partyId: currentPartyId,
+          partyId: currentPartyId || 'unknown',
           issueDateIso: previewDateIso,
           dueDateIso: activeItem.dueDateIso || previewDateIso,
           lines: currentLines,
@@ -198,9 +198,12 @@ export function PhotoReviewView({
         new Set([
           ...(activeItem.verifiedFields ?? []),
           ...(manualVerifiedMap[activeItem.id] ?? []),
-          ...(editedPartyId && editedPartyId !== activeItem.partyId ? ['partyName'] : []),
-          ...(editedIssueDateIso && editedIssueDateIso !== activeItem.issueDateIso ? ['issueDateIso'] : []),
-          ...(editedLines.length > 0 ? ['lines', 'totalAmountRial'] : []),
+          // The same rule the server applies: only what differs from the photo counts as reviewed.
+          ...ocrFieldsChangedByReviewer(activeItem, {
+            partyId: editedPartyId,
+            issueDateIso: editedIssueDateIso,
+            lines: editedLines,
+          }),
         ])
       )
     : [];
@@ -408,8 +411,14 @@ export function PhotoReviewView({
                 disabled={activeItem.status !== 'pending'}
                 className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
               >
+                {!currentPartyId && <option value="">طرف‌حساب را انتخاب کنید…</option>}
                 {eligiblePartyOptions}
               </select>
+              {!currentPartyId && activeItem.status === 'pending' && (
+                <p role="status" className="text-[12px] text-[var(--status-warning)]">
+                  «{activeItem.partyName}» در طرف‌حساب‌های شما پیدا نشد؛ برای ثبت باید خودتان طرف‌حساب را انتخاب کنید.
+                </p>
+              )}
               {activeItem.status === 'pending' && ocrDraft && !ocrDraft.vendorOrPartyName.verified && (
                 <label className="flex items-center gap-2 text-xs text-[var(--brand-primary)] pt-1 cursor-pointer">
                   <input
@@ -481,6 +490,12 @@ export function PhotoReviewView({
               {activeItem.invoiceType === 'purchase' && (
                 <p className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
                   پیشنهادهای کاتالوگ فقط راهنما هستند. هر کالا باید توسط شما انتخاب شود؛ تأیید این فاکتور صرفاً پیش‌نویس خرید می‌سازد و موجودی را تغییر نمی‌دهد.
+                </p>
+              )}
+              {activeItem.status === 'pending' && activeItem.priceCurrency === 'unknown' && (
+                <p role="status" className="p-2.5 rounded-xl border border-[var(--status-warning)] bg-[var(--brand-gold-soft)]/50 text-xs text-[var(--text-primary)] leading-relaxed">
+                  روی این برگه ننوشته که مبلغ‌ها ریال است یا تومان. بریس عددها را تبدیل نکرده و عدد چاپ‌شده را ریال گرفته است.
+                  فی هر ردیف را با برگه مقایسه کنید؛ اگر برگه به تومان است، در «فی واحد (تومان)» همان عدد روی برگه را بنویسید.
                 </p>
               )}
               {currentLines.map((line, idx) => {
@@ -655,7 +670,7 @@ export function PhotoReviewView({
               <div className="flex items-center gap-3 pt-2">
                 <button
                   type="button"
-                  disabled={submitting || dateMissing || !deterministicPreview || Boolean(ocrDraft?.requiresManualLock) || !purchaseLinesMatched}
+                  disabled={submitting || dateMissing || !currentPartyId || !deterministicPreview || Boolean(ocrDraft?.requiresManualLock) || !purchaseLinesMatched}
                   onClick={async () => {
                     if (submitting) return;
                     setSubmitting(true);
