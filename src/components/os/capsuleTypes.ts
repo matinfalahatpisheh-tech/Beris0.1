@@ -45,6 +45,16 @@ export interface CapsuleAction {
   permission?: string;
 }
 
+export interface CapsuleAudience {
+  userIds?: string[];
+  workspaceIds?: string[];
+  officeIds?: string[];
+  warehouseIds?: string[];
+}
+
+export type CapsuleActivityStatus = 'active' | 'paused' | 'completed' | 'failed' | 'dismissed';
+export type CapsulePrivacy = 'summary' | 'private';
+
 export interface CapsuleEvent {
   id: string;
   kind: CapsuleEventKind;
@@ -71,6 +81,14 @@ export interface CapsuleEvent {
   sourceLabel?: string;
   actions: CapsuleAction[];
   expiresMs?: number;
+  /** Optional lifecycle metadata; older producers remain valid during migration. */
+  status?: CapsuleActivityStatus;
+  startedAtIso?: string;
+  updatedAtIso?: string;
+  audience?: CapsuleAudience;
+  privacy?: CapsulePrivacy;
+  /** The server-owned record destination; a UI deep link is not an authorization grant. */
+  target?: { pillar: string; subTarget?: string; recordId?: string };
 }
 
 export interface CapsuleMachineSnapshot {
