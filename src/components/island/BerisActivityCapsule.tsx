@@ -231,15 +231,16 @@ export function BerisActivityCapsule({
   useEffect(() => setExpanded(false), [event?.id]);
 
   const fallbackTitle = (isRecordingVoice ? (isEn ? 'Listening for your command' : 'در حال شنیدن فرمان صوتی') : '')
-    || liveActivity?.message?.trim()
     || (commandBusy ? (isEn ? 'Beris is working on your request' : 'بریس در حال بررسی درخواست') : '')
     || (pendingQueueCount > 0
       ? (isEn ? String(pendingQueueCount) + ' items waiting to sync' : String(pendingQueueCount) + ' مورد در صف همگام‌سازی')
-      : isOffline ? (isEn ? 'Offline' : 'آفلاین') : '');
+      : liveActivity?.undoInvoiceId
+        ? (isEn ? 'Last saved invoice' : 'آخرین فاکتور ثبت‌شده')
+        : '');
 
   if (!portalTarget || (!event && !fallbackTitle)) return null;
 
-  const isPrivate = event?.privacy === 'private';
+  const isPrivate = Boolean(event && event.privacy !== 'summary');
   const title = event ? (isPrivate ? labelForKind(event.kind, isEn) : event.title) : fallbackTitle;
   const subtitle = event && !isPrivate ? event.subtitle : undefined;
   const Icon = event ? iconForKind(event.kind) : isRecordingVoice ? Timer : commandBusy ? Sparkles : isOffline ? RefreshCw : Clock;
@@ -370,7 +371,7 @@ export function BerisActivityCapsule({
               </button>
             ) : null}
             {additionalEvents.map((item) => {
-              const itemTitle = item.privacy === 'private' ? labelForKind(item.kind, isEn) : item.title;
+              const itemTitle = item.privacy !== 'summary' ? labelForKind(item.kind, isEn) : item.title;
               return (
                 <button
                   type="button"
