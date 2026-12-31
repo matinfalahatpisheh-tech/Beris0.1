@@ -807,3 +807,51 @@ button.island-row:hover:not(:disabled) { background: var(--island-fill); }
 .island-anchor-top .island-row-main { padding-inline-end: 8px; }
 .island-anchor-top .island-row-main > .island-icon-btn:has(.island-badge) { width: auto; padding-inline: 8px; gap: 4px; }
 .island-anchor-top .island-row-main > .island-icon-btn .island-badge { position: static; }
+
+
+/* The assistant dock is a compact floating composer. Its panel grows upward, never into the page flow. */
+.island-anchor[data-dock-testid="beris-dock"] .island-size-idle {
+  width: min(700px, calc(100vw - 32px));
+}
+.island-anchor[data-dock-testid="beris-dock"] .island-row-main {
+  min-height: 58px;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 26px;
+}
+.island-anchor[data-dock-testid="beris-dock"] .island-tools {
+  gap: 2px;
+  padding-inline-end: 5px;
+  margin-inline-end: 2px;
+  border-inline-end: 0;
+}
+.island-anchor[data-dock-testid="beris-dock"] .island-icon-btn {
+  width: 38px;
+  height: 38px;
+}
+.island-anchor[data-dock-testid="beris-dock"] .island-input {
+  height: 42px;
+  padding-inline: 12px;
+}
+.island-anchor[data-dock-testid="beris-dock"] .island-send {
+  width: 42px;
+  height: 42px;
+}
+.island-anchor[data-dock-testid="beris-dock"] .island-surface {
+  border-radius: 28px;
+}
+@media (pointer: coarse) {
+  .island-anchor[data-dock-testid="beris-dock"] .island-icon-btn,
+  .island-anchor[data-dock-testid="beris-dock"] .island-send {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+  .island-anchor[data-dock-testid="beris-dock"] .island-row-main { min-height: 62px; }
+}
+@media (max-width: 479px) {
+  .island-anchor[data-dock-testid="beris-dock"] .island-size-idle { width: calc(100vw - 16px); }
+  .island-anchor[data-dock-testid="beris-dock"] .island-tools { gap: 0; }
+  .island-anchor[data-dock-testid="beris-dock"] .island-input { padding-inline: 6px; }
+}
