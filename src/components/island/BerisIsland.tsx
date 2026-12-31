@@ -33,6 +33,7 @@ import {
   Sparkles,
   Square,
   Timer,
+  SlidersHorizontal,
   WifiOff,
   X,
   type LucideIcon,
@@ -71,7 +72,7 @@ import type { IslandPageContext } from './pageContext.ts';
 import type { CommandIntent, GlobalSearchResultItem } from './searchTypes.ts';
 import { SEARCH_DEBOUNCE_MS, clearRecentSearches, loadRecentSearches, saveRecentSearch, useScopedSearch } from './useScopedSearch.ts';
 import { useSheetDrag } from './useSheetDrag.ts';
-import { requestPersonalTimer } from './slotIds.ts';
+import { requestCapsulePreferences, requestPersonalTimer } from './slotIds.ts';
 import './island.css';
 
 const IslandAttention = lazy(() => import('./IslandAttention.tsx'));
@@ -647,6 +648,17 @@ export function BerisDock(props: BerisIslandProps) {
         },
       });
     }
+    rows.push({
+      id: 'activity_preferences',
+      group: 'actions',
+      title: tr('شخصی‌سازی جزیره هوشمند', 'Personalize activity capsule'),
+      subtitle: tr('انتخاب فعالیت‌های قابل نمایش و سنجاق‌کردن موارد مهم', 'Choose visible activity types and pin important ones'),
+      icon: SlidersHorizontal,
+      onSelect: () => {
+        close();
+        requestCapsulePreferences();
+      },
+    });
     return rows;
   }, [navPermissions, roleId, visiblePages, isEn, tr, close, onTriggerScanCamera, onTriggerUploadFile]);
 
