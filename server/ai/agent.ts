@@ -1446,6 +1446,13 @@ export async function runBusinessAgent(params: {
 }
 
 /** The rules answer, with the evidence of the tools it ran. Evidence a failed model run had gathered is not carried over. */
+/** Words that ask for a figure over time, by something, or against something. */
+const ASKS_FOR_A_FIGURE =
+  /(مقایسه|نسبت به|تفکیک|بر ?اساس|ماهانه|هفتگی|روزانه|هر (?:ماه|هفته|روز)|بیشترین|کمترین|پر ?فروش|کم ?فروش|بهترین|برترین|بدترین|روند|نمودار|چقدر|چه ?قدر|چند|جمع|مجموع|میانگین|متوسط|سود|زیان|این ماه|ماه (?:قبل|گذشته|پیش)|امسال|پارسال|سال (?:قبل|گذشته)|این هفته|هفته (?:قبل|گذشته|پیش)|امروز|دیروز|روز (?:گذشته|اخیر)|اخیر|بدهکار|بستانکار|\b(?:compare|compared|trend|top|best|worst|by (?:month|week|day|customer|product|supplier)|how much|how many|total|average|profit|this month|last month|this year)\b)/;
+/** Words that ask for something to be made or done; these are never answered with a report. */
+const GIVES_A_COMMAND =
+  /(بزن|بساز|ثبت کن|صادر کن|آماده کن|ایجاد کن|پیش ?نویس|دوباره|تکرار|یادآوری|بفرست|ارسال کن|اگر|اگه|\b(?:create|draft|make|post|send|repeat|remind|what if)\b)/;
+
 export function runLocalDeterministicAgent(
   question: string,
   snapshot: WorkspaceSnapshot,
@@ -1779,6 +1786,27 @@ function answerByRules(
         { label: lang === 'en' ? 'Purchases & Suppliers' : 'خرید و تأمین‌کنندگان', targetSection: 'business', targetSubTab: 'purchases' },
       ],
     };
+  }
+
+  // A question that asks for a figure (a total, a trend, a ranking, a comparison) goes to the query
+  // engine, the one behind «از داده‌ها بپرسید», so both give the same answer. A command (make, post,
+  // repeat) is not a question, and a plain stock lookup keeps the rule that reports quantities.
+  if (ASKS_FOR_A_FIGURE.test(clean + ' ' + lower) && !GIVES_A_COMMAND.test(clean + ' ' + lower)) {
+    const output = runAnalysisTool('analyze_business', { question }, { db, snapshot, session, todayIso: todayIsoDate() });
+    const result = output.result as { answered?: boolean; measure?: string };
+    const stockLookup =
+      ['stock_value', 'low_stock', 'stale_stock'].includes(result.measure ?? '') && !/(ارزش|راکد|کمبود|رو به اتمام|کم ?موجود|تفکیک)/.test(clean);
+    if (result.answered === true && !stockLookup) {
+      toolsUsed.push('analyze_business');
+      addEvidence(state, output.parts);
+      if (output.navigationTarget) state.navigationTarget = output.navigationTarget;
+      return {
+        providerName: 'دستیار قطعی بومی (تحلیل داده‌ها)',
+        reply: output.replyFa,
+        toolsUsed,
+        suggestedActions: [output.navigationTarget ?? { label: lang === 'en' ? 'Go to Home' : 'نمای کلی امروز', targetSection: 'home' }],
+      };
+    }
   }
 
   // Repeat last invoice ("فاکتور ماه قبل رو دوباره بزن")

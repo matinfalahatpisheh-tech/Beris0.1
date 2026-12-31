@@ -31,11 +31,29 @@ function crowded(base: WorkspaceSnapshot): WorkspaceSnapshot {
   return { ...base, checks: [...bounced, ...base.checks] };
 }
 
+/**
+ * The business with two stocked items under their reorder point, whatever its stock is today: the demo
+ * database is a working copy, and a purchase posted there must not change what these tests prove.
+ */
+function understocked(base: WorkspaceSnapshot): WorkspaceSnapshot {
+  const [first, second] = base.products.filter((product) => product.kind !== 'service');
+  return {
+    ...base,
+    products: base.products.map((product) =>
+      product.id === first.id
+        ? { ...product, stockQty: 4, reorderPoint: 10 }
+        : product.id === second.id
+          ? { ...product, stockQty: 2, reorderPoint: 10 }
+          : product
+    ),
+  };
+}
+
 beforeAll(() => initDatabase());
 
 describe('scanning the business for anomalies', () => {
-  it('finds something of more than one kind in the demo business, to begin with', () => {
-    const scan = scanAllBusinessAnomalies(snapshotOf(owner), TODAY);
+  it('finds problems of more than one kind and counts each of them once', () => {
+    const scan = scanAllBusinessAnomalies(crowded(understocked(snapshotOf(owner))), TODAY);
     expect(scan.total).toBe(scan.all.length);
     expect(scan.byCategory.length).toBeGreaterThan(1);
     expect(scan.byCategory.reduce((sum, kind) => sum + kind.count, 0)).toBe(scan.total);
@@ -67,7 +85,7 @@ describe('scanning the business for anomalies', () => {
   });
 
   it('puts the worst first inside a kind: the larger bounced cheque, the item that has run out', () => {
-    const base = snapshotOf(owner);
+    const base = understocked(snapshotOf(owner));
     const scan = scanAllBusinessAnomalies(crowded(base), TODAY);
     const bounced = scan.all.filter((alert) => alert.id.startsWith('anom_chk_bounced_chk_crowd_')).map((alert) => alert.id);
     expect(bounced.slice(0, 3)).toEqual(['anom_chk_bounced_chk_crowd_20', 'anom_chk_bounced_chk_crowd_19', 'anom_chk_bounced_chk_crowd_18']);
@@ -81,7 +99,7 @@ describe('scanning the business for anomalies', () => {
   });
 
   it('leads the morning briefing with the worst of each kind, not with the first four cheques', () => {
-    const briefing = generateMorningBriefing(crowded(snapshotOf(owner)), TODAY);
+    const briefing = generateMorningBriefing(crowded(understocked(snapshotOf(owner))), TODAY);
     const kinds = new Set(briefing.anomalies.slice(0, 4).map((alert) => alert.category));
     expect(kinds.size).toBeGreaterThan(1);
     expect(briefing.anomalies[0].severity).toBe('high');
@@ -99,8 +117,9 @@ describe('scanning the business for anomalies', () => {
 
 describe('the assistant answers a question about anomalies', () => {
   it('routes «ناهنجاری» to the scan, says how many there are of each kind and shows the worst in a table', async () => {
-    const scan = scanAllBusinessAnomalies(snapshotOf(owner));
-    const res = await runBusinessAgent({ question: 'ناهنجاری‌ها را بررسی کن', snapshot: snapshotOf(owner), session: owner, ai: null });
+    const snapshot = crowded(understocked(snapshotOf(owner)));
+    const scan = scanAllBusinessAnomalies(snapshot);
+    const res = await runBusinessAgent({ question: 'ناهنجاری‌ها را بررسی کن', snapshot, session: owner, ai: null });
     expect(res.toolsUsed).toEqual(['detect_anomalies']);
     expect(res.reply).toContain(`${toPersianDigits(scan.total)} مورد`);
     const table = (res.evidence ?? []).find((part) => part.kind === 'table') as ReplyTablePart;

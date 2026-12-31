@@ -20,6 +20,19 @@ import type {
   ReplyTablePart,
 } from '../../src/engine/assistantReply.ts';
 import { REPLY_LIMITS } from '../../src/engine/assistantReply.ts';
+import {
+  answerBusinessQuestion,
+  biAccessFromAuth,
+  buildBiData,
+  runBiQuery,
+  type BiComparison,
+  type BiDimension,
+  type BiMeasure,
+  type BiPeriod,
+  type BiQuery,
+  type BiResult,
+  type BiSource,
+} from '../../src/engine/biQuery.ts';
 import { computeAbcInventoryAnalysis } from '../../src/engine/inventory.ts';
 import { jalaliDateLabel } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
@@ -59,6 +72,7 @@ export const ANALYSIS_TOOL_NAMES = [
   'get_trial_balance',
   'analyze_customer_value',
   'analyze_stock_abc',
+  'analyze_business',
 ] as const;
 export type AnalysisToolName = (typeof ANALYSIS_TOOL_NAMES)[number];
 
@@ -874,6 +888,148 @@ function overview(ctx: AnalysisToolContext): AnalysisToolOutput {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Ask the business: the query engine behind «از داده‌ها بپرسید»
+// ---------------------------------------------------------------------------------------------
+
+const BI_MEASURES: readonly BiMeasure[] = [
+  'sales', 'sale_returns', 'purchases', 'expenses', 'gross_profit', 'operating_profit', 'receivables', 'payables',
+  'cheques_in', 'cheques_out', 'cheques_due', 'stock_value', 'low_stock', 'stale_stock', 'document_count', 'average_invoice',
+];
+const BI_DIMENSIONS: readonly BiDimension[] = [
+  'day', 'week', 'month', 'customer', 'supplier', 'product', 'category', 'warehouse', 'salesperson', 'ageing',
+];
+const BI_NAMED_PERIODS = [
+  'all', 'today', 'yesterday', 'this_week', 'last_week', 'next_week', 'this_month', 'last_month', 'next_month', 'this_year', 'last_year',
+] as const;
+const BI_COMPARISONS: readonly BiComparison[] = ['previous_period', 'last_month', 'last_year'];
+
+const askBusinessAllowed = (snapshot: WorkspaceSnapshot): boolean =>
+  snapshot.authContext?.active !== false &&
+  holds(snapshot, 'sales.customer.read', 'finance.reports.read', 'inventory.item.read', 'procurement.supplier.read');
+
+/** A query given by its parts. `null`: no parts were given, read the question instead. A string: why the parts are wrong. */
+function biQueryFromArgs(args: Record<string, unknown>): BiQuery | string | null {
+  if (args.measure === undefined || args.measure === null || args.measure === '') return null;
+  if (!BI_MEASURES.includes(args.measure as BiMeasure)) return 'این سنجه شناخته نشد.';
+  const query: BiQuery = { measure: args.measure as BiMeasure, period: { kind: 'all' } };
+  if (args.dimension !== undefined && args.dimension !== null && args.dimension !== '') {
+    if (!BI_DIMENSIONS.includes(args.dimension as BiDimension)) return 'این تفکیک شناخته نشد.';
+    query.dimension = args.dimension as BiDimension;
+  }
+  const lastDays = Number(args.last_days);
+  if (Number.isInteger(lastDays) && lastDays >= 1 && lastDays <= 730) {
+    query.period = { kind: 'last_days', days: lastDays };
+  } else if (args.period !== undefined && args.period !== null && args.period !== '') {
+    if (!(BI_NAMED_PERIODS as readonly unknown[]).includes(args.period)) return 'این بازه شناخته نشد.';
+    query.period = { kind: args.period } as BiPeriod;
+  }
+  if (BI_COMPARISONS.includes(args.comparison as BiComparison)) query.comparison = args.comparison as BiComparison;
+  const limit = Number(args.limit);
+  if (Number.isInteger(limit) && limit >= 1) query.limit = Math.min(limit, 50);
+  return query;
+}
+
+const BI_SOURCE: Record<BiSource['kind'], { kind: ReplySourceKind; screen: keyof typeof SCREENS }> = {
+  sale: { kind: 'invoice', screen: 'sales' },
+  sale_return: { kind: 'invoice', screen: 'sales' },
+  purchase: { kind: 'invoice', screen: 'purchases' },
+  purchase_return: { kind: 'invoice', screen: 'purchases' },
+  expense: { kind: 'expense', screen: 'purchases' },
+  cheque_in: { kind: 'cheque', screen: 'cheques' },
+  cheque_out: { kind: 'cheque', screen: 'cheques' },
+};
+
+/**
+ * Answers a question about the business from posted documents, with the engine the home page uses, so
+ * the assistant and «از داده‌ها بپرسید» can never give two different figures for one question.
+ * The engine reads the person's own scoped snapshot and is told what they may see; what it refuses
+ * comes back as "not answered" with the questions it can answer, and no evidence.
+ */
+function askBusiness(ctx: AnalysisToolContext, args: Record<string, unknown>): AnalysisToolOutput {
+  const { snapshot } = ctx;
+  const notAnswered = (reason: string, canAnswer: string[] = []): AnalysisToolOutput => ({
+    result: { answered: false, reason, canAnswer },
+    replyFa: canAnswer.length > 0 ? `${reason} می‌توانید بپرسید: ${canAnswer.map((question) => `«${question}»`).join('، ')}.` : reason,
+    parts: [],
+  });
+  const byParts = biQueryFromArgs(args);
+  if (typeof byParts === 'string') return notAnswered(byParts);
+  const question = typeof args.question === 'string' ? sanitizeUntrustedDocumentText(args.question).trim().slice(0, 300) : '';
+  if (!byParts && !question) return notAnswered('پرسشی داده نشد.');
+
+  const data = buildBiData(snapshot, ctx.todayIso);
+  const options = { access: biAccessFromAuth(snapshot.authContext) };
+  const answer: BiResult = byParts ? runBiQuery(byParts, data, options) : answerBusinessQuestion(question, data, options);
+  if (answer.kind === 'refusal') return notAnswered(answer.reasonFa, answer.suggestionsFa);
+
+  const rows = answer.series[0]?.rows ?? [];
+  const money = answer.unit === 'rial';
+  const figure = (value: number): string => (money ? formatToman(value) : n(value));
+  const sentences = [answer.summaryFa, answer.basisFa, ...answer.caveatsFa].filter((sentence) => sentence && sentence.trim());
+  const first = answer.sources[0];
+  return {
+    result: {
+      answered: true,
+      measure: answer.query.measure,
+      title: answer.titleFa,
+      summary: answer.summaryFa,
+      basis: answer.basisFa,
+      caveats: answer.caveatsFa,
+      unit: answer.unit,
+      period: answer.period,
+      ...(typeof answer.total === 'number' ? { total: answer.total } : {}),
+      ...(answer.comparison ? { comparison: answer.comparison } : {}),
+      rows: rows.slice(0, 20).map((row) => ({ label: name(row.label), value: row.value })),
+      documentCount: answer.documentCount,
+      empty: answer.empty,
+    },
+    replyFa: sentences.join('\n'),
+    parts: answer.empty
+      ? []
+      : [
+          ...(rows.length > 1
+            ? [{
+                kind: 'series' as const,
+                title: answer.titleFa,
+                unit: money ? ('rial' as const) : ('count' as const),
+                points: rows.slice(0, REPLY_LIMITS.seriesPoints).map((row) => ({ label: name(row.label, 40), value: row.value })),
+              }]
+            : []),
+          ...(rows.length > REPLY_LIMITS.seriesPoints || answer.comparison
+            ? tablePart(
+                answer.titleFa,
+                [{ key: 'label', label: 'عنوان' }, { key: 'value', label: money ? 'مبلغ' : 'تعداد', format: money ? 'money' : 'number' }],
+                [
+                  ...rows.map((row) => ({ label: name(row.label), value: row.value })),
+                  ...(answer.comparison ? [{ label: name(answer.comparison.labelFa), value: answer.comparison.value }] : []),
+                ],
+                answer.comparison
+                  ? `تغییر نسبت به ${name(answer.comparison.labelFa)}: ${figure(answer.comparison.change)}`
+                  : undefined
+              )
+            : []),
+          ...documentsPart(
+            'اسناد مبنا',
+            answer.sources.map((source) =>
+              doc(BI_SOURCE[source.kind].kind, source.id, source.number || source.label || 'بدون شماره', {
+                dateIso: source.dateIso,
+                amountRial: source.amountRial,
+                partyName: source.label,
+                target: screenFor(snapshot, BI_SOURCE[source.kind].screen),
+              })
+            )
+          ),
+        ],
+    ...(first
+      ? (() => {
+          const target = screenFor(snapshot, BI_SOURCE[first.kind].screen);
+          return target ? { navigationTarget: { label: 'دیدن فهرست اسناد', targetSection: target.section, targetSubTab: target.subTab } as AssistantNavigationTarget } : {};
+        })()
+      : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
 // Registry
 // ---------------------------------------------------------------------------------------------
 
@@ -942,6 +1098,24 @@ const TOOLS: Record<AnalysisToolName, {
     run: (ctx) => stockAbc(ctx),
     description: 'ABC (Pareto) classification of stock items by confirmed sales revenue: class A makes the first 80 percent, B the next 15, C the rest.',
     parameters: { type: 'object', properties: {} },
+  },
+  analyze_business: {
+    allowed: askBusinessAllowed,
+    run: (ctx, args) => askBusiness(ctx, args),
+    description:
+      'Answer a business-intelligence question from posted documents: a measure over a period, broken down or ranked, optionally compared with an earlier period. Use it for totals, trends, rankings and comparisons of sales, returns, purchases, expenses, profit, receivables, payables, cheques and stock. Give the query by its parts (measure, and optionally dimension, period or last_days, comparison, limit), or pass the person\'s own words as question. Returns the figures, one summary sentence, what was counted and what was left out. It refuses what this person may not see and says which questions it can answer. Read-only.',
+    parameters: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'The question in the person\'s own words (Persian or English); used when no measure is given' },
+        measure: { type: 'string', enum: [...BI_MEASURES] },
+        dimension: { type: 'string', enum: [...BI_DIMENSIONS], description: 'How to break the measure down; without it, over time' },
+        period: { type: 'string', enum: [...BI_NAMED_PERIODS], description: 'Default: all' },
+        last_days: { type: 'integer', description: 'The last N days (1 to 730), in place of period' },
+        comparison: { type: 'string', enum: [...BI_COMPARISONS] },
+        limit: { type: 'integer', description: 'Rows of a ranking, 1 to 50; default 5' },
+      },
+    },
   },
 };
 

@@ -59,7 +59,12 @@ describe('replies that carry their evidence', () => {
     const turns = () => [chatAnswer('', [{ id: 'c1', name: 'query_invoices', args: { status: 'confirmed' } }]), chatAnswer('فاکتورها پیدا شد.')];
     const forOwner = await runBusinessAgent({ question: 'فاکتورهای تأییدشده', snapshot: snapshotOf('owner'), session: people.owner, ai: await aiAnswering(...turns()) });
     const all = forOwner.evidence?.find((part) => part.kind === 'documents') as ReplyDocumentsPart;
-    expect(all.documents.map((d) => d.id).sort()).toEqual(['inv_1001', 'inv_1002', 'inv_1003', 'inv_1004']);
+    // Every posted invoice the owner sees, however many the working demo database holds today.
+    const posted = snapshotOf('owner').invoices.filter((invoice) => invoice.status === 'confirmed').map((invoice) => invoice.id);
+    expect(posted).toEqual(expect.arrayContaining(['inv_1001', 'inv_1002', 'inv_1003', 'inv_1004']));
+    expect(all.totalCount).toBe(posted.length);
+    expect(posted).toEqual(expect.arrayContaining(all.documents.map((d) => d.id)));
+    expect(all.documents.map((d) => d.id)).toContain('inv_1004');
     expect(all.documents.find((d) => d.id === 'inv_1004')).toMatchObject({ kind: 'invoice', target: { section: 'business', subTab: 'purchases' } });
     expect(all.documents.every((d) => Number.isSafeInteger(d.amountRial) && /^\d{4}-\d{2}-\d{2}$/.test(d.dateIso ?? ''))).toBe(true);
 

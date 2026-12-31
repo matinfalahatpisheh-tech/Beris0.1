@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { tradeById } from '../../../src/engine/trades.ts';
 import type { UserRole } from '../../../src/engine/types.ts';
+import { toPersianDigits } from '../../../src/engine/persian.ts';
 import { db, initDatabase } from '../../db.ts';
 import { getUserScopedWorkspaceSnapshot } from '../../services/workspaceScopeService.ts';
 import { runBusinessAgent } from '../agent.ts';
@@ -59,9 +60,15 @@ describe('the business profile the assistant always has', () => {
     expect(text).toMatch(/۱ دفتر/);
     expect(text).toMatch(/۲ انبار/);
     expect(text).toContain('مالک');
-    // Coverage: the four sale documents and the one purchase, with the first and the last date.
-    expect(text).toMatch(/۳ فاکتور فروش/);
-    expect(text).toMatch(/۱ فاکتور خرید/);
+    // Coverage: how many posted sale and purchase invoices there are today, with the first and the last date.
+    // Counted from the business itself: the demo database is a working copy and gains documents as it is used.
+    const posted = snapshotOf('owner').invoices.filter((invoice) => invoice.status === 'confirmed' && (invoice.docKind ?? 'invoice') === 'invoice');
+    const sales = posted.filter((invoice) => invoice.type === 'sale').length;
+    const purchases = posted.filter((invoice) => invoice.type === 'purchase').length;
+    expect(sales).toBeGreaterThan(0);
+    expect(purchases).toBeGreaterThan(0);
+    expect(text).toContain(`${toPersianDigits(sales)} فاکتور فروش`);
+    expect(text).toContain(`${toPersianDigits(purchases)} فاکتور خرید`);
     expect(text).toContain('۱۴۰۵');
     // Headline figures are dated.
     expect(text).toContain('نقد و بانک');
