@@ -73,6 +73,7 @@ import {
   runAnalysisTool,
   screenFor,
 } from './analysisTools.ts';
+import { findUnsupportedFigures } from './figureCheck.ts';
 
 export interface AgentDraftPreview {
   /** Stays with the draft when the conversation is opened again, so saving it twice keeps one document. */
@@ -1190,6 +1191,8 @@ export async function runBusinessAgent(params: {
     const signal = deadlineSignal;
 
     const conversation = ai.transport.startAgent({ system: systemInstruction, userText: initialUserText, tools: toolDefs, signal });
+    /** Every tool result as the model received it: what its figures are checked against. */
+    const toolResultTexts: string[] = [];
     const runToolLoop = async (): Promise<string> => {
       let pending: AgentToolResult[] | undefined;
       for (let step = 0; step < MAX_AGENT_STEPS; step++) {
@@ -1242,7 +1245,9 @@ export async function runBusinessAgent(params: {
           } else {
             output = executeDeterministicTool(name, args, snapshot, session, state);
           }
-          return { callId: call.id, name, result: JSON.stringify(output) };
+          const result = JSON.stringify(output);
+          toolResultTexts.push(result);
+          return { callId: call.id, name, result };
         });
         executionMetrics.toolExecutionMs += Math.max(0, Math.round(performance.now() - toolsStartedAt));
       }
@@ -1256,6 +1261,11 @@ export async function runBusinessAgent(params: {
     };
 
     let finalReply = await runToolLoop();
+    // The model is told to write only figures its tools returned (rule 17); this names the ones it did not get
+    // from them, from its prompt or from the question. The answer stays as written and the screen cautions.
+    const unbackedFigures = finalReply
+      ? findUnsupportedFigures({ reply: finalReply, support: [...toolResultTexts, systemInstruction, initialUserText] })
+      : [];
     if (!finalReply && state.preparedDraft) {
       // The model said nothing, but a draft is waiting: say what was prepared, with the total the server computed.
       finalReply =
@@ -1328,6 +1338,7 @@ export async function runBusinessAgent(params: {
           ? suggestedActions.slice(0, 3)
           : [{ label: lang === 'en' ? 'Go to Home' : 'نمای کلی امروز', targetSection: 'home' }],
       evidence: evidenceOf(state),
+      figureCaution: unbackedFigures.length > 0 ? { figures: unbackedFigures } : undefined,
     };
   } catch (rawErr) {
     const err = deadlineSignal?.aborted ? new Error('TIMEOUT_agent_deadline') : rawErr;
