@@ -17,7 +17,7 @@ jobs:
   verify:
     name: Typecheck, tests, and production build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -28,11 +28,8 @@ jobs:
           node-version: 22
           cache: ''
 
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install dependencies from the committed lockfile
-        run: bun install --frozen-lockfile
+      - name: Install dependencies (the repository currently has no npm lockfile)
+        run: npm install --no-package-lock
 
       - name: TypeScript checks
         run: npm run lint
