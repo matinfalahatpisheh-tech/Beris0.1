@@ -28,7 +28,9 @@ function publicStatus() {
 
 /** Until the installation is licensed, the only API that answers is licensing itself (and the health check). */
 export function licenseGuard(req: Request, res: Response, next: NextFunction): void {
-  if (!req.path.startsWith('/api/') || req.path.startsWith('/api/license/') || req.path === '/api/health') return next();
+  // Routes are matched without regard to case, so the lock reads the address the same way.
+  const path = req.path.toLowerCase();
+  if (!path.startsWith('/api/') || path.startsWith('/api/license/') || path === '/api/health') return next();
   const status = publicStatus();
   if (status.active) return next();
   res.status(402).json({ error: status.message, code: 'license_required', state: status.state });

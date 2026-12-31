@@ -30,6 +30,14 @@ describe('an installation that needs a licence', () => {
     expect(register.status).toBe(402);
   });
 
+  it('is not opened by writing the address in capital letters', async () => {
+    // The server matches addresses without regard to case, so the lock must too.
+    expect((await server.call(null, 'GET', '/API/auth/businesses')).status).toBe(402);
+    expect((await server.call(null, 'GET', '/Api/Auth/Businesses')).status).toBe(402);
+    expect((await server.call(null, 'GET', '/API/HEALTH')).status).toBe(200);
+    expect((await server.call(null, 'GET', '/API/LICENSE/status')).status).toBe(200);
+  });
+
   it('cannot be activated without a licence server address, and says so', async () => {
     const { status, body } = await server.call(null, 'POST', '/api/license/activate', { licenseKey: 'BRS-AAAA-BBBB-CCCC' });
     expect(status).toBe(503);
