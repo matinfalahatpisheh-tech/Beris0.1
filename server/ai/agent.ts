@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { type AiMode, type AiRuntimeStatus, rulesStatus } from './config.ts';
 import { containsPromptInjection } from './provider.ts';
 import { describeAiFailure, type LocalAi, modelStatus, noteAiFailure } from './sources.ts';
@@ -52,6 +53,8 @@ import { previewBankReconciliation } from '../services/treasuryService.ts';
 import { latestWorkbookForAssistant } from './uploadedWorkbooks.ts';
 
 export interface AgentDraftPreview {
+  /** Stays with the draft when the conversation is opened again, so saving it twice keeps one document. */
+  draftId?: string;
   docKind: DocKind;
   invoiceType: InvoiceType;
   partyId: string;
@@ -543,6 +546,7 @@ function executeDeterministicTool(
       });
 
       const draft: AgentDraftPreview = {
+        draftId: 'agd_' + randomUUID(),
         docKind,
         invoiceType,
         partyId: matchedParty.id,
@@ -1167,7 +1171,9 @@ export async function runBusinessAgent(params: {
     const err = deadlineSignal?.aborted ? new Error('TIMEOUT_agent_deadline') : rawErr;
     noteAiFailure(err);
     return {
-      ...runLocalDeterministicAgent(question, snapshot, session, state, lang, { skipMemorySave: modelSavedMemory }),
+      // What the model already wrote before it stopped, in either memory, is not written a second time by the rules.
+      ...runLocalDeterministicAgent(question, snapshot, session, state, lang, { skipMemorySave: modelSavedMemory || Boolean(state.memorySaved) }),
+      memorySaved: state.memorySaved,
       aiStatus: rulesStatus({ reason: describeAiFailure(err), attemptedModel: ai.model }),
     };
   }
@@ -1198,7 +1204,15 @@ export function runLocalDeterministicAgent(
 
   // Memory intent
   if (/(به خاطر بسپار|یادت (?:باشه|بمونه)|یادت نره|یادداشت کن|این را ذخیره کن|این رو ذخیره کن|remember)/i.test(question)) {
-    toolsUsed.push('save_user_memory');
+    toolsUsed.push(options.skipMemorySave && state.memorySaved ? 'save_business_memory' : 'save_user_memory');
+    if (options.skipMemorySave && state.memorySaved) {
+      return {
+        providerName: 'دستیار قطعی بومی (حافظه کسب‌وکار)',
+        reply: lang === 'en' ? 'This rule was saved to the business memory.' : 'این قانون در حافظه کسب‌وکار ثبت شد.',
+        toolsUsed,
+        suggestedActions: [{ label: lang === 'en' ? 'Assistant' : 'بازگشت به دستیار', targetSection: 'assistant' }],
+      };
+    }
     if (options.skipMemorySave) {
       // The model already stored this memory before it failed; never save a duplicate.
       return {

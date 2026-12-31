@@ -651,7 +651,8 @@ app.post(
           }),
         }),
       });
-      res.status(result.statusCode).json(result.body);
+      // `replayed` tells the screen that this same request was already saved and no second document was made.
+      res.status(result.statusCode).json({ ...result.body, replayed: result.replayed });
     } catch (err) {
       if (err instanceof HttpServiceError) {
         res.status(err.statusCode).json({ error: err.message, ...(err.details ?? {}) });

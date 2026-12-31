@@ -852,9 +852,11 @@ export default function App() {
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     body: unknown,
     offlineLabel: string,
-    expectedVersion?: number
+    expectedVersion?: number,
+    /** For a request that must stay one document however many times it is sent, such as a draft the assistant prepared. */
+    sameRequestKey?: string
   ) => {
-    const idempotencyKey = createIdempotencyKey();
+    const idempotencyKey = sameRequestKey || createIdempotencyKey();
     if (isOffline) {
       const nextQueue = enqueueOfflineMutation(
         {
@@ -1192,8 +1194,19 @@ export default function App() {
         // Quotes, proformas and orders always remain drafts; final confirmation is invoice-only.
         confirmNow: draft.docKind === 'invoice' ? confirmNow : false,
       },
-      'ثبت سند از دستیار هوشمند'
+      'ثبت سند از دستیار هوشمند',
+      undefined,
+      draft.draftId ? `assistant-draft:${draft.draftId}` : undefined
     );
+    if (res?.replayed === true) {
+      showToast(
+        i18n.t(
+          'این پیش‌نویس قبلاً در بریس ذخیره شده است و دوباره ساخته نشد. آن را در فهرست فاکتورها باز کنید.',
+          'This draft was already saved in Beris and was not created again. Open it from the invoice list.'
+        )
+      );
+      return;
+    }
     showToast(
       confirmNow && draft.docKind === 'invoice'
         ? i18n.t('سند با موفقیت ثبت قطعی شد ✓', 'Invoice confirmed ✓')
