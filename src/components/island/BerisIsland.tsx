@@ -15,7 +15,6 @@ import {
   AlertCircle,
   ArrowUp,
   Bell,
-  Camera,
   Check,
   ChevronDown,
   Clock,
@@ -31,7 +30,6 @@ import {
   Search,
   Sparkles,
   Square,
-  Upload,
   WifiOff,
   X,
   type LucideIcon,
@@ -215,7 +213,7 @@ const WAVE_LONG = 22;
 /** The header element the island moves into on a desk screen. */
 export const ISLAND_HEADER_SLOT_ID = 'beris-island-slot';
 
-export function BerisIsland(props: BerisIslandProps) {
+export function BerisDock(props: BerisIslandProps) {
   const {
     isEn = false,
     sidebarCollapsed = false,
@@ -1261,33 +1259,22 @@ export function BerisIsland(props: BerisIslandProps) {
           {
             <div className="island-tools" hidden={isOpen}>
               {!isOpen && voiceButton}
-              {onTriggerScanCamera && (
+              {(onTriggerUploadFile || onTriggerScanCamera) && (
                 <button
                   type="button"
-                  onClick={onTriggerScanCamera}
-                  aria-label={tr('اسکن با دوربین', 'Scan with the camera')}
-                  title={tr('عکس فاکتور یا رسید؛ نتیجه برای بازبینی شما می‌آید', 'Photo of an invoice or receipt, sent to your review')}
+                  onClick={onTriggerUploadFile ?? onTriggerScanCamera}
+                  aria-label={tr('افزودن تصویر یا فایل', 'Attach an image or file')}
+                  title={tr('عکس، PDF یا فایل؛ مقصد بر اساس محیط کاری بررسی می‌شود', 'Photo, PDF or file; destination is checked against the active workspace')}
                   className="island-icon-btn island-press"
                 >
-                  <Camera className="w-[18px] h-[18px]" strokeWidth={1.75} />
-                </button>
-              )}
-              {onTriggerUploadFile && (
-                <button
-                  type="button"
-                  onClick={onTriggerUploadFile}
-                  aria-label={tr('بارگذاری فایل', 'Upload a file')}
-                  title={tr('تصویر، PDF یا فایل اکسل برای تحلیل', 'An image, PDF or spreadsheet to analyse')}
-                  className="island-icon-btn island-press island-roomy-only"
-                >
-                  <Upload className="w-[18px] h-[18px]" strokeWidth={1.75} />
+                  <Paperclip className="w-[18px] h-[18px]" strokeWidth={1.75} />
                 </button>
               )}
               <button
                 type="button"
                 onClick={(event) => go({ type: 'open', mode: 'conversation' }, { invoker: event.currentTarget })}
-                aria-label={tr('گفتگوهای قبلی با بریس', 'Earlier conversation with Beris')}
-                title={tr('گفتگوهای قبلی با بریس (Ctrl+J)', 'Earlier conversation with Beris (Ctrl+J)')}
+                aria-label={tr('تاریخچه گفتگوهای بریس', 'Beris conversation history')}
+                title={tr('تاریخچه گفتگوها (Ctrl+J)', 'Conversation history (Ctrl+J)')}
                 className="island-icon-btn island-press island-roomy-only island-capsule-hidden"
               >
                 <History className="w-[18px] h-[18px]" strokeWidth={1.75} />
@@ -1297,7 +1284,7 @@ export function BerisIsland(props: BerisIslandProps) {
                   type="button"
                   onClick={(event) => go({ type: 'open', mode: 'create' }, { invoker: event.currentTarget })}
                   aria-label={tr('ایجاد سریع', 'Quick create')}
-                  title={tr('ایجاد سریع (Ctrl+N)', 'Quick create (Ctrl+N)')}
+                  title={tr('ابزارها و قابلیت‌های بیشتر (Ctrl+N)', 'More tools and capabilities (Ctrl+N)')}
                   className="island-icon-btn island-press island-capsule-hidden"
                 >
                   <LayoutGrid className="w-[18px] h-[18px]" strokeWidth={1.75} />
@@ -1394,6 +1381,8 @@ export function BerisIsland(props: BerisIslandProps) {
   const island = (
     <div
       data-testid="beris-island-anchor"
+      data-dock-testid="beris-dock"
+      data-dock-placement="bottom"
       data-island-dock={topDocked ? 'top' : 'bottom'}
       className={`island-anchor no-print ${topDocked ? 'island-anchor-top ' : ''}${
         noRail ? 'island-anchor-no-rail' : sidebarCollapsed ? 'island-anchor-rail-collapsed' : 'island-anchor-rail-expanded'
@@ -1411,8 +1400,9 @@ export function BerisIsland(props: BerisIslandProps) {
           transition={transition}
           role={isOpen ? 'dialog' : 'region'}
           aria-modal={isOpen ? true : undefined}
-          aria-label={tr('نوار بریس: جست‌وجو، پرسش و ایجاد', 'Beris island: search, ask and create')}
+          aria-label={tr('داک هوشمند بریس: نوشتن، صدا، فایل و ابزارها', 'Beris smart dock: text, voice, files and tools')}
           data-testid="beris-island"
+          data-dock-testid="beris-dock-surface"
           data-island-mode={mode}
           data-minimized={minimized ? 'true' : 'false'}
           data-live-activity={live?.kind ?? 'none'}
@@ -1449,3 +1439,8 @@ export function BerisIsland(props: BerisIslandProps) {
   );
   return island;
 }
+
+/** Backwards-compatible export while callers migrate from the former island-as-dock name. */
+export const BerisIsland = BerisDock;
+export type BerisDockProps = BerisIslandProps;
+
