@@ -28,9 +28,11 @@ const snapshot = (id: string, name: string) => ({
 const A = { id: 'biz_a', name: 'فروشگاه الف', tradeSegment: 'x', demoUnlocked: false };
 const B = { id: 'biz_b', name: 'فروشگاه ب', tradeSegment: 'x', demoUnlocked: false };
 
-function serve(businesses: unknown[]) {
+function serve(businesses: unknown[], first?: (url: string) => Response | undefined) {
   const mock = vi.fn(async (url: string, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) : {};
+    const special = first?.(url);
+    if (special) return special;
     if (url === '/api/auth/businesses') return json({ businesses });
     if (url === '/api/auth/login') {
       if (body.password !== 'right') return json({ error: 'نام کاربری یا رمز عبور اشتباه است.' }, 401);
@@ -109,6 +111,61 @@ describe('opening the app', () => {
     expect(sent.people).toHaveLength(1);
     expect(sent.people[0].warehouseKeys).toEqual([sent.warehouses[0].key]);
     expect(JSON.parse(String(calls(mock, '/api/settings')[0][1]!.body)).trade.id).toBe('supermarket');
+  });
+
+  it('does not save the structure a second time when the owner tries again after a later step failed', async () => {
+    let settingsFailures = 1;
+    const mock = serve([], (url) =>
+      url === '/api/settings' && settingsFailures-- > 0 ? json({ error: 'ثبت صنف انجام نشد.' }, 500) : undefined
+    );
+    render(<App />);
+    await screen.findByRole('heading', { name: 'ساخت کسب‌وکار' });
+    type('نام کسب‌وکار', 'فروشگاه الف');
+    type('نام مالک', 'مالک');
+    type('شماره موبایل یا ایمیل', '09120000000');
+    type('رمز عبور', 'right-1');
+    fireEvent.click(screen.getByRole('button', { name: 'ساخت و ورود' }));
+    await screen.findByRole('heading', { name: 'فروشگاه الف را معرفی کنید' });
+    type('توضیح کسب‌وکار', 'سوپرمارکت دارم با یک انبار و ۲ کارمند');
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole('button', { name: 'ادامه' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ورود به برنامه' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('ثبت صنف انجام نشد.');
+    expect(calls(mock, '/api/setup/structure')).toHaveLength(1);
+    // The offices and warehouses are already stored: going back to change them would not be saved.
+    expect((screen.getByRole('button', { name: 'برگشت' }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ورود به برنامه' }));
+    expect((await screen.findByTestId('active-business')).textContent).toBe('فروشگاه الف');
+    expect(calls(mock, '/api/setup/structure')).toHaveLength(1);
+    expect(calls(mock, '/api/settings')).toHaveLength(2);
+  });
+
+  it('sends the same form under the same key when it is sent again, so a lost answer cannot save it twice', async () => {
+    let structureFailures = 1;
+    const mock = serve([], (url) => {
+      if (url === '/api/setup/structure' && structureFailures-- > 0) throw new TypeError('Failed to fetch');
+      return undefined;
+    });
+    render(<App />);
+    await screen.findByRole('heading', { name: 'ساخت کسب‌وکار' });
+    type('نام کسب‌وکار', 'فروشگاه الف');
+    type('نام مالک', 'مالک');
+    type('شماره موبایل یا ایمیل', '09120000000');
+    type('رمز عبور', 'right-1');
+    fireEvent.click(screen.getByRole('button', { name: 'ساخت و ورود' }));
+    await screen.findByRole('heading', { name: 'فروشگاه الف را معرفی کنید' });
+    type('توضیح کسب‌وکار', 'سوپرمارکت دارم با یک انبار و ۲ کارمند');
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByRole('button', { name: 'ادامه' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ورود به برنامه' }));
+    await screen.findByRole('alert');
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت و ورود به برنامه' }));
+    await screen.findByTestId('active-business');
+    const keys = calls(mock, '/api/setup/structure').map(([, init]) => (init!.headers as Record<string, string>)['Idempotency-Key']);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
   });
 
   it('asks for the password of the only business and says when it is wrong', async () => {
