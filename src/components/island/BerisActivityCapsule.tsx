@@ -352,7 +352,8 @@ export function BerisActivityCapsule({
       <section
         className={'beris-activity-capsule' + (expanded ? ' is-expanded' : '')}
         data-testid="beris-activity-capsule"
-        data-activity-kind={event?.kind ?? (commandBusy ? 'command' : 'system')}
+        data-presentation={expanded ? 'expanded' : 'compact'}
+        data-activity-kind={event?.kind ?? (commandBusy ? 'command' : preferencesOpen ? 'system' : 'system')}
         data-private={isPrivate ? 'true' : 'false'}
       >
         <div className="beris-activity-capsule-row">
