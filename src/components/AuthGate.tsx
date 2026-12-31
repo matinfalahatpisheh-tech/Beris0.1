@@ -31,7 +31,7 @@ const QUIET =
   'min-h-[44px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-xs font-medium cursor-pointer';
 
 /** Sign-in to an existing business, or registration of a new one when there is none yet. */
-export function AuthGate({ businesses, selectedId, onBack, onSignedIn }: AuthGateProps) {
+export function AuthGate({ businesses, selectedId, onBack, onDemoEnter, onSignedIn }: AuthGateProps) {
   const { t } = useI18n();
   const [registering, setRegistering] = useState(businesses.length === 0);
   const [businessId, setBusinessId] = useState(
