@@ -36,27 +36,25 @@ describe('Island: the resting pill carries every tool', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows microphone, camera, upload, history, the create grid and send in the pill', () => {
+  it('shows the core dock controls: voice, a unified attachment, history, tools and send', () => {
     const props = renderIsland();
-    const pill = island();
-    expect(within(pill).getByRole('button', { name: 'دستور صوتی' })).toBeTruthy();
-    expect(within(pill).getByRole('button', { name: 'ایجاد سریع' })).toBeTruthy();
-    expect(within(pill).getByRole('button', { name: 'ارسال به بریس' })).toBeTruthy();
+    const dock = island();
+    expect(within(dock).getByRole('button', { name: 'دستور صوتی' })).toBeTruthy();
+    expect(within(dock).getByRole('button', { name: 'ایجاد سریع' })).toBeTruthy();
+    expect(within(dock).getByRole('button', { name: 'ارسال به بریس' })).toBeTruthy();
 
-    fireEvent.click(within(pill).getByRole('button', { name: 'اسکن با دوربین' }));
-    expect(props.onTriggerScanCamera).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(pill).getByRole('button', { name: 'بارگذاری فایل' }));
+    fireEvent.click(within(dock).getByRole('button', { name: 'افزودن تصویر یا فایل' }));
     expect(props.onTriggerUploadFile).toHaveBeenCalledTimes(1);
+    expect(props.onTriggerScanCamera).not.toHaveBeenCalled();
     expect(mode()).toBe('idle');
 
-    fireEvent.click(within(pill).getByRole('button', { name: 'گفتگوهای قبلی با بریس' }));
+    fireEvent.click(within(dock).getByRole('button', { name: 'تاریخچه گفتگوهای بریس' }));
     expect(mode()).toBe('conversation');
   });
 
-  it('leaves out the camera and upload buttons when the shell gives no handler for them', () => {
+  it('leaves out the attachment action when the shell gives no attachment handler', () => {
     renderIsland({ onTriggerScanCamera: undefined, onTriggerUploadFile: undefined });
-    expect(screen.queryByRole('button', { name: 'اسکن با دوربین' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'بارگذاری فایل' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'افزودن تصویر یا فایل' })).toBeNull();
   });
 
   it('keeps the inbox button beside the pill even when nothing is waiting', () => {
