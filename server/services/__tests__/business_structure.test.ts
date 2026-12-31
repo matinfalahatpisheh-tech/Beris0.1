@@ -80,6 +80,20 @@ describe('first-run setup: the structure of the business', () => {
     expect(statusOf(() => saveBusinessStructureTx(db, owner, nameless))).toBe(400);
   });
 
+  it('refuses a person whose offices or warehouses are not sent as a list, in plain words, and saves nothing', () => {
+    const db = makeTeamDb();
+    const owner = addMember(db, { id: 'u_owner', role: 'admin' });
+    for (const links of [5, 'o1', { 0: 'o1' }]) {
+      const odd = structure() as unknown as { people: Array<Record<string, unknown>> };
+      odd.people[0].officeKeys = links;
+      expect(statusOf(() => saveBusinessStructureTx(db, owner, odd as never))).toBe(400);
+      odd.people[0].officeKeys = ['o1'];
+      odd.people[0].warehouseKeys = links;
+      expect(statusOf(() => saveBusinessStructureTx(db, owner, odd as never))).toBe(400);
+    }
+    expect(getBusinessStructure(db, BIZ).offices).toEqual([]);
+  });
+
   it('makes the first warehouse the default one when the business had none', () => {
     const db = makeTeamDb();
     db.exec('DELETE FROM warehouses');

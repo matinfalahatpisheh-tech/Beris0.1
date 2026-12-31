@@ -45,6 +45,15 @@ function named<T extends { name: string }>(list: T[] | undefined, what: string, 
   return items;
 }
 
+/** The offices or warehouses a person is placed in: a list of the form's keys, or nothing. */
+function linkKeys(value: unknown): unknown[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new HttpServiceError(400, 'دفترها و انبارهای انتخاب‌شده برای کارکنان درست فرستاده نشده است. فرم را دوباره پر کنید.');
+  }
+  return value;
+}
+
 export function getBusinessStructure(db: DatabaseSync, businessId: string): BusinessStructure {
   const offices = db
     .prepare('SELECT id, name, location, activities FROM offices WHERE business_id = ? ORDER BY rowid')
@@ -152,8 +161,8 @@ export function saveBusinessStructureTx(db: DatabaseSync, actor: LifecycleActor,
       const id = newId('emp');
       insertEmployee.run(id, businessId, text(person.name), text(person.duties) || DEFAULT_DUTY, todayIsoDate(), nowIso);
       placed.run(businessId, id);
-      for (const key of person.officeKeys ?? []) inOffice.run(businessId, officeOf(key), id);
-      for (const key of person.warehouseKeys ?? []) inWarehouse.run(businessId, warehouseOf(key), id);
+      for (const key of linkKeys(person.officeKeys)) inOffice.run(businessId, officeOf(key), id);
+      for (const key of linkKeys(person.warehouseKeys)) inWarehouse.run(businessId, warehouseOf(key), id);
     }
 
     if (warehouses.length > 0) repairPlaceholderWarehousePolicies(db, businessId);
