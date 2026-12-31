@@ -52,6 +52,16 @@ describe('BerisActivityCapsule', () => {
     expect(screen.queryByRole('button', { name: /بارگذاری|upload/i })).toBeNull();
   });
 
+
+  it('exposes compact and expanded presentations with an independent disclosure control', async () => {
+    addSlots();
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event()} />);
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(capsule.getAttribute('data-presentation')).toBe('compact');
+    fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات فعالیت' }));
+    expect(capsule.getAttribute('data-presentation')).toBe('expanded');
+    expect(screen.getByRole('button', { name: /رفتن به فاکتور خرید تأمین‌کننده/ })).toBeTruthy();
+  });
   it('redacts private event titles and details', async () => {
     addSlots();
     render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event({ privacy: 'private', title: 'حقوق آقای الف', subtitle: 'مبلغ محرمانه' })} />);
