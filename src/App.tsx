@@ -74,6 +74,7 @@ import { buildI18nValue, I18nContext } from './i18n/index.tsx';
 import {
   type AssistantDraftPreview,
   type CheckPrefill,
+  type ExpensePrefill,
   CommandDraftSheet,
   DetailPanel,
   type DetailPanelItem,
@@ -385,6 +386,7 @@ export default function App() {
   const [quickModal, setQuickModal] = useState<QuickModalKind>(null);
   const [initialModalPartyId, setInitialModalPartyId] = useState<string | undefined>(undefined);
   const [checkPrefill, setCheckPrefill] = useState<CheckPrefill | null>(null);
+  const [expensePrefill, setExpensePrefill] = useState<ExpensePrefill | null>(null);
   const [importWizardOpen, setImportWizardOpen] = useState(false);
   const [historicalDocumentOpen, setHistoricalDocumentOpen] = useState(false);
   const [workbookIntelligenceOpen, setWorkbookIntelligenceOpen] = useState(false);
@@ -1030,18 +1032,13 @@ export default function App() {
       );
       setDraftSheetOpen(true);
     } else if (parsed.action === 'create_expense_draft' && parsed.expenseAmountRial) {
-      await apiMutate(
-        '/api/expenses',
-        'POST',
-        {
-          title: parsed.expenseTitle || rawText,
-          amountRial: parsed.expenseAmountRial,
-          paymentSource: parsed.paymentMode === 'bank' ? 'bank' : 'cash',
-          dateIso: todayIsoDate(),
-        },
-        'ثبت هزینه از دستور دستیار'
-      );
-      showToast(`هزینه «${parsed.expenseTitle}» ثبت شد ✓`);
+      // What was read from the command is only a suggestion: the person checks it in the form and posts it.
+      setExpensePrefill({
+        title: parsed.expenseTitle || rawText,
+        amountRial: parsed.expenseAmountRial,
+        paymentSource: parsed.paymentMode === 'bank' ? 'bank' : 'cash',
+      });
+      setQuickModal('expense');
     } else if (data.draftPreview) {
       setDraftPreview({
         ...data.draftPreview,
@@ -3005,10 +3002,12 @@ export default function App() {
             products={workspace.products}
             initialPartyId={initialModalPartyId}
             prefillCheck={checkPrefill}
+            prefillExpense={expensePrefill}
             currentLiquidRial={currentLiquidRial}
             onClose={() => {
               setQuickModal(null);
               setCheckPrefill(null);
+              setExpensePrefill(null);
               setInitialModalPartyId(undefined);
             }}
             onRestartOnboarding={() => {

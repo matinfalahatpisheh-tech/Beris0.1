@@ -540,6 +540,13 @@ export interface CheckPrefill {
   providerName?: string;
 }
 
+/** An expense read from a typed or spoken command: shown in the form, posted only by the person. */
+export interface ExpensePrefill {
+  title: string;
+  amountRial: number;
+  paymentSource: 'cash' | 'bank';
+}
+
 export type QuickModalKind =
   | 'sale'
   | 'purchase'
@@ -574,6 +581,7 @@ export function QuickActionModal({
   products,
   initialPartyId,
   prefillCheck,
+  prefillExpense,
   currentLiquidRial = 0,
   onClose,
   onSubmitInvoice,
@@ -589,6 +597,7 @@ export function QuickActionModal({
   products: Product[];
   initialPartyId?: string;
   prefillCheck?: CheckPrefill | null;
+  prefillExpense?: ExpensePrefill | null;
   currentLiquidRial?: number;
   onClose: () => void;
   onSubmitInvoice: (payload: Record<string, unknown>) => Promise<void>;
@@ -710,6 +719,15 @@ export function QuickActionModal({
       }
     }
   }, [modalType, prefillCheck, today]);
+
+  useEffect(() => {
+    if (modalType === 'expense' && prefillExpense) {
+      setExpTitle(prefillExpense.title.slice(0, 120));
+      const readRial = prefillExpense.amountRial;
+      setExpAmountToman(Number.isSafeInteger(readRial) && readRial > 0 ? rialToToman(readRial) : 0);
+      setExpSource(prefillExpense.paymentSource);
+    }
+  }, [modalType, prefillExpense]);
 
   useEffect(() => {
     if (!modalType) return;
@@ -871,7 +889,7 @@ export function QuickActionModal({
             {modalType === 'sale_return' && 'ثبت برگشت از فروش'}
             {modalType === 'purchase_return' && 'ثبت برگشت از خرید'}
             {modalType === 'check' && (prefillCheck ? 'تأیید چک استخراج‌شده از عکس' : 'ثبت دریافت چک صیادی')}
-            {modalType === 'expense' && 'ثبت هزینه جدید'}
+            {modalType === 'expense' && (prefillExpense ? 'تأیید هزینهٔ خوانده‌شده از دستور' : 'ثبت هزینه جدید')}
             {modalType === 'party' && 'افزودن مشتری / تأمین‌کننده'}
             {modalType === 'settlement' && 'ثبت دریافت یا پرداخت وجه (تسویه)'}
             {modalType === 'product' && 'تعریف کالای جدید در انبار'}
@@ -1366,6 +1384,11 @@ export function QuickActionModal({
 
         {modalType === 'expense' && (
           <div className="space-y-3">
+            {prefillExpense && (
+              <div className="p-3 rounded-xl bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-xs font-semibold leading-relaxed">
+                این هزینه از دستور شما خوانده شد و هنوز ثبت نشده است. شرح، مبلغ و محل پرداخت را بررسی کنید و بعد ثبت کنید.
+              </div>
+            )}
             <div>
               <label className="text-xs text-[var(--text-secondary)]">شرح هزینه</label>
               <input
@@ -1400,7 +1423,7 @@ export function QuickActionModal({
             </div>
             <button
               type="button"
-              disabled={busy || !expTitle.trim()}
+              disabled={busy || !expTitle.trim() || expAmountToman <= 0}
               onClick={async () => {
                 setError(null);
                 setBusy(true);
