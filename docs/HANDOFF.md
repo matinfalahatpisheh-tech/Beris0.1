@@ -285,7 +285,7 @@ model on a stronger computer; more analyses for "ask your data"; a screen to edi
 
 The first machine pulled `full-project` from the second remote `beris` (fast-forward to `7d53c6b`). Its old local
 database was moved to `data/backups/business-before-github-update-2026-12-31.db` (ignored by git) before the switch.
-Nothing below has been pushed.
+Everything below was pushed to `beris/full-project` on 2026-12-31 at the owner's request (see the last section).
 
 ### What changed
 
@@ -417,4 +417,26 @@ for every business and every role, and a strict last check of logic and appearan
 - With no model, a question outside the assistant's rules gets the general money summary instead of «این را
   نمی‌دانم» (seen with «چند پیش‌نویس منتظر تأیید است؟»). The figures in that summary are right; the answer is to
   another question.
+
+### Pushed, and the test build handed out (2026-12-31)
+
+- The owner asked for commit and push. `full-project` went to the remote `beris`
+  (`github.com/matinfalahatpisheh-tech/Beris0.1`), 78 commits, `7d53c6b..336b037`, then the commit that holds this
+  note. `origin` (`mr-bayati-1378/hesabdari`) was not pushed to. `data/business.db` and the workbook in `wanted/`
+  were left out of both commits.
+- The owner asked for an exe to test on another computer. `npm run build:exe` made `build/exe/Beris.exe`
+  (103 MB, build `336b037-202612310922`, Node 26.13). There is no `license-public-key.pem` in the repo root, so
+  this build asks for no licence.
+- **What to hand out**: `build/Beris-test-2026-12-31/` or the zip beside it (41 MB). It holds `Beris.exe` and
+  `راهنما.txt` and nothing else. **Never hand out `build/exe/` itself**: its `data/` holds a real business's
+  imported books from 2026-12-29. That folder survived the rebuild unchanged (same checksum before and after)
+  and a copy is in `build/exe-data-backup-2026-12-31/`. All of `build/` is ignored by git.
+- Checked on the handed-out exe, started in its own empty folder: it took port 3001 (3000 was busy), served the
+  built client, and `node scripts/exe-smoke.mjs http://localhost:3001` passed 15 of 15: a new business registers
+  and starts with no goods, parties or documents; a purchase of 40 raises stock to 40, adds balanced entries of
+  28,000,000 rial and leaves the invoice unpaid in the supplier's name; the change mark moves; a sale of 5 leaves
+  35; selling 500 is refused; the assistant names the customer from that business's own sale; nothing is answered
+  without a session and a signed-out session is refused. The business made by the check was deleted afterwards.
+- The exe answers the same computer only (`HOST=127.0.0.1`), so several roles can be tried on it only in several
+  browser windows of that one computer. It was not run on a second computer or on another Windows version here.
 

@@ -11,6 +11,11 @@ Read `docs/HANDOFF.md` first: it says what has been built, what was decided, wha
 - Write the test first and watch it fail. Check UI changes in a browser, light and dark, at about 1280px wide.
 - Never commit `.env`. On branch `full-project` the demo database in `data/` is tracked at the owner's request: stop the
   server before committing it, and never put real customer data there. Push only when asked.
+- The Windows test build (`npm run build:exe`) is handed out as a folder that holds only `Beris.exe` and a guide
+  (`build/Beris-test-<date>/`), checked with `node scripts/exe-smoke.mjs`. `build/exe/data/` may hold a real
+  business's books: it never leaves this machine and a rebuild must leave it as it was.
+- An open screen follows the business through the change mark (`server/services/changeMark.ts`,
+  `src/lib/liveWorkspace.ts`). A screen that loads lists of its own reloads them when `workspace.changeMark` moves.
 
 ## Standards every change follows (owner's rule, 2026-12-30)
 
