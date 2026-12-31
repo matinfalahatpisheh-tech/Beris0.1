@@ -32,6 +32,8 @@ export interface IslandPageContext {
   id: string;
   /** Shown in place of a figure, e.g. the name of the screen whose action this is. */
   title?: string;
+  /** The part of the page under the header once the person has scrolled; shown in place of the figure. */
+  section?: string;
   fact?: IslandPageFact;
   action?: IslandPageAction;
   /** Search hint scoped to the page; absent where the default hint fits. */

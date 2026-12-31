@@ -42,6 +42,21 @@ describe('island page strip', () => {
     expect(props.onCreateAction).toHaveBeenCalledWith('sale');
   });
 
+  it('names the part of the page in place of the figure, and goes back to the top from there', () => {
+    const onBackToTop = vi.fn();
+    renderIsland({ pageContext: { ...SALES, section: 'فهرست فاکتورها' }, onBackToTop });
+    const strip = screen.getByTestId('island-page-strip');
+    expect(within(strip).queryByText('۹۰۰٬۰۰۰ تومان')).toBeNull();
+    fireEvent.click(within(strip).getByRole('button', { name: 'فهرست فاکتورها، بازگشت به بالای صفحه' }));
+    expect(onBackToTop).toHaveBeenCalled();
+    expect(within(strip).getByRole('button', { name: 'فروش جدید' })).toBeTruthy();
+  });
+
+  it('names the part of a page that has no figure or action of its own', () => {
+    renderIsland({ pageContext: { id: 'system_admin/settings', section: 'دسترسی و امنیت' } });
+    expect(within(screen.getByTestId('island-page-strip')).getByText('دسترسی و امنیت')).toBeTruthy();
+  });
+
   it('sends a scan action to the camera', () => {
     const props = renderIsland({ pageContext: { id: 'work_center/ocr', action: { label: 'عکس فاکتور', run: { type: 'scan' } } } });
     fireEvent.click(screen.getByRole('button', { name: 'عکس فاکتور' }));

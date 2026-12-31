@@ -11,7 +11,7 @@ import {
   type ReactNode,
   useLayoutEffect,
 } from 'react';
-import { motion, useMotionValue, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useMotionValue, useReducedMotion } from 'motion/react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
@@ -149,6 +149,8 @@ export interface BerisIslandProps {
   noRail?: boolean;
   /** The current page's figure and main action, shown as a strip above the resting row. */
   pageContext?: IslandPageContext | null;
+  /** Runs when the person presses the name of the part of the page they are in. */
+  onBackToTop?: () => void;
   /** Show the Alt+N hint beside the page action (Pro mode at a desk). The shortcut itself always works. */
   showPageShortcut?: boolean;
 }
@@ -261,6 +263,7 @@ export function BerisIsland(props: BerisIslandProps) {
     tabsPersistent = false,
     noRail = false,
     pageContext = null,
+    onBackToTop,
     showPageShortcut = false,
   } = props;
 
@@ -865,6 +868,7 @@ export function BerisIsland(props: BerisIslandProps) {
     Boolean(mobileTabs),
     tabsPersistent,
     showStrip ? pageContext?.id : '',
+    showStrip ? pageContext?.section ?? '' : '',
   ].join('|');
 
   const sizeClass = minimized
@@ -1122,6 +1126,16 @@ export function BerisIsland(props: BerisIslandProps) {
     </button>
   );
 
+  // The figure and the name of the part of the page trade places the way a large title settles into a bar:
+  // the old one lifts away, the new one rises into focus.
+  const whereMotion = reduced
+    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 }, transition: reducedFade }
+    : {
+        initial: { opacity: 0, y: 8, filter: 'blur(6px)' },
+        animate: { opacity: 1, y: 0, filter: 'blur(0px)' },
+        exit: { opacity: 0, y: -6, filter: 'blur(4px)', transition: { duration: 0.12, ease: [0.4, 0, 1, 1] as const } },
+        transition: { type: 'spring' as const, bounce: 0, duration: 0.34 },
+      };
   // This page's own figure and main action, inside the one row.
   const pageStrip = showStrip && pageContext && (
             <motion.div
@@ -1132,8 +1146,22 @@ export function BerisIsland(props: BerisIslandProps) {
               animate={{ opacity: 1, y: 0 }}
               transition={fadeIn}
             >
-              {pageContext.fact ? (
-                <p className="island-context-fact">
+              <AnimatePresence mode="wait" initial={false}>
+              {pageContext.section ? (
+                <motion.button
+                  key={`where-${pageContext.section}`}
+                  type="button"
+                  className="island-context-where island-press"
+                  aria-label={tr(`${pageContext.section}، بازگشت به بالای صفحه`, `${pageContext.section}, back to top`)}
+                  title={tr('بازگشت به بالای صفحه', 'Back to top')}
+                  onClick={() => onBackToTop?.()}
+                  {...whereMotion}
+                >
+                  <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                  <span>{pageContext.section}</span>
+                </motion.button>
+              ) : pageContext.fact ? (
+                <motion.p key="fact" className="island-context-fact" {...whereMotion}>
                   <span className="island-context-label">{pageContext.fact.label}</span>
                   <span
                     className={`island-context-value tabular-nums ${
@@ -1142,12 +1170,13 @@ export function BerisIsland(props: BerisIslandProps) {
                   >
                     {pageContext.fact.value}
                   </span>
-                </p>
+                </motion.p>
               ) : pageContext.title ? (
-                <p className="island-context-fact">
+                <motion.p key="title" className="island-context-fact" {...whereMotion}>
                   <span className="island-context-value">{pageContext.title}</span>
-                </p>
+                </motion.p>
               ) : null}
+              </AnimatePresence>
               {pageContext.action && (
                 <button
                   type="button"
@@ -1337,7 +1366,7 @@ export function BerisIsland(props: BerisIslandProps) {
           {live.count ? <span className="tabular-nums">{fmtNum(live.count)}</span> : null}
         </button>
       )}
-      {topDocked && !isOpen && !takeover && !query && (
+      {topDocked && !isOpen && !takeover && !query && !(showStrip && pageContext?.section) && (
         <kbd className="island-kbd island-top-kbd" aria-hidden="true">
           Ctrl K
         </kbd>

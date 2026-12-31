@@ -69,6 +69,7 @@ import { IdentityAvatar } from './os/IdentityAvatar.tsx';
 import { WorkspaceSwitcher } from './os/WorkspaceSwitcher.tsx';
 import { PersonalizeSheet } from './PersonalizeSheet.tsx';
 import { buildIslandPageContext, type IslandPageContext } from './island/pageContext.ts';
+import { useActivePageSection } from './island/pageSection.ts';
 import { useExperienceData } from './simple/ExperienceData.tsx';
 import { usePrimaryActionVisible } from './simple/primaryVisibility.ts';
 import { SimpleTabBar } from './simple/SimpleTabBar.tsx';
@@ -560,6 +561,9 @@ export function OsShellLayout({
 
   // What the island says about this page: its figure and main action. On a Simple section screen the
   // page already shows both, so the island only offers the action once it has scrolled out of view.
+  // Once the person scrolls, the island names the part of the page they are reading.
+  const pageKey = `${activePillar}/${activeSubTarget ?? ''}`;
+  const pageSection = useActivePageSection(pageKey, !isSimpleShell);
   const pageContext = useMemo<IslandPageContext | null>(() => {
     if (isSimpleShell && simpleHubOpen) {
       if (primaryActionVisible) return null;
@@ -568,7 +572,7 @@ export function OsShellLayout({
       if (!hub.primary || !run || run.type === 'open') return null;
       return { id: `simple/${simpleTab}`, title: hub.title, action: { label: hub.primary.label, run } };
     }
-    return buildIslandPageContext({
+    const base = buildIslandPageContext({
       pillar: activePillar,
       subTarget: activeSubTarget,
       kpis: experience.kpis,
@@ -579,7 +583,9 @@ export function OsShellLayout({
       isEn,
       catalogueHolds: catalogueShows ?? (servicesOnlyCatalogue ? 'services' : 'goods'),
     });
-  }, [isSimpleShell, simpleHubOpen, primaryActionVisible, simpleTab, hubInput, activePillar, activeSubTarget, experience, navPermissions, isEn, servicesOnlyCatalogue, catalogueShows]);
+    if (!pageSection || isSimpleShell) return base;
+    return base ? { ...base, section: pageSection } : { id: pageKey, section: pageSection };
+  }, [isSimpleShell, simpleHubOpen, primaryActionVisible, simpleTab, hubInput, activePillar, activeSubTarget, experience, navPermissions, isEn, servicesOnlyCatalogue, catalogueShows, pageSection, pageKey]);
 
   const handleNavClick = (pillar: OsPillarId, subTarget?: string) => {
     // Map registry 'review' back to legacy App.tsx subTarget alias 'ocr' when in work_center
@@ -1180,6 +1186,7 @@ export function OsShellLayout({
           noRail={isSimpleShell}
           tabsPersistent={isSimpleShell}
           pageContext={pageContext}
+          onBackToTop={() => window.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })}
           showPageShortcut={!isSimpleShell}
           roleId={activeRoleId}
           navPermissions={navPermissions}
