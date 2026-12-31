@@ -281,3 +281,47 @@ the analysis for free wording.
 Next, in the owner's order: host the licence server and wire its address and key into the customer build; a real
 model on a stronger computer; more analyses for "ask your data"; a screen to edit the business structure.
 
+## Added on 2026-12-31 (branch `full-project`, first machine)
+
+The first machine pulled `full-project` from the second remote `beris` (fast-forward to `7d53c6b`). Its old local
+database was moved to `data/backups/business-before-github-update-2026-12-31.db` (ignored by git) before the switch.
+Nothing below has been pushed.
+
+### What changed
+
+- **Logic fixes from the code reading.** Four branches were merged: the 12-30 audit of setup, licence and ask your
+  data; server permissions and scope; accounting and stock; AI-read numbers and human confirmation. The per-finding
+  status, the owner's open decisions and the side effects are in
+  `docs/audits/2026-12-29-code-reading-findings.md`, section «وضعیت در پایان روز 2026-12-31». Migration 048
+  (`048_idempotency_owner`) is the newest. Invoices now store who posted them (`confirmedBy`).
+- **Two fixes met.** A repeated request key with other contents is refused (409), but a draft the assistant
+  prepared is one document whatever is pressed on it later, so `/api/invoices` judges an `assistant-draft:` key by
+  the key alone (`server.ts`).
+- **Calm pages.** Every page opens with its title, main action and work; summaries, filters' explanations and
+  secondary panels wait behind one disclosure (`src/components/os/MoreDetails.tsx`, remembered per page). The rule
+  is section 14 of `docs/design-tokens.md`. Settings are grouped under three headings.
+- **Sidebar.** One group is open at a time (the active one unless the person opens another), so the whole menu fits
+  the height without an inner scrollbar. In-page tab bars hide while the open sidebar already lists the same pages.
+  «تدارکات و کنترل سازمانی» is now in the menu.
+- **Island.** In the header it shows the page's figure under a small caption, so the figure is never cut. Once the
+  person scrolls it names the page, then the section under the header (`src/components/island/pageSection.ts`:
+  the first `h1`, every `h2`, and anything marked `data-island-section`); pressing the name goes back to the top,
+  and the search field folds to its magnifier meanwhile. A page with no `h2` shows only its title: mark its parts
+  with `data-island-section="…"` to name them.
+
+### Checked, and how
+
+- `npx tsc --noEmit` clean; `npm run build` succeeds.
+- Whole suite after all merges: 230 files, 1300 passed, 2 skipped, 1 failed (the assistant-draft replay above);
+  that one was fixed and its file and the request-key file pass together. The whole suite was not run again after
+  that one-line fix.
+- In a browser at 1280px: the calm pages in light and dark (several also at 640px), the island at the top and
+  scrolled on home, ledger, settings and my desk, the cash-flow card with its new lines, the expense form.
+- **Not looked at in a browser**: most screens touched by the logic fixes (photo review locks, cheque photo form,
+  old-document doubt box, the pause after several large invoices, the returns tab button, the 403 and 409 answers).
+
+### Sign-in drops in development
+
+After a hot reload or a full reload the app goes back to the sign-in page. With the stricter session check (2.16)
+a token whose session row is gone is refused, so a restart of the dev server with a fresh session table signs
+everybody out. Not investigated further.
