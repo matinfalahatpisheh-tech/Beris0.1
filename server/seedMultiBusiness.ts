@@ -291,6 +291,7 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
   const workItems = sourceRows(sourceDb, 'work_items');
 
   const usersByBusiness = groupRows(users, 'business_id');
+  const userById = new Map(users.map((user) => [text(user.user_id), user]));
   const ownerByBusiness = new Map<string, string>();
   for (const [businessId, businessUsers] of usersByBusiness) {
     const owner = businessUsers.find((user) => text(user.role) === 'owner');
@@ -959,8 +960,8 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
 
     for (const row of sourceBusinessRows) {
       const businessId = text(row.business_id);
-      const owner = businessOwners.get(businessId);
       const ownerId = ownerByBusiness.get(businessId) ?? '';
+      const owner = userById.get(ownerId);
       insertAudit.run(
         'aud_dataset_seed_' + businessId,
         businessId,
