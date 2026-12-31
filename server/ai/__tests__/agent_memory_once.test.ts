@@ -78,6 +78,9 @@ describe('a draft the assistant prepares', () => {
     const prepare = chatAnswer('', [{ id: 'c1', name: 'prepare_document_draft', args: { invoiceType: 'sale', partyName: 'رضایی', items: [{ productName: 'شیر', qty: 2 }] } }]);
     const first = await runBusinessAgent({ question: 'برای رضایی ۲ شیر فاکتور کن', snapshot: makeSnapshot(), session: owner, ai: await aiAnswering(prepare, chatAnswer('آماده شد.')) });
     const second = await runBusinessAgent({ question: 'برای رضایی ۲ شیر فاکتور کن', snapshot: makeSnapshot(), session: owner, ai: await aiAnswering(prepare, chatAnswer('آماده شد.')) });
+    // If the fake model did not answer, this says why, instead of a bare "undefined" below.
+    expect(first.aiStatus).toMatchObject({ fallbackUsed: false });
+    expect(second.aiStatus).toMatchObject({ fallbackUsed: false });
     expect(first.preparedDraft?.draftId).toMatch(/^agd_.{8,}/);
     expect(second.preparedDraft?.draftId).toMatch(/^agd_.{8,}/);
     expect(second.preparedDraft?.draftId).not.toBe(first.preparedDraft?.draftId);
