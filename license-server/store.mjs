@@ -31,11 +31,18 @@ export function openStore(file) {
   const find = (key) => db.prepare('SELECT * FROM licenses WHERE license_key = ?').get(normalizeKey(key));
 
   return {
-    /** @returns {string} the new licence key */
+    /**
+     * @param {{ customer: string, days?: number | null, nowIso?: string }} licence `days` left out: no end date
+     * @returns {string} the new licence key
+     */
     create({ customer, days = null, nowIso = new Date().toISOString() }) {
       if (!String(customer ?? '').trim()) throw new Error('customer is required');
+      // A mistyped number must not quietly become a licence that never ends.
+      if (days !== null && !(Number.isInteger(days) && days > 0)) {
+        throw new Error('days must be a whole number above zero (leave it out for a licence without an end date)');
+      }
       const key = newLicenseKey();
-      const validUntil = days ? new Date(Date.parse(nowIso) + Number(days) * 86_400_000).toISOString() : null;
+      const validUntil = days ? new Date(Date.parse(nowIso) + days * 86_400_000).toISOString() : null;
       db.prepare('INSERT INTO licenses (license_key, customer, valid_until_iso, created_at) VALUES (?, ?, ?, ?)').run(key, String(customer).trim(), validUntil, nowIso);
       return key;
     },

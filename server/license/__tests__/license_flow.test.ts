@@ -104,6 +104,14 @@ describe('activating Beris online', () => {
     expect(currentLicense(machine('pc-1')).state).toBe('active');
   });
 
+  it('does not turn a mistyped number of days into a licence without an end date', () => {
+    for (const days of [Number('3o'), 0, -30, 1.5]) expect(() => store.create({ customer: 'پخش بهار', days })).toThrow();
+    expect(store.list()).toHaveLength(0);
+    store.create({ customer: 'پخش بهار', days: 365, nowIso: '2026-12-30T08:00:00.000Z' });
+    store.create({ customer: 'پخش بهار' });
+    expect(store.list().map((row) => row.valid_until_iso)).toEqual(['2027-12-30T08:00:00.000Z', null]);
+  });
+
   it('says so when the licence server cannot be reached', async () => {
     const offline = (async () => { throw new Error('network'); }) as unknown as typeof fetch;
     await expect(activateLicense('BRS-AAAA-BBBB-CCCC', machine('pc-1'), offline)).rejects.toMatchObject({ statusCode: 503 });
