@@ -76,7 +76,7 @@ The classifier can suggest a route, never silently switch an operation to anothe
 
 ### 3.2 Activity model
 
-Replace the current ad-hoc live status derivation with a typed activity lifecycle. Keep compatibility adapters while migrating existing `CapsuleEvent` and `liveActivity` producers.
+Extend the existing typed `CapsuleEvent`, `CapsuleMachineSnapshot` and `capsuleReducer` contracts in `src/components/os/capsuleTypes.ts`; do not create a competing second state machine. Add stable activity metadata, audience/scope, privacy classification, persisted timer timestamps and user-configurable presentation preferences through backwards-compatible adapters. Preserve the current queue and permission-filtering behavior while tests are migrated.
 
 Suggested model:
 
@@ -314,7 +314,7 @@ Do not distribute a test executable containing business data. Production hosting
 
 ## 12. Reference sources
 
-- Apple Human Interface Guidelines, Live Activities (current guidance, updated 13 October 2026): https://developer.apple.com/design/human-interface-guidelines/live-activities
+- Apple Human Interface Guidelines, Live Activities: https://developer.apple.com/design/human-interface-guidelines/live-activities
 - W3C, Web Content Accessibility Guidelines (WCAG) 2.2: https://www.w3.org/TR/WCAG22/
 - W3C WAI-ARIA Authoring Practices, Combobox: https://www.w3.org/WAI/ARIA/apg/patterns/combobox/
 - W3C WAI-ARIA Authoring Practices, Disclosure: https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/
