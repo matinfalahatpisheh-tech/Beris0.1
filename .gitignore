@@ -12,3 +12,6 @@ data/
 # Licence server: private key and the list of licences stay on the vendor's machine
 license-server/data/
 data/license.json
+
+# Working copies that agents make; not part of the project (and Tailwind must not scan them)
+.claude/worktrees/

@@ -38,7 +38,9 @@ export default defineConfig(() => {
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // Agents work in copies of the project under .claude/worktrees; a build or an edit there must not
+      // reload the page of the person using this server (it signs them out). The database is not source.
+      watch: process.env.DISABLE_HMR === 'true' ? null : { ignored: ['**/.claude/**', '**/data/**'] },
     },
     test: {
       // HTTP-security suites seed a shared SQLite database; serialize files to avoid lock races.
