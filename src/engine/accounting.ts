@@ -1651,37 +1651,57 @@ export function computeBalanceSheet(
 }
 
 export function computeCashFlowStatement(entries: JournalEntry[]): CashFlowStatementSummary {
+  let openingAndCapitalRial = 0;
   let operatingCashInRial = 0;
   let operatingCashOutRial = 0;
   const docIds: string[] = [];
 
   for (const entry of entries) {
     let touched = false;
+    // Net per document, so moving money between the cash box and the bank is neither money in nor out.
+    let cashNetRial = 0;
+    let equityNetRial = 0;
     for (const line of entry.lines) {
       if (line.accountCode === '1010' || line.accountCode === '1020') {
-        operatingCashInRial += line.debitRial;
-        operatingCashOutRial += line.creditRial;
+        cashNetRial += line.debitRial - line.creditRial;
         touched = true;
+      } else if (line.accountCode === '3100') {
+        equityNetRial += line.creditRial - line.debitRial;
       }
     }
-    if (touched) docIds.push(entry.referenceId);
+    if (!touched) continue;
+    docIds.push(entry.referenceId);
+    // The part of this document's cash that the opening balance or the owners account for is not operations.
+    const fromOwnersRial =
+      Math.sign(cashNetRial) === Math.sign(equityNetRial)
+        ? Math.sign(cashNetRial) * Math.min(Math.abs(cashNetRial), Math.abs(equityNetRial))
+        : 0;
+    const operatingRial = cashNetRial - fromOwnersRial;
+    openingAndCapitalRial += fromOwnersRial;
+    if (operatingRial > 0) operatingCashInRial += operatingRial;
+    else operatingCashOutRial -= operatingRial;
   }
 
   const netOperatingCashFlowRial = operatingCashInRial - operatingCashOutRial;
+  const endingCashAndBankRial = openingAndCapitalRial + netOperatingCashFlowRial;
 
   return {
+    openingAndCapitalRial,
     operatingCashInRial,
     operatingCashOutRial,
     netOperatingCashFlowRial,
-    endingCashAndBankRial: netOperatingCashFlowRial,
+    endingCashAndBankRial,
     trace: {
       label: 'صورت جریان وجوه نقد',
-      formula: 'جمع ورودی نقد و بانک (بدهکار ۱۰۱۰ و ۱۰۲۰) − جمع خروجی نقد و بانک (بستانکار ۱۰۱۰ و ۱۰۲۰)',
+      formula:
+        'ورودی و خروجی نقد و بانک (۱۰۱۰ و ۱۰۲۰) در هر سند، جدا از بخشی که طرف آن سرمایه و مانده افتتاحیه (۳۱۰۰) است؛ جابه‌جایی میان صندوق و بانک شمرده نمی‌شود',
       documentIds: Array.from(new Set(docIds)),
       details: [
-        `ورودی نقد و بانک: ${formatToman(operatingCashInRial)}`,
-        `خروجی نقد و بانک: ${formatToman(operatingCashOutRial)}`,
+        `مانده افتتاحیه و سرمایه: ${formatToman(openingAndCapitalRial)}`,
+        `ورودی نقد عملیاتی: ${formatToman(operatingCashInRial)}`,
+        `خروجی نقد عملیاتی: ${formatToman(operatingCashOutRial)}`,
         `خالص جریان نقد عملیاتی: ${formatToman(netOperatingCashFlowRial)}`,
+        `مانده نقد و بانک: ${formatToman(endingCashAndBankRial)}`,
       ],
     },
   };

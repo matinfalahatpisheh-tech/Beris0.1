@@ -707,6 +707,8 @@ export interface BalanceSheetSummary {
 }
 
 export interface CashFlowStatementSummary {
+  /** Cash and bank money that came from the opening balance and the owners, less what they took out. */
+  openingAndCapitalRial: number;
   operatingCashInRial: number;
   operatingCashOutRial: number;
   netOperatingCashFlowRial: number;
