@@ -1,0 +1,117 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, vi } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { BerisActivityCapsule } from '../BerisActivityCapsule.tsx';
+import type { CapsuleEvent } from '../../os/capsuleTypes.ts';
+import { ISLAND_HEADER_SLOT_ID, ISLAND_MOBILE_CAPSULE_SLOT_ID } from '../slotIds.ts';
+
+function addSlots() {
+  const desktop = document.createElement('div');
+  desktop.id = ISLAND_HEADER_SLOT_ID;
+  const mobile = document.createElement('div');
+  mobile.id = ISLAND_MOBILE_CAPSULE_SLOT_ID;
+  document.body.append(desktop, mobile);
+}
+
+function event(overrides: Partial<CapsuleEvent> = {}): CapsuleEvent {
+  return {
+    id: 'purchase-scan-1',
+    kind: 'document',
+    priority: 'attention',
+    title: 'فاکتور خرید تأمین‌کننده',
+    subtitle: 'سه قلم برای بازبینی استخراج شد',
+    actions: [{ id: 'review', label: 'بازبینی سند', intent: 'primary', permission: 'purchase.review' }],
+    status: 'active',
+    progress: 0.4,
+    ...overrides,
+  };
+}
+
+describe('BerisActivityCapsule', () => {
+  afterEach(() => {
+    cleanup();
+    document.getElementById(ISLAND_HEADER_SLOT_ID)?.remove();
+    document.getElementById(ISLAND_MOBILE_CAPSULE_SLOT_ID)?.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('renders status without composer or voice controls', async () => {
+    addSlots();
+    render(<BerisActivityCapsule userId="buyer-1" capsuleEvent={event()} />);
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(capsule.textContent).toContain('فاکتور خرید تأمین‌کننده');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /صدا|میکروفون|voice/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /بارگذاری|upload/i })).toBeNull();
+  });
+
+  it('redacts private event titles and details', async () => {
+    addSlots();
+    render(<BerisActivityCapsule userId="buyer-1" capsuleEvent={event({ privacy: 'private', title: 'حقوق آقای الف', subtitle: 'مبلغ محرمانه' })} />);
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(capsule.textContent).not.toContain('حقوق آقای الف');
+    expect(capsule.textContent).not.toContain('مبلغ محرمانه');
+    expect(capsule.textContent).toContain('در حال پردازش سند');
+  });
+
+  it('does not show an event addressed to a different user or workspace', async () => {
+    addSlots();
+    render(<BerisActivityCapsule userId="buyer-1" workspaceId="purchases" capsuleEvent={event({
+      audience: { userIds: ['accountant-1'], workspaceIds: ['finance'] },
+    })} />);
+    await act(async () => Promise.resolve());
+    expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
+  });
+
+  it('expands to show only actions permitted by the current server permission set', async () => {
+    addSlots();
+    const onAction = vi.fn();
+    render(<BerisActivityCapsule
+      userId="buyer-1"
+      capsuleEvent={event({ actions: [
+        { id: 'review', label: 'بازبینی سند', intent: 'primary', permission: 'purchase.review' },
+        { id: 'post', label: 'ثبت قطعی', intent: 'secondary', permission: 'purchase.post' },
+      ] })}
+      grantedPermissions={new Set(['purchase.review'])}
+      onAction={onAction}
+    />);
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(screen.queryByRole('button', { name: 'بازبینی سند' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /فاکتور خرید تأمین‌کننده/ }));
+    expect(screen.getByRole('button', { name: 'بازبینی سند' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'ثبت قطعی' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'بازبینی سند' }));
+    expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ id: 'purchase-scan-1' }), 'review');
+    expect(capsule.getAttribute('data-private')).toBe('false');
+  });
+
+  it('opens the scoped destination from the expanded surface', async () => {
+    addSlots();
+    const onOpenTarget = vi.fn();
+    render(<BerisActivityCapsule
+      userId="buyer-1"
+      workspaceId="purchases"
+      capsuleEvent={event({ target: { pillar: 'business_space', subTarget: 'purchases', recordId: 'draft-42' } })}
+      onOpenTarget={onOpenTarget}
+    />);
+    await screen.findByTestId('beris-activity-capsule');
+    fireEvent.click(screen.getByRole('button', { name: /فاکتور خرید تأمین‌کننده/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'رفتن به کار مرتبط' }));
+    expect(onOpenTarget).toHaveBeenCalledWith({ pillar: 'business_space', subTarget: 'purchases', recordId: 'draft-42' });
+  });
+
+  it('uses the mobile slot on a narrow viewport', async () => {
+    addSlots();
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('max-width') && window.innerWidth < 768,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    render(<BerisActivityCapsule userId="buyer-1" capsuleEvent={event()} />);
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(document.getElementById(ISLAND_MOBILE_CAPSULE_SLOT_ID)?.contains(capsule)).toBe(true);
+  });
+});
