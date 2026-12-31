@@ -10,6 +10,7 @@ import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { useAsyncAction } from './enterprise/useAsyncAction.ts';
 import { LedgerGapNotice } from './LedgerGapNotice.tsx';
 import { ConfirmAction } from './os/ConfirmAction.tsx';
+import { ListPager, LIST_PAGE_SIZE, usePagedList } from './os/ListPager.tsx';
 import { MoreDetails } from './os/MoreDetails.tsx';
 
 interface AccountantViewProps {
@@ -23,7 +24,6 @@ interface AccountantViewProps {
   }) => Promise<void>;
 }
 
-const LIST_PAGE_SIZE = 50;
 
 interface ShareLinkRecord {
   id: string;
@@ -132,13 +132,6 @@ export function AccountantView({
   const sumDebit = useMemo(() => trialRows.reduce((s, r) => s + r.debitTotalRial, 0), [trialRows]);
   const sumCredit = useMemo(() => trialRows.reduce((s, r) => s + r.creditTotalRial, 0), [trialRows]);
 
-  // Pagination for long lists (journal, ledger, audit)
-  const [journalVisible, setJournalVisible] = useState(LIST_PAGE_SIZE);
-  const [ledgerVisible, setLedgerVisible] = useState(LIST_PAGE_SIZE);
-  const [auditVisible, setAuditVisible] = useState(LIST_PAGE_SIZE);
-  useEffect(() => {
-    setLedgerVisible(LIST_PAGE_SIZE);
-  }, [selectedAccount]);
   const ledgerLines = useMemo(
     () =>
       workspace.journalEntries.flatMap((entry) =>
@@ -154,18 +147,10 @@ export function AccountantView({
       ),
     [workspace.journalEntries, selectedAccount]
   );
-  const showMore = (remaining: number, onClick: () => void) =>
-    remaining > 0 ? (
-      <div className="flex justify-center py-2">
-        <button
-          type="button"
-          onClick={onClick}
-          className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
-        >
-          نمایش بیشتر ({toPersianDigits(remaining)})
-        </button>
-      </div>
-    ) : null;
+  // Long lists a page at a time: a few whole entries, or one screenful of rows.
+  const journalPages = usePagedList(workspace.journalEntries, 4, 'journal');
+  const ledgerPages = usePagedList(ledgerLines, 12, selectedAccount);
+  const auditPages = usePagedList(workspace.auditLogs, LIST_PAGE_SIZE, 'audit');
 
   const openDrafts = workspace.invoices.filter((i) => i.status === 'draft').length;
   const bouncedChecks = workspace.checks.filter((c) => c.status === 'bounced').length;
@@ -520,7 +505,7 @@ export function AccountantView({
 
       {tab === 'journal' && (
         <div className="space-y-3">
-          {workspace.journalEntries.slice(0, journalVisible).map((entry) => (
+          {journalPages.items.map((entry) => (
             <div key={entry.id} className="soft-card p-4 overflow-x-auto">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[var(--border-hairline)]">
                 <div className="font-semibold text-sm flex items-center gap-2">
@@ -561,9 +546,7 @@ export function AccountantView({
               </table>
             </div>
           ))}
-          {showMore(workspace.journalEntries.length - journalVisible, () =>
-            setJournalVisible((n) => n + LIST_PAGE_SIZE)
-          )}
+          <ListPager paged={journalPages} />
         </div>
       )}
 
@@ -641,7 +624,7 @@ export function AccountantView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--border-hairline)]">
-                  {ledgerLines.slice(0, ledgerVisible).map((row, i) => (
+                  {ledgerPages.items.map((row, i) => (
                     <tr key={`${row.entryId}_${i}`}>
                       <td className="py-2.5 text-[var(--text-secondary)]">{jalaliDateLabel(row.dateIso)}</td>
                       <td className="py-2.5 font-medium">{row.description}</td>
@@ -652,7 +635,7 @@ export function AccountantView({
                 </tbody>
               </table>
             )}
-            {showMore(ledgerLines.length - ledgerVisible, () => setLedgerVisible((n) => n + LIST_PAGE_SIZE))}
+            <ListPager paged={ledgerPages} className="px-4 pb-3" />
           </div>
         </>
       )}
@@ -752,7 +735,7 @@ export function AccountantView({
 
       {tab === 'audit' && (
         <div className="soft-card divide-y divide-[var(--border-hairline)]">
-          {workspace.auditLogs.slice(0, auditVisible).map((log) => (
+          {auditPages.items.map((log) => (
             <div key={log.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-start gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-[var(--brand-primary)] mt-0.5 shrink-0" />
@@ -766,7 +749,7 @@ export function AccountantView({
               </div>
             </div>
           ))}
-          {showMore(workspace.auditLogs.length - auditVisible, () => setAuditVisible((n) => n + LIST_PAGE_SIZE))}
+          <ListPager paged={auditPages} className="px-4 pb-3" />
         </div>
       )}
 

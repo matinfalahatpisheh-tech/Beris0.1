@@ -21,6 +21,7 @@ import type { CheckRecord, InvoiceRecord, OcrReviewItem, SourceTrace } from '../
 import { useI18n } from '../i18n/index.tsx';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { GlassCard, GlassSheet, InlineDecisionTwin } from './os/GlassPrimitives.tsx';
+import { ListPager } from './os/ListPager.tsx';
 import { MoreDetails } from './os/MoreDetails.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 import { isHighValueDocument } from '../engine/riskThresholds.ts';
@@ -66,7 +67,8 @@ interface ApprovalInboxViewProps {
   onInspectTrace: (trace: SourceTrace) => void;
 }
 
-const APPROVAL_PAGE_SIZE = 50;
+/** One screenful: the queue is read a page at a time (docs/design-tokens.md, section 14). */
+const APPROVAL_PAGE_SIZE = 6;
 
 export function ApprovalInboxView({
   workspace,
@@ -516,16 +518,17 @@ export function ApprovalInboxView({
           </p>
         </GlassCard>
       ) : (
-        <div className="space-y-3">
+        <GlassCard as="section" className="!p-0">
+          <div role="list" aria-label={t('موردهای منتظر تأیید', 'Items awaiting approval')} className="divide-y divide-[var(--border-hairline)]">
           {pagedItems.map((item) => {
             const Icon = renderIcon(item.kind);
             const isBusy = busyId === item.invoice?.id || busyId === item.handoff?.id;
             return (
-              <GlassCard key={item.id} as="article" className="p-4 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex items-start gap-3 min-w-0 flex-1">
+              <article key={item.id} role="listitem" className="px-4 py-3 flex flex-col lg:flex-row lg:items-center gap-x-4 gap-y-2">
+                <div className="flex items-center justify-between gap-3 min-w-0 flex-1">
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div
-                      className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                      className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
                         item.highRisk
                           ? 'bg-[var(--status-danger)]/12 text-[var(--status-danger)]'
                           : 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
@@ -533,14 +536,14 @@ export function ApprovalInboxView({
                     >
                       <Icon className="w-4 h-4" />
                     </div>
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="text-sm font-bold text-[var(--text-primary)]">{item.title}</h2>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">{item.title}</h2>
                         <span className="text-[12px] font-medium text-[var(--text-secondary)]">
                           · {item.stageLabel}
                         </span>
                       </div>
-                      <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{item.subtitle}</p>
+                      <p className="text-xs text-[var(--text-secondary)] line-clamp-1">{item.subtitle}</p>
                       {item.riskReason && (
                         <div className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--status-warning)]">
                           {item.lockedManual ? (
@@ -555,17 +558,14 @@ export function ApprovalInboxView({
                   </div>
 
                   {typeof item.amountRial === 'number' && (
-                    <div className="text-end shrink-0 tabular-nums">
-                      <div className="text-[12px] text-[var(--text-secondary)]">{t('مبلغ', 'Amount')}</div>
-                      <div className="text-sm font-bold text-[var(--text-primary)]">
-                        {formatToman(item.amountRial)}
-                      </div>
+                    <div className="text-end shrink-0 tabular-nums text-[13px] font-bold text-[var(--text-primary)]" title={t('مبلغ', 'Amount')}>
+                      {formatToman(item.amountRial)}
                     </div>
                   )}
                 </div>
 
                 {/* Action Row */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[var(--border-hairline)]">
+                <div className="flex flex-wrap items-center gap-2 lg:justify-end shrink-0">
                   <SourceTraceButton trace={item.trace} onInspect={onInspectTrace} />
 
                   <div className="flex flex-wrap items-center gap-2">
@@ -575,7 +575,7 @@ export function ApprovalInboxView({
                           type="button"
                           disabled={isBusy}
                           onClick={() => handleDiscardSelectedDraft(item.invoice!)}
-                          className="min-h-[44px] px-3.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--status-danger)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          className="min-h-[34px] pointer-coarse:min-h-[44px] px-3.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--status-danger)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>{t('حذف', 'Discard')}</span>
@@ -584,7 +584,7 @@ export function ApprovalInboxView({
                           type="button"
                           disabled={isBusy}
                           onClick={() => setSelectedDraft(item.invoice!)}
-                          className="min-h-[44px] px-4 rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          className="min-h-[34px] pointer-coarse:min-h-[44px] px-4 rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                         >
                           <CheckCircle2 className="w-4 h-4" />
                           <span>{t('تأیید و ثبت', 'Approve & Post')}</span>
@@ -596,7 +596,7 @@ export function ApprovalInboxView({
                       <button
                         type="button"
                         onClick={onOpenOcrReview}
-                        className="min-h-[44px] px-4 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        className="min-h-[34px] pointer-coarse:min-h-[44px] px-4 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <Camera className="w-4 h-4" />
                         <span>
@@ -612,7 +612,7 @@ export function ApprovalInboxView({
                         <button
                           type="button"
                           onClick={onOpenPods}
-                          className="min-h-[44px] px-3.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          className="min-h-[34px] pointer-coarse:min-h-[44px] px-3.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                         >
                           {t('مشاهده غرفه', 'Open Pod')}
                         </button>
@@ -621,7 +621,7 @@ export function ApprovalInboxView({
                             type="button"
                             disabled={isBusy}
                             onClick={() => handleTransition(item.handoff!.id, item.nextHandoffStage!)}
-                            className="min-h-[44px] px-4 rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            className="min-h-[34px] pointer-coarse:min-h-[44px] px-4 rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                           >
                             <CheckCircle2 className="w-4 h-4" />
                             <span>{item.nextHandoffLabel}</span>
@@ -634,7 +634,7 @@ export function ApprovalInboxView({
                       <button
                         type="button"
                         onClick={onOpenChecks}
-                        className="min-h-[44px] px-4 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        className="min-h-[34px] pointer-coarse:min-h-[44px] px-4 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <CreditCard className="w-4 h-4" />
                         <span>{t('مدیریت چک', 'Manage Check')}</span>
@@ -642,36 +642,23 @@ export function ApprovalInboxView({
                     )}
                   </div>
                 </div>
-              </GlassCard>
+              </article>
             );
           })}
-          {totalPages > 1 && (
-            <nav
-              aria-label={t('صفحه‌بندی صف تأییدها', 'Approval queue pagination')}
-              className="flex items-center justify-center gap-3 pt-1 text-xs text-[var(--text-secondary)] tabular-nums"
-            >
-              <button
-                type="button"
-                disabled={currentPage <= 1}
-                onClick={() => setPage(currentPage - 1)}
-                className="min-h-[44px] px-4 rounded-full border border-[var(--border-hairline)] cursor-pointer disabled:opacity-45"
-              >
-                {t('قبلی', 'Previous')}
-              </button>
-              <span>
-                {fmtNum(currentPage)} / {fmtNum(totalPages)}
-              </span>
-              <button
-                type="button"
-                disabled={currentPage >= totalPages}
-                onClick={() => setPage(currentPage + 1)}
-                className="min-h-[44px] px-4 rounded-full border border-[var(--border-hairline)] cursor-pointer disabled:opacity-45"
-              >
-                {t('بعدی', 'Next')}
-              </button>
-            </nav>
-          )}
-        </div>
+          </div>
+          <ListPager
+            className="px-4 pb-3"
+            paged={{
+              items: pagedItems,
+              page: currentPage,
+              pageCount: totalPages,
+              from: visibleItems.length === 0 ? 0 : (currentPage - 1) * APPROVAL_PAGE_SIZE + 1,
+              to: Math.min(currentPage * APPROVAL_PAGE_SIZE, visibleItems.length),
+              total: visibleItems.length,
+              setPage,
+            }}
+          />
+        </GlassCard>
       )}
 
       {/* Confirmation GlassSheet with Inline Decision Twin, Dual-Voice & Approval Fatigue Detector */}

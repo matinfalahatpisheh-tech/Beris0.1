@@ -67,6 +67,23 @@ const ROLE_LABELS: Record<UserRole, string> = {
   restricted: 'دسترسی محدود',
 };
 
+type SettingsGroupId = 'app' | 'business' | 'security';
+const SETTINGS_GROUPS: ReadonlyArray<{ id: SettingsGroupId; fa: string; en: string }> = [
+  { id: 'app', fa: 'برنامه', en: 'App' },
+  { id: 'business', fa: 'کسب‌وکار', en: 'Business' },
+  { id: 'security', fa: 'دسترسی و امنیت', en: 'Access & Security' },
+];
+const SETTINGS_GROUP_KEY = 'beris.settings.group';
+function readSettingsGroup(): SettingsGroupId {
+  try {
+    const saved = window.localStorage.getItem(SETTINGS_GROUP_KEY);
+    if (saved === 'app' || saved === 'business' || saved === 'security') return saved;
+  } catch {
+    // Fall through to the first group.
+  }
+  return 'app';
+}
+
 export function SettingsView({
   workspace,
   currentRole,
@@ -89,6 +106,15 @@ export function SettingsView({
 }: SettingsViewProps) {
   const { t, lang } = useI18n();
   const wsCtx = useWorkspaceContext();
+  const [group, setGroup] = useState<SettingsGroupId>(readSettingsGroup);
+  const chooseGroup = (next: SettingsGroupId) => {
+    setGroup(next);
+    try {
+      window.localStorage.setItem(SETTINGS_GROUP_KEY, next);
+    } catch {
+      // Private mode: the choice simply lasts for this visit.
+    }
+  };
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
   const [ownerPass, setOwnerPass] = useState('');
   const [newBizName, setNewBizName] = useState('');
@@ -138,8 +164,35 @@ export function SettingsView({
         <div className="soft-card p-3.5 text-sm text-[var(--status-success)] font-medium">{statusMsg}</div>
       )}
 
-      <h2 className="text-lg font-bold pt-3">{t('برنامه', 'App')}</h2>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      {/* One group at a time, the way a settings app shows one section: the page never runs three screens long. */}
+      <div role="tablist" aria-label={t('بخش‌های تنظیمات', 'Settings sections')} className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">
+        {SETTINGS_GROUPS.map((g) => (
+          <button
+            key={g.id}
+            type="button"
+            role="tab"
+            id={`settings-tab-${g.id}`}
+            aria-selected={group === g.id}
+            aria-controls={`settings-panel-${g.id}`}
+            onClick={() => chooseGroup(g.id)}
+            className={`min-h-[34px] px-4 rounded-lg text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              group === g.id
+                ? 'bg-[var(--bg-surface-solid)] text-[var(--text-primary)] shadow-sm'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {t(g.fa, g.en)}
+          </button>
+        ))}
+      </div>
+
+      <div
+        role="tabpanel"
+        id="settings-panel-app"
+        aria-labelledby="settings-tab-app"
+        hidden={group !== 'app'}
+        className="grid grid-cols-1 lg:grid-cols-2 gap-5"
+      >
         {/* Appearance & Offline Mode */}
         <section className="soft-card p-5 space-y-4">
           <h2 className="text-base font-semibold">ظاهر و رفتار آفلاین</h2>
@@ -360,8 +413,13 @@ export function SettingsView({
         </section>
       </div>
 
-      <h2 className="text-lg font-bold pt-3">{t('کسب‌وکار', 'Business')}</h2>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div
+        role="tabpanel"
+        id="settings-panel-business"
+        aria-labelledby="settings-tab-business"
+        hidden={group !== 'business'}
+        className="grid grid-cols-1 lg:grid-cols-2 gap-5"
+      >
         <section className="soft-card p-5">
           <TradeProfileSetting
             settings={workspace.business.settings}
@@ -493,8 +551,13 @@ export function SettingsView({
         </section>
       </div>
 
-      <h2 className="text-lg font-bold pt-3">{t('دسترسی و امنیت', 'Access & Security')}</h2>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div
+        role="tabpanel"
+        id="settings-panel-security"
+        aria-labelledby="settings-tab-security"
+        hidden={group !== 'security'}
+        className="grid grid-cols-1 lg:grid-cols-2 gap-5"
+      >
         {/* Roles & Security */}
         <section className="soft-card p-5 space-y-4">
           <div className="flex items-center gap-2">

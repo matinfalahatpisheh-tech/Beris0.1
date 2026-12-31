@@ -25,8 +25,8 @@ import { downloadBusinessExcelWorkbook, downloadCsvFile } from '../lib/excel.ts'
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 import { MoreDetails } from './os/MoreDetails.tsx';
+import { ListPager, LIST_PAGE_SIZE, usePagedList } from './os/ListPager.tsx';
 
-const INVOICES_PAGE_SIZE = 60;
 
 interface InvoicesViewProps {
   mode: 'sales' | 'purchases';
@@ -80,10 +80,9 @@ export function InvoicesListView({
     });
   }, [workspace.invoices, mode, statusFilter, searchQuery]);
 
-  const [visibleCount, setVisibleCount] = useState(INVOICES_PAGE_SIZE);
-  useEffect(() => {
-    setVisibleCount(INVOICES_PAGE_SIZE);
-  }, [mode, statusFilter, searchQuery]);
+  // One screenful at a time; a new filter or search starts again at the first page.
+  const invoicePages = usePagedList(baseList, LIST_PAGE_SIZE, `${mode}|${statusFilter}|${searchQuery ?? ''}`);
+  const expensePages = usePagedList(workspace.expenses, LIST_PAGE_SIZE, 'expenses');
 
   const { totalAmount, totalRemaining } = useMemo(() => {
     let amount = 0;
@@ -225,8 +224,8 @@ export function InvoicesListView({
               هنوز هزینه‌ای ثبت نشده است.
             </div>
           ) : (
-            workspace.expenses.map((exp) => (
-              <div key={exp.id} className="p-4 flex items-center justify-between gap-3">
+            expensePages.items.map((exp) => (
+              <div key={exp.id} className="px-4 py-3 flex items-center justify-between gap-3">
                 <div>
                   <div className="font-semibold text-sm">{exp.title}</div>
                   <div className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
@@ -240,6 +239,7 @@ export function InvoicesListView({
               </div>
             ))
           )}
+          <ListPager paged={expensePages} className="px-4 pb-3" />
         </div>
       ) : (
         <div className="soft-card divide-y divide-[var(--border-hairline)]">
@@ -248,11 +248,11 @@ export function InvoicesListView({
               هنوز فاکتوری با این فیلتر ثبت نشده است.
             </div>
           ) : (
-            baseList.slice(0, visibleCount).map((inv) => (
+            invoicePages.items.map((inv) => (
               <div
                 key={inv.id}
                 onClick={() => onSelectInvoice(inv)}
-                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[var(--bg-canvas)]/50 cursor-pointer"
+                className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[var(--bg-canvas)]/50 cursor-pointer"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -338,17 +338,7 @@ export function InvoicesListView({
               </div>
             ))
           )}
-          {baseList.length > visibleCount && (
-            <div className="p-3 flex justify-center">
-              <button
-                type="button"
-                onClick={() => setVisibleCount((n) => n + INVOICES_PAGE_SIZE)}
-                className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
-              >
-                نمایش بیشتر ({toPersianDigits(baseList.length - visibleCount)})
-              </button>
-            </div>
-          )}
+          <ListPager paged={invoicePages} className="px-4 pb-3" />
         </div>
       )}
     </div>

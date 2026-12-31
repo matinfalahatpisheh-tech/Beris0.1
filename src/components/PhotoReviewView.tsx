@@ -299,8 +299,9 @@ export function PhotoReviewView({
       ) : (
         /* Split View: Photo with interactive highlights + Extracted Form */
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-          {/* Photo Preview with interactive synced bounding boxes */}
-          <div className="soft-card p-4 space-y-3">
+          {/* Photo Preview with interactive synced bounding boxes. On a desk it stays beside the form
+              while the form scrolls, so each field is compared with the paper without scrolling back. */}
+          <div className="soft-card p-4 space-y-3 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
             <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
               <span>تصویر سند · {activeItem.providerName}</span>
               <span>{dateLabel(currentIssueDateIso)}</span>
@@ -730,10 +731,10 @@ export function PhotoReviewView({
 
             {/* Handoff verified OCR invoice straight to WorkPod (e.g. buyer -> warehouse) */}
             {activeItem.status === 'pending' && onHandoffToPod && workPods.length > 0 && (
-              <div className="pt-3 border-t border-[var(--border-hairline)] space-y-2.5">
-                <div className="text-xs font-medium text-[var(--text-secondary)]">
-                  ارجاع مستقیم به غرفه همکاری (پیش از ثبت نهایی حسابداری)
-                </div>
+              <details className="pt-3 border-t border-[var(--border-hairline)] space-y-2.5 group">
+                <summary className="details-toggle w-fit list-none cursor-pointer text-xs font-medium text-[var(--text-secondary)]">
+                  ارجاع به غرفه همکاری، پیش از ثبت نهایی
+                </summary>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   <select
                     value={defaultHandoffPodId}
@@ -795,7 +796,7 @@ export function PhotoReviewView({
                   </span>
                   <ArrowLeft className="w-3.5 h-3.5" />
                 </button>
-              </div>
+              </details>
             )}
           </div>
         </div>

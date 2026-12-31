@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   Activity,
   AlertTriangle,
   Bell,
@@ -125,7 +127,8 @@ export function WorkCenterView({
           priority: query.priority,
           q: query.q,
           page: String(query.page),
-          pageSize: '20',
+          // One screenful: the inbox is read a page at a time (docs/design-tokens.md, section 14).
+          pageSize: '8',
         });
         return fetchApiJson<WorkCenterInboxResponse>({
           url: `/api/work-center/inbox?${params.toString()}`,
@@ -284,6 +287,9 @@ export function WorkCenterView({
       .join(' · ') || t('وضعیت اتاق‌های همکاری و بار کاری تیم', 'Work Pod status and team workload');
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  // In a right-to-left page "next" points left.
+  const PagerPrevIcon = lang === 'en' ? ChevronLeft : ChevronRight;
+  const PagerNextIcon = lang === 'en' ? ChevronRight : ChevronLeft;
 
   const getKindLabel = (kind: InboxItemKind) => {
     switch (kind) {
@@ -604,15 +610,15 @@ export function WorkCenterView({
                     setActionError(null);
                     setSelectedItem(item);
                   }}
-                  className={`w-full text-start px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors cursor-pointer ${
+                  className={`w-full text-start px-5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors cursor-pointer ${
                     isSelected
                       ? 'bg-[var(--brand-primary-soft)]'
                       : 'hover:bg-[var(--bg-canvas)]/70'
                   }`}
                 >
-                  <div className="min-w-0 space-y-1 flex-1">
+                  <div className="min-w-0 space-y-0.5 flex-1">
                     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                      <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
                         {item.title}
                       </span>
                       <span className="text-[12px] text-[var(--text-secondary)]">
@@ -684,30 +690,37 @@ export function WorkCenterView({
 
         {/* Pagination */}
         {data && totalPages > 1 && (
-          <div className="px-5 py-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs tabular-nums">
-            <span className="text-[var(--text-secondary)]">
-              {t('صفحه', 'Page')} {fmt(data.page)} {t('از', 'of')} {fmt(totalPages)} · {fmt(data.total)}{' '}
-              {t('مورد', 'items')}
+          <nav
+            aria-label={t('صفحه‌های فهرست', 'List pages')}
+            className="list-pager px-5 pb-3 border-t border-[var(--border-hairline)]"
+          >
+            <span className="tabular-nums">
+              {fmt((data.page - 1) * data.pageSize + 1)} {t('تا', 'to')}{' '}
+              {fmt(Math.min(data.page * data.pageSize, data.total))} {t('از', 'of')} {fmt(data.total)}
             </span>
-            <div className="flex items-center gap-2">
+            <span className="list-pager-steps">
               <button
                 type="button"
+                className="list-pager-btn"
+                aria-label={t('قبلی', 'Prev')}
+                title={t('قبلی', 'Prev')}
                 disabled={data.page <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] disabled:opacity-40 cursor-pointer"
               >
-                {t('قبلی', 'Prev')}
+                <PagerPrevIcon className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
               </button>
               <button
                 type="button"
+                className="list-pager-btn"
+                aria-label={t('بعدی', 'Next')}
+                title={t('بعدی', 'Next')}
                 disabled={data.page >= totalPages}
                 onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] disabled:opacity-40 cursor-pointer"
               >
-                {t('بعدی', 'Next')}
+                <PagerNextIcon className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
               </button>
-            </div>
-          </div>
+            </span>
+          </nav>
         )}
       </section>
 

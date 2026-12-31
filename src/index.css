@@ -1183,3 +1183,40 @@ body {
 /* The menu is one quiet column from the top of the window to the bottom; when it must scroll, the
    scrollbar is a thin line, not a control with arrows. */
 .sidebar-rail nav { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-secondary) 35%, transparent) transparent; }
+
+/* ---------- A long list a page at a time (docs/design-tokens.md, section 14) ---------- */
+.list-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+.list-pager-steps { display: inline-flex; align-items: center; gap: 6px; }
+.list-pager-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  background: var(--bg-surface-muted);
+  border: 1px solid var(--border-hairline);
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+.list-pager-btn:hover:not(:disabled) { background: var(--bg-surface-solid); }
+.list-pager-btn:active:not(:disabled) { transform: scale(0.96); }
+.list-pager-btn:disabled { opacity: 0.4; cursor: default; }
+.list-pager-btn:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+@media (pointer: coarse) {
+  .list-pager-btn { width: 44px; height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .list-pager-btn { transition: none; }
+  .list-pager-btn:active:not(:disabled) { transform: none; }
+}
