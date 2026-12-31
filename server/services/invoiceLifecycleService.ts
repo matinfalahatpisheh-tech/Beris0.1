@@ -38,6 +38,7 @@ import {
   assertActorPolicy,
   assertCanPrepareInvoice,
   authorizeInvoicePosting,
+  enforceSegregationOfDuties,
   seesWholeBusiness,
   sodAudit,
   type SodException,
@@ -1667,6 +1668,7 @@ export function confirmDraftInvoiceTx(
       status: 'confirmed',
       number: confirmedNumber,
       confirmedAt: nowIso,
+      confirmedBy: actor.userId,
       updatedAt: nowIso,
       version: nextVersion,
     };
@@ -1933,6 +1935,25 @@ export function reverseConfirmedInvoiceTx(
           created_at: string;
         }
       | undefined;
+
+    // Like a settlement: whoever prepared or posted a large invoice does not also take it back alone.
+    const postedBy =
+      inv.confirmedBy ??
+      (
+        db
+          .prepare(
+            `SELECT user_id FROM audit_logs
+             WHERE business_id = ? AND target_type = 'invoice' AND target_id = ? AND action = 'تأیید و ثبت فاکتور'
+             ORDER BY rowid DESC LIMIT 1`
+          )
+          .get(actor.businessId, inv.id) as { user_id: string } | undefined
+      )?.user_id;
+    const sodException = enforceSegregationOfDuties(db, actor, auth, {
+      action: 'sales.invoice.confirm',
+      creatorUserId: postedBy === actor.userId ? postedBy : inv.createdBy,
+      amountRial: inv.grandTotalRial,
+      refusalFa: 'برگردان فاکتوری با این مبلغ با کسی است که آن را تهیه یا ثبت نکرده باشد؛ از حسابدار دیگر یا مالک بخواهید.',
+    });
 
     const nowIso = new Date().toISOString();
     cancelLinkedChequesTx(db, actor, { invoiceId: inv.id }, todayIsoDate());
@@ -2307,6 +2328,7 @@ export function reverseConfirmedInvoiceTx(
         status: reversedInv.status,
         reversedByEntryId: reversalId,
         version: nextVersion,
+        ...sodAudit(sodException),
       }),
     });
 
