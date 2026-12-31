@@ -951,8 +951,10 @@ export function OsShellLayout({
 
       {/* Main Content Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Smart Dynamic Island-Inspired Top Bar */}
-        <header className="no-print sticky top-0 z-40 px-3 sm:px-5 lg:px-7 xl:px-8 pt-2.5 pb-2 header-frosted header-island-wrap">
+        {/* Top activity island: independent of navigation, role tools and the bottom assistant dock. */}
+        <header className="no-print sticky top-0 z-40 relative px-3 sm:px-5 lg:px-7 xl:px-8 pt-[3.35rem] pb-2 header-frosted header-island-wrap">
+          <div id={ISLAND_HEADER_SLOT_ID} className="beris-live-island-slot hidden md:flex" />
+          <div id={ISLAND_MOBILE_CAPSULE_SLOT_ID} className="beris-live-island-slot md:hidden" />
           <div className="w-full max-w-[1920px] mx-auto space-y-1.5">
             <div className="flex items-center gap-2 2xl:grid 2xl:grid-cols-[minmax(0,1fr)_minmax(440px,620px)_minmax(0,1fr)] 2xl:items-center 2xl:gap-3 min-w-0">
               {/* RIGHT (RTL start): Streamlined Action & Mode Controls */}
@@ -1049,7 +1051,7 @@ export function OsShellLayout({
               {/* CENTER: the island's slot. On a desk the island renders into it (one capsule: status, search,
                   this page's figure and action). Phones and Simple mode keep the island at the bottom. */}
               <div className="flex-1 min-w-0 flex justify-center">
-                <div id={ISLAND_HEADER_SLOT_ID} className="hidden md:block w-full max-w-[600px] min-w-0" />
+                <div aria-hidden="true" className="hidden 2xl:block w-full max-w-[600px] min-w-0" />
               </div>
 
               {/* LEFT (RTL end): Quiet Utility Controls Pill + Notifications */}
@@ -1201,7 +1203,7 @@ export function OsShellLayout({
                 )}
               </div>
             </div>
-            <div id={ISLAND_MOBILE_CAPSULE_SLOT_ID} className="md:hidden flex justify-center w-full px-1 pt-1 pb-1" />
+
           </div>
           <div
             aria-hidden="true"

@@ -1,7 +1,7 @@
 /*
- * Beris island — the one bottom surface (search, ask, create, attention, live status).
- * Obsidian material in both themes, driven by tokens below. One floating shadow, a 1px inner
- * top highlight, opaque fallback for reduced transparency, opacity-only for reduced motion.
+ * Beris Dock — the persistent bottom composer for search, ask, voice, files, tools and history.
+ * Live activity status is rendered independently in the top-center capsule (activity-capsule.css).
+ * Obsidian material, one floating shadow, a 1px inner highlight and accessible motion fallbacks.
  */
 
 :root {
@@ -40,7 +40,7 @@
   }
 }
 
-/* ---------- Placement: fixed bottom, centred on the content area (never under the sidebar) ---------- */
+/* ---------- Bottom placement: the Dock is fixed to the lower edge and never becomes the Live Island. ---------- */
 .island-anchor {
   position: fixed;
   inset-inline: 0;

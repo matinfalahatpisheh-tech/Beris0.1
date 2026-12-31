@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Check, CheckCircle2, ChevronDown, Clock, FileText, Package, RefreshCw, Sparkles, Timer, Users, X } from 'lucide-react';
 import type { CapsuleActivityStatus, CapsuleEvent, CapsuleEventKind } from '../os/capsuleTypes.ts';
@@ -179,6 +180,7 @@ export function BerisActivityCapsule({
   const [expanded, setExpanded] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   const portalTarget = useCapsulePortalTarget();
+  const reducedMotion = useReducedMotion();
   const preferencesKey = useMemo(() => capsulePreferencesKey(businessId, userId), [businessId, userId]);
   const [preferencesEntry, setPreferencesEntry] = useState<{ key: string; value: CapsulePresetPreferences }>(() => ({
     key: preferencesKey,
@@ -395,13 +397,21 @@ export function BerisActivityCapsule({
   const progressLabel = progress === null ? '' : String(Math.round(progress * 100));
 
   const content = (
-    <div className="beris-capsule-slot" dir={isEn ? 'ltr' : 'rtl'}>
-      <section
+    <div className="beris-capsule-slot" dir={isEn ? 'ltr' : 'rtl'} data-has-activity={event || fallbackTitle ? 'true' : 'false'}>
+      <motion.section
+        layout="size"
+        initial={{ opacity: 0, y: -7, scale: 0.94 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        exit={{ opacity: 0, y: -5, scale: 0.97 }}
+        transition={reducedMotion
+          ? { duration: 0.12 }
+          : { type: 'spring', stiffness: 430, damping: 36, mass: 0.72 }}
         className={'beris-activity-capsule' + (expanded ? ' is-expanded' : '')}
         data-testid="beris-activity-capsule"
         data-presentation={expanded ? 'expanded' : 'compact'}
         data-activity-kind={event?.kind ?? (commandBusy ? 'command' : 'system')}
         data-private={isPrivate ? 'true' : 'false'}
+        aria-label={isEn ? 'Beris live activity' : 'فعالیت زنده بریس'}
       >
         <div className="beris-activity-capsule-row">
           <span className="beris-activity-capsule-icon" aria-hidden="true">
@@ -452,7 +462,19 @@ export function BerisActivityCapsule({
             </span>
           )}
         </div>
-        <div id="beris-activity-capsule-details" className="beris-activity-capsule-details" hidden={!expanded}>
+        <motion.div
+          id="beris-activity-capsule-details"
+          className="beris-activity-capsule-details"
+          aria-hidden={!expanded}
+          data-expanded={expanded ? 'true' : 'false'}
+          animate={{ height: expanded ? 'auto' : 0, opacity: expanded ? 1 : 0 }}
+          transition={reducedMotion
+            ? { duration: 0.1 }
+            : { height: { type: 'spring', stiffness: 400, damping: 36 }, opacity: { duration: 0.16 } }}
+          style={{ overflow: 'hidden', pointerEvents: expanded ? 'auto' : 'none' }}
+          inert={!expanded}
+        >
+          <div className="beris-activity-capsule-details-inner">
             {subtitle && <p className="beris-activity-capsule-subtitle">{subtitle}</p>}
             {event && progress !== null && (
               <div className="beris-activity-capsule-progress-copy">
@@ -562,8 +584,9 @@ export function BerisActivityCapsule({
                 {isEn ? 'Dismiss' : 'بستن'}
               </button>
             )}
-        </div>
-      </section>
+          </div>
+        </motion.div>
+      </motion.section>
     </div>
   );
   return createPortal(content, portalTarget);

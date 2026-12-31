@@ -76,6 +76,21 @@ describe('BerisActivityCapsule', () => {
     expect(screen.getByText('سه قلم برای بازبینی استخراج شد')).toBeTruthy();
     expect(screen.getByText(/پیشرفت\s+40٪/)).toBeTruthy();
   });
+  it('renders as a compact top activity pill and expands in place without adding composer controls', async () => {
+    addSlots();
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event()} />);
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(capsule.className).toContain('beris-activity-capsule');
+    expect(capsule.getAttribute('data-presentation')).toBe('compact');
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'دستور صوتی' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات فعالیت' }));
+    expect(capsule.getAttribute('data-presentation')).toBe('expanded');
+    expect(capsule.className).toContain('is-expanded');
+    expect(screen.getByText('سه قلم برای بازبینی استخراج شد')).toBeTruthy();
+  });
+
   it('redacts private event titles and details', async () => {
     addSlots();
     render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event({ privacy: 'private', title: 'حقوق آقای الف', subtitle: 'مبلغ محرمانه' })} />);

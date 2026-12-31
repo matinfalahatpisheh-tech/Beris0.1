@@ -192,7 +192,10 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     // The top slot is reserved for Live Activity status; deliberate input stays in the bottom dock.
     expect(header.contains(dock)).toBe(false);
     expect(dockAnchor.contains(dock)).toBe(true);
-    expect(header.querySelector('#beris-island-slot')).toBeTruthy();
+    const topIslandSlot = header.querySelector('#beris-island-slot');
+    expect(topIslandSlot).toBeTruthy();
+    expect(topIslandSlot?.classList.contains('beris-live-island-slot')).toBe(true);
+    expect(header.querySelector('#beris-mobile-capsule-slot')?.classList.contains('beris-live-island-slot')).toBe(true);
     expect(dock.contains(voice)).toBe(true);
     expect(dock.contains(searchInput)).toBe(true);
 
