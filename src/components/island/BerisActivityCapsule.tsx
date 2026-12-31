@@ -19,6 +19,8 @@ interface BerisActivityCapsuleProps {
   backgroundTasks?: CapsuleEvent[];
   grantedPermissions?: ReadonlySet<string> | null;
   commandBusy?: boolean;
+  isRecordingVoice?: boolean;
+  onCancelCommand?: () => void;
   isOffline?: boolean;
   pendingQueueCount?: number;
   liveActivity?: { message: string; undoInvoiceId?: string } | null;
@@ -70,7 +72,7 @@ function useCapsulePortalTarget(): HTMLElement | null {
   const [target, setTarget] = useState<HTMLElement | null>(null);
   useEffect(() => {
     const update = () => {
-      const mobile = window.matchMedia('(max-width: 767px)').matches;
+      const mobile = typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches;
       const slotId = mobile ? ISLAND_MOBILE_CAPSULE_SLOT_ID : ISLAND_HEADER_SLOT_ID;
       setTarget(document.getElementById(slotId));
     };
@@ -92,6 +94,8 @@ export function BerisActivityCapsule({
   backgroundTasks = [],
   grantedPermissions = null,
   commandBusy = false,
+  isRecordingVoice = false,
+  onCancelCommand,
   isOffline = false,
   pendingQueueCount = 0,
   liveActivity = null,
@@ -121,7 +125,8 @@ export function BerisActivityCapsule({
 
   useEffect(() => setExpanded(false), [event?.id]);
 
-  const fallbackTitle = liveActivity?.message?.trim()
+  const fallbackTitle = (isRecordingVoice ? (isEn ? 'Listening for your command' : 'در حال شنیدن فرمان صوتی') : '')
+    || liveActivity?.message?.trim()
     || (commandBusy ? (isEn ? 'Beris is working on your request' : 'بریس در حال بررسی درخواست') : '')
     || (pendingQueueCount > 0
       ? (isEn ? String(pendingQueueCount) + ' items waiting to sync' : String(pendingQueueCount) + ' مورد در صف همگام‌سازی')
@@ -132,9 +137,10 @@ export function BerisActivityCapsule({
   const isPrivate = event?.privacy === 'private';
   const title = event ? (isPrivate ? labelForKind(event.kind, isEn) : event.title) : fallbackTitle;
   const subtitle = event && !isPrivate ? event.subtitle : undefined;
-  const Icon = event ? iconForKind(event.kind) : commandBusy ? Sparkles : isOffline ? RefreshCw : Clock;
-  const status = event ? statusLabel(event, isEn) : commandBusy
-    ? (isEn ? 'Working' : 'در حال انجام')
+  const Icon = event ? iconForKind(event.kind) : isRecordingVoice ? Timer : commandBusy ? Sparkles : isOffline ? RefreshCw : Clock;
+  const status = event ? statusLabel(event, isEn) : isRecordingVoice
+    ? (isEn ? 'Listening' : 'در حال شنیدن')
+    : commandBusy ? (isEn ? 'Working' : 'در حال انجام')
     : pendingQueueCount > 0
       ? (isEn ? 'Waiting to sync' : 'در انتظار همگام‌سازی')
       : (isEn ? 'Offline' : 'آفلاین');
@@ -216,6 +222,11 @@ export function BerisActivityCapsule({
                 {action.label}
               </button>
             ))}
+            {commandBusy && onCancelCommand && (
+              <button type="button" className="beris-activity-capsule-action" onClick={onCancelCommand}>
+                {isEn ? 'Cancel request' : 'لغو درخواست'}
+              </button>
+            )}
             {liveActivity?.undoInvoiceId && onUndoInvoice && (
               <button type="button" className="beris-activity-capsule-action" onClick={() => onUndoInvoice(liveActivity.undoInvoiceId!)}>
                 {isEn ? 'Undo last invoice' : 'برگرداندن فاکتور'}
