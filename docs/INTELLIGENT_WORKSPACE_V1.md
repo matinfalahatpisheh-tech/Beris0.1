@@ -108,6 +108,8 @@ Requirements:
 
 - A stable ID represents one real operation. Updates mutate that activity; they do not create a new card each time.
 - Only meaningful work with a beginning and an end becomes a live activity. Do not display generic idle/online states as activities.
+- The top surface has three presentations: **Compact** for one activity, **Split** for a primary activity plus one separate secondary activity bubble, and **Expanded** for progress, safe actions and related context. Split must never become a second tool dock.
+- When activities share the same urgency, use deterministic kind ordering: approval/decision, document processing, command/AI, cheque, stock, reminder/timer, sync, then system. Urgency and audience scope still take precedence over kind ordering.
 - The collapsed capsule shows one key fact and, at most, one concise action. Expanded view reveals progress, context, safe actions and a direct deep link to the relevant record.
 - Multiple active activities are grouped into one prioritized summary; let the user open the activity list rather than cycling unpredictably through items.
 - Timer values are derived from persisted start/pause timestamps. Do not rely on a running interval as the source of truth. Re-entering the app or restoring from sleep must show the correct elapsed/remaining time.
@@ -133,7 +135,7 @@ Default activity presets (user-configurable):
 
 The user can reorder, disable and pin presets. Defaults are generated from the business profile and the user's assigned workspace. Do not show options that are irrelevant or unauthorized.
 
-AI effects are restrained: a subtle thinking state while a real request is running, a short transition when classification has a result, and a clear distinction between a machine suggestion and a confirmed business action. Avoid permanent pulsing, fake progress, decorative voice waveforms and continuous background recording. Voice input starts only after an explicit press.
+AI effects are restrained: a subtle conic edge light while a real AI request is running, a short transition when classification has a result, and a clear distinction between a machine suggestion and a confirmed business action. The edge light stops for reduced-motion users and is never present in the idle state. Avoid permanent pulsing, fake progress, decorative voice waveforms and continuous background recording. Voice input starts only after an explicit press.
 
 ### 3.4 Dock and assistant composer
 

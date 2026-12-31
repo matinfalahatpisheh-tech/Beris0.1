@@ -52,6 +52,15 @@ describe('capsule audience and activity selection', () => {
     expect(selectCapsulePresentation([low, recent, urgent], context, { pinnedEventIds: ['low'] }).primary?.id).toBe('low');
   });
 
+  it('uses activity kind as a deterministic tie-breaker after urgency', () => {
+    const reminder = event({ id: 'timer', kind: 'reminder', priority: 'normal' });
+    const command = event({ id: 'voice', kind: 'command', priority: 'normal' });
+    const document = event({ id: 'document', kind: 'document', priority: 'normal' });
+    const approval = event({ id: 'approval', kind: 'approval', priority: 'normal' });
+    const result = selectCapsulePresentation([reminder, command, document, approval], context);
+    expect(result.visibleEvents.map((item) => item.id)).toEqual(['approval', 'document', 'voice', 'timer']);
+  });
+
   it('hides dismissed and completed events as well as user-disabled activity kinds', () => {
     const result = selectCapsulePresentation([
       event({ id: 'dismissed', status: 'dismissed' }),

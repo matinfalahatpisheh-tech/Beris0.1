@@ -359,6 +359,16 @@ export function BerisActivityCapsule({
   const remaining = presentation.remainingCount;
   const canOpenTarget = Boolean(event?.target && onOpenTarget);
   const additionalEvents = presentation.visibleEvents.slice(1, 3);
+  const secondaryEvent = additionalEvents[0] ?? null;
+  const secondaryPrivate = Boolean(
+    secondaryEvent &&
+      (secondaryEvent.privacy !== 'summary' || !secondaryEvent.audience?.businessIds?.includes(businessId))
+  );
+  const secondaryTitle = secondaryEvent
+    ? secondaryPrivate ? labelForKind(secondaryEvent.kind, isEn) : secondaryEvent.title
+    : '';
+  const SecondaryIcon = secondaryEvent ? iconForKind(secondaryEvent.kind) : null;
+  const presentationMode = expanded ? 'expanded' : secondaryEvent ? 'split' : 'compact';
   const isTimerActivity = event?.id === PERSONAL_TIMER_EVENT_ID;
 
   const pauseTimer = () => {
@@ -401,7 +411,12 @@ export function BerisActivityCapsule({
   const progressAriaLabel = progress === null ? '' : isEn ? progressLabel + '%' : progressLabel + '٪';
 
   const content = (
-    <div className="beris-capsule-slot" dir={isEn ? 'ltr' : 'rtl'} data-has-activity={event || fallbackTitle ? 'true' : 'false'}>
+    <div
+      className="beris-capsule-slot"
+      dir={isEn ? 'ltr' : 'rtl'}
+      data-has-activity={event || fallbackTitle ? 'true' : 'false'}
+      data-presentation={presentationMode}
+    >
       <AnimatePresence initial={false}>
       {hasRenderableActivity && (
       <motion.section
@@ -415,7 +430,7 @@ export function BerisActivityCapsule({
           : { type: 'spring', stiffness: 430, damping: 36, mass: 0.72 }}
         className={'beris-activity-capsule' + (expanded ? ' is-expanded' : '')}
         data-testid="beris-activity-capsule"
-        data-presentation={expanded ? 'expanded' : 'compact'}
+        data-presentation={presentationMode}
         data-activity-kind={event?.kind ?? (commandBusy ? 'command' : 'system')}
         data-private={isPrivate ? 'true' : 'false'}
         aria-label={isEn ? 'Beris live activity' : 'فعالیت زنده بریس'}
@@ -594,6 +609,30 @@ export function BerisActivityCapsule({
           </div>
         </motion.div>
       </motion.section>
+      )}
+      {!expanded && secondaryEvent && SecondaryIcon && (
+        <motion.button
+          type="button"
+          layout
+          initial={{ opacity: 0, scale: 0.82, x: isEn ? -8 : 8 }}
+          animate={{ opacity: 1, scale: 1, x: 0 }}
+          exit={{ opacity: 0, scale: 0.82, x: isEn ? -8 : 8 }}
+          transition={reducedMotion
+            ? { duration: 0.1 }
+            : { type: 'spring', stiffness: 460, damping: 34, mass: 0.68 }}
+          className="beris-activity-capsule-split"
+          data-testid="beris-activity-capsule-split"
+          aria-label={isEn ? 'Other activity: ' + secondaryTitle : 'فعالیت هم‌زمان: ' + secondaryTitle}
+          title={secondaryTitle}
+          onClick={() => setExpanded(true)}
+        >
+          <SecondaryIcon size={17} strokeWidth={1.85} aria-hidden="true" />
+          {remaining > 1 && (
+            <span className="beris-activity-capsule-split-count">
+              +{isEn ? remaining - 1 : toPersianDigits(remaining - 1)}
+            </span>
+          )}
+        </motion.button>
       )}
       </AnimatePresence>
     </div>

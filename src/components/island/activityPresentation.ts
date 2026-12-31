@@ -58,9 +58,22 @@ export function isCapsuleEventInAudience(
 
 function priorityRank(event: CapsuleEvent): number {
   switch (event.priority) {
-    case 'attention': return 3;
-    case 'normal': return 2;
-    case 'background': return 1;
+    case 'attention': return 300;
+    case 'normal': return 200;
+    case 'background': return 100;
+  }
+}
+
+function kindRank(event: CapsuleEvent): number {
+  switch (event.kind) {
+    case 'approval': return 8;
+    case 'document': return 7;
+    case 'command': return 6;
+    case 'cheque': return 5;
+    case 'stock': return 4;
+    case 'reminder': return 3;
+    case 'sync': return 2;
+    case 'system': return 1;
   }
 }
 
@@ -96,7 +109,12 @@ export function selectCapsulePresentation(
         if (pinB === undefined) return -1;
         if (pinA !== pinB) return pinA - pinB;
       }
-      return priorityRank(b) - priorityRank(a) || updatedAt(b) - updatedAt(a) || a.id.localeCompare(b.id);
+      return (
+        priorityRank(b) - priorityRank(a) ||
+        kindRank(b) - kindRank(a) ||
+        updatedAt(b) - updatedAt(a) ||
+        a.id.localeCompare(b.id)
+      );
     });
 
   return {

@@ -83,6 +83,36 @@ describe('BerisActivityCapsule', () => {
     expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
   });
 
+  it('uses the separate Split presentation when another live activity is running', async () => {
+    addSlots();
+    const timer: CapsuleEvent = {
+      id: 'timer-two',
+      kind: 'reminder',
+      priority: 'background',
+      title: 'زمان‌سنج شخصی',
+      subtitle: '۰۸:۴۵',
+      status: 'active',
+      privacy: 'summary',
+      audience: { businessIds: ['business-1'], userIds: ['buyer-1'] },
+      actions: [],
+    };
+    render(
+      <BerisActivityCapsule
+        businessId="business-1"
+        userId="buyer-1"
+        capsuleEvent={event()}
+        backgroundTasks={[timer]}
+      />
+    );
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(capsule.getAttribute('data-presentation')).toBe('split');
+    const split = screen.getByTestId('beris-activity-capsule-split');
+    expect(split.getAttribute('aria-label')).toContain('زمان‌سنج شخصی');
+    fireEvent.click(split);
+    expect(capsule.getAttribute('data-presentation')).toBe('expanded');
+    expect(screen.getByText('زمان‌سنج شخصی')).toBeTruthy();
+  });
+
   it('marks active AI work as the command activity kind', async () => {
     addSlots();
     render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" commandBusy />);
