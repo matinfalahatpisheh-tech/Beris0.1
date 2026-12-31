@@ -601,6 +601,39 @@ export function OsShellLayout({
     setMobileDrawerOpen(false);
   };
 
+  const openCapsuleTarget = (target: NonNullable<CapsuleEvent['target']>) => {
+    handleNavClick(target.pillar as ShellPillarId, target.subTarget);
+    if (!target.recordId) return;
+    const category = target.category ?? 'activities';
+    const categoryLabels: Record<GlobalSearchResultItem['category'], [string, string]> = {
+      customers: ['مشتری', 'Customer'],
+      suppliers: ['تأمین‌کننده', 'Supplier'],
+      products: ['کالا', 'Product'],
+      invoices: ['فاکتور', 'Invoice'],
+      orders: ['سفارش', 'Order'],
+      documents: ['سند', 'Document'],
+      tasks: ['وظیفه', 'Task'],
+      payments: ['پرداخت', 'Payment'],
+      checks: ['چک', 'Cheque'],
+      employees: ['همکار', 'Employee'],
+      activities: ['فعالیت', 'Activity'],
+    };
+    const [categoryLabelFa, categoryLabelEn] = categoryLabels[category];
+    const item: GlobalSearchResultItem = {
+      id: target.recordId,
+      recordId: target.recordId,
+      category,
+      categoryLabelFa,
+      categoryLabelEn,
+      title: target.title ?? 'کار مرتبط',
+      subtitle: target.subtitle ?? '',
+      pillar: target.pillar as ShellPillarId,
+      subTarget: target.subTarget,
+    };
+    if (onOpenSearchResult) onOpenSearchResult(item);
+    else setSelectedSearchResult(item);
+  };
+
   const pageTitle = activeNavItem
     ? isEn
       ? activeNavItem.labelEn
@@ -1199,7 +1232,7 @@ export function OsShellLayout({
           liveActivity={liveActivity}
           onAction={onCapsuleAction}
           onDismiss={onDismissCapsuleEvent}
-          onOpenTarget={(target) => handleNavClick(target.pillar as ShellPillarId, target.subTarget)}
+          onOpenTarget={openCapsuleTarget}
           onUndoInvoice={onUndoInvoice}
         />
         <BerisDock
