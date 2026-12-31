@@ -66,8 +66,8 @@ describe('an invoice with a 100% discount and no cost', () => {
 
 describe('sales target and commission', () => {
   it('count only this Jalali month, less returns', () => {
-    const inv = (id: string, type: string, issueDateIso: string, grandTotalRial: number, status = 'confirmed') =>
-      ({ id, type, status, issueDateIso, dueDateIso: issueDateIso, grandTotalRial, remainingCreditRial: 0, createdBy: 'u', partyId: 'p', partyName: 'پ', number: id, lines: [] }) as unknown as InvoiceRecord;
+    const inv = (id: string, type: string, issueDateIso: string, grandTotalRial: number, status = 'confirmed', createdBy = 'u', originalInvoiceId?: string) =>
+      ({ id, type, status, issueDateIso, dueDateIso: issueDateIso, grandTotalRial, remainingCreditRial: 0, createdBy, originalInvoiceId, partyId: 'p', partyName: 'پ', number: id, lines: [] }) as unknown as InvoiceRecord;
     const workspace = {
       business: { id: 'b', name: 'ب', settings: { lockedUntilIso: null } },
       invoices: [
@@ -77,6 +77,9 @@ describe('sales target and commission', () => {
         inv('d', 'sale_return', '2026-12-11', 500),
         inv('e', 'sale', '2026-12-11', 7_000, 'draft'),
         inv('f', 'sale', '2026-12-22', 8_000), // first day of Dey
+        // A colleague's sale to this person's customer is the colleague's, as in payroll and on the home page.
+        inv('g', 'sale', '2026-12-12', 40_000, 'confirmed', 'u_colleague'),
+        inv('h', 'sale_return', '2026-12-13', 1_000, 'confirmed', 'u_colleague', 'g'),
       ],
       userPolicies: [], activeUserPolicy: {
         userId: 'u', monthlyTargetRial: 10_000, commissionRatePct: 10, allowedWarehouseIds: [], approvalLimitRial: 0,

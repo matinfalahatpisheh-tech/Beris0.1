@@ -324,16 +324,24 @@ export function AnalyticsCenterView({
 
               <div className="space-y-2.5 text-sm tabular-nums">
                 <div className="p-3 rounded-xl bg-[var(--bg-canvas)] flex items-center justify-between">
-                  <span className="text-[var(--text-secondary)]">{t('کل ورودی نقد و بانک', 'Operating Cash Inflows')}</span>
+                  <span className="text-[var(--text-secondary)]">{t('مانده افتتاحیه و سرمایه', 'Opening Balance & Capital')}</span>
+                  <span className="font-bold">{formatMoney(overview.cfStmt.openingAndCapitalRial)}</span>
+                </div>
+                <div className="p-3 rounded-xl bg-[var(--bg-canvas)] flex items-center justify-between">
+                  <span className="text-[var(--text-secondary)]">{t('ورودی نقد عملیاتی', 'Operating Cash Inflows')}</span>
                   <span className="font-bold text-[var(--status-success)]">+{formatMoney(overview.cfStmt.operatingCashInRial)}</span>
                 </div>
                 <div className="p-3 rounded-xl bg-[var(--bg-canvas)] flex items-center justify-between">
-                  <span className="text-[var(--text-secondary)]">{t('کل خروجی نقد و بانک', 'Operating Cash Outflows')}</span>
+                  <span className="text-[var(--text-secondary)]">{t('خروجی نقد عملیاتی', 'Operating Cash Outflows')}</span>
                   <span className="font-bold text-[var(--status-danger)]">-{formatMoney(overview.cfStmt.operatingCashOutRial)}</span>
                 </div>
                 <div className="p-3 rounded-xl bg-[var(--brand-primary-soft)] flex items-center justify-between">
                   <span className="font-semibold text-[var(--brand-primary)]">{t('خالص جریان نقد عملیاتی', 'Net Operating Cash Flow')}</span>
                   <span className="font-bold text-[var(--brand-primary)]">{formatMoney(overview.cfStmt.netOperatingCashFlowRial)}</span>
+                </div>
+                <div className="p-3 rounded-xl bg-[var(--bg-canvas)] flex items-center justify-between">
+                  <span className="text-[var(--text-secondary)]">{t('مانده نقد و بانک', 'Cash & Bank Balance')}</span>
+                  <span className="font-bold">{formatMoney(overview.cfStmt.endingCashAndBankRial)}</span>
                 </div>
                 <div className="p-3 rounded-xl bg-[var(--bg-canvas)] flex items-center justify-between">
                   <span className="text-[var(--text-secondary)]">{t('ارزش موجودی انبار (بهای تمام‌شده)', 'Inventory Valuation (Cost)')}</span>

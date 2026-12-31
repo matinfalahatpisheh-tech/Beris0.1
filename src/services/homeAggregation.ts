@@ -1942,7 +1942,8 @@ export function buildPersonalWorkspaceBundle(params: {
   }
 
   // --- Performance (strictly deterministic from real records) ---
-  const confirmedSalesRial = monthlyNetSalesRial(workspace.invoices, asOfIso);
+  // A personal target counts this person's own sales; they may also see colleagues' invoices for their customers.
+  const confirmedSalesRial = monthlyNetSalesRial(workspace.invoices, asOfIso, currentUserId);
   const monthlyTargetRial = policy?.monthlyTargetRial && policy.monthlyTargetRial > 0 ? policy.monthlyTargetRial : null;
   const targetPct = monthlyTargetRial ? Math.min(100, Math.max(0, Math.round((confirmedSalesRial / monthlyTargetRial) * 100))) : null;
   const commissionRatePct = policy?.commissionRatePct ?? null;

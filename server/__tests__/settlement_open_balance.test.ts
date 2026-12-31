@@ -12,7 +12,7 @@ process.chdir(dir);
 const { db, getWorkspaceSnapshot, initDatabase } = await import('../db.ts').finally(() => process.chdir(prev));
 const { runMigrations } = await import('../migrations.ts');
 const { createInvoiceTx } = await import('../services/invoiceLifecycleService.ts');
-const { computeInvoiceOutstandingRial, createMixedSettlementTx, recordPartySettlementTx, reverseSettlementPaymentTx } =
+const { computeInvoiceOutstandingRial, createMixedSettlementTx, getSettlementOverview, recordPartySettlementTx, reverseSettlementPaymentTx } =
   await import('../services/settlementService.ts');
 
 const NOW = '2026-06-01T08:00:00.000Z';
@@ -105,5 +105,69 @@ describe('settled invoices are no longer expected money', () => {
     // An invoice issued after the money came in is left alone.
     expect([t.outstanding(inv.id), t.outstanding(later.id)]).toEqual([0, 9_000]);
     expect(journals()).toBe(before);
+  });
+
+  describe('a return that names its sale', () => {
+    const giveBack = (t: ReturnType<typeof setup>, saleId: string, amountRial: number) =>
+      createInvoiceTx(db, {
+        actor: t.actor, type: 'sale_return', partyId: t.partyId, confirmNow: true, issueDateIso: DAY, originalInvoiceId: saleId,
+        lines: [{ description: 'خدمت', qty: 1, unit: 'عدد', unitPriceRial: amountRial }],
+      }).invoice;
+    const openInSnapshot = (t: ReturnType<typeof setup>, id: string) => {
+      const inv = getWorkspaceSnapshot(t.businessId)!.invoices.find((i: InvoiceRecord) => i.id === id)!;
+      return inv.openBalanceRial ?? inv.remainingCreditRial;
+    };
+    const openList = (t: ReturnType<typeof setup>) =>
+      getSettlementOverview(db, t.actor).openInvoices.map((i) => [i.invoiceId, i.outstandingRial]);
+
+    it('lowers what the sale still owes, and is itself owed to nobody', () => {
+      const t = setup();
+      const sale = t.sell(10_000);
+      const ret = giveBack(t, sale.id, 4_000);
+      expect([t.outstanding(sale.id), t.outstanding(ret.id)]).toEqual([6_000, 0]);
+      expect([openInSnapshot(t, sale.id), openInSnapshot(t, ret.id)]).toEqual([6_000, 0]);
+      expect(t.figures().due7).toBe(6_000);
+      expect(openList(t)).toEqual([[sale.id, 6_000]]);
+
+      // The customer pays the rest: nothing is left open and nothing is left over.
+      const res = recordPartySettlementTx(db, t.actor, { partyId: t.partyId, direction: 'receive', channel: 'bank', amountRial: 6_000, dateIso: DAY });
+      expect(res).toMatchObject({ allocatedAmountRial: 6_000, unallocatedAmountRial: 0 });
+      expect([t.outstanding(sale.id), t.outstanding(ret.id)]).toEqual([0, 0]);
+      expect(openList(t)).toEqual([]);
+    });
+
+    it('is owed back to the customer when the sale was already paid', () => {
+      const t = setup();
+      const sale = t.sell(10_000);
+      recordPartySettlementTx(db, t.actor, { partyId: t.partyId, direction: 'receive', channel: 'bank', amountRial: 10_000, dateIso: DAY });
+      const ret = giveBack(t, sale.id, 4_000);
+      expect([t.outstanding(sale.id), t.outstanding(ret.id)]).toEqual([0, 4_000]);
+      const refund = recordPartySettlementTx(db, t.actor, { partyId: t.partyId, direction: 'pay', channel: 'bank', amountRial: 4_000, dateIso: DAY });
+      expect(refund).toMatchObject({ allocatedAmountRial: 4_000 });
+      expect([t.outstanding(sale.id), t.outstanding(ret.id)]).toEqual([0, 0]);
+    });
+
+    it('covers the unpaid part of the sale first and leaves the rest owed to the customer', () => {
+      const t = setup();
+      const sale = t.sell(10_000);
+      recordPartySettlementTx(db, t.actor, { partyId: t.partyId, direction: 'receive', channel: 'bank', amountRial: 8_000, dateIso: DAY });
+      const first = giveBack(t, sale.id, 1_500);
+      const second = giveBack(t, sale.id, 2_500);
+      // Which of the two returns covers the sale depends on which was confirmed first; the three places agree on it.
+      const owedBack = [t.outstanding(first.id), t.outstanding(second.id)];
+      expect(t.outstanding(sale.id)).toBe(0);
+      expect(owedBack[0] + owedBack[1]).toBe(2_000);
+      expect([openInSnapshot(t, sale.id), openInSnapshot(t, first.id), openInSnapshot(t, second.id)]).toEqual([0, ...owedBack]);
+      expect(openList(t).reduce((s, [, rial]) => s + Number(rial), 0)).toBe(2_000);
+      expect(openList(t).every(([id, rial]) => rial === t.outstanding(String(id)))).toBe(true);
+    });
+
+    it('leaves another sale of the same customer as it was', () => {
+      const t = setup();
+      const sale = t.sell(10_000);
+      const other = t.sell(3_000);
+      giveBack(t, sale.id, 4_000);
+      expect(t.outstanding(other.id)).toBe(3_000);
+    });
   });
 });

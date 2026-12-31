@@ -2,7 +2,9 @@ import type { DatabaseSync } from 'node:sqlite';
 import {
   ACCOUNT_NAMES,
   assertJournalBalanced,
+  computeReturnOffsets,
   createReversalJournal,
+  type ReturnOffsetInvoice,
 } from '../../src/engine/accounting.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
@@ -44,8 +46,52 @@ function genId(prefix: string): string {
 
 
 /**
+ * What linked sale returns take off open balances (see `computeReturnOffsets`): for the whole business,
+ * or only for one sale and its returns.
+ */
+function loadReturnOffsets(db: DatabaseSync, businessId: string, scope?: { saleId: string; partyId: string }): Map<string, number> {
+  const returnRows = db
+    .prepare(
+      `SELECT id, data_json FROM invoices
+       WHERE business_id = ? AND type = 'sale_return' AND status = 'confirmed' ${scope ? 'AND party_id = ?' : ''}
+         AND json_valid(data_json) AND json_extract(data_json, '$.originalInvoiceId') ${scope ? '= ?' : 'IS NOT NULL'}`
+    )
+    .all(...(scope ? [businessId, scope.partyId, scope.saleId] : [businessId])) as Array<{ id: string; data_json: string }>;
+  if (returnRows.length === 0) return new Map();
+
+  const toInvoice = (row: { data_json: string }, status: string): ReturnOffsetInvoice => {
+    const data = JSON.parse(row.data_json) as ReturnOffsetInvoice & Record<string, unknown>;
+    const upfront = Number(data.paidCashRial ?? 0) + Number(data.paidBankRial ?? 0) + Number(data.paidCheckRial ?? 0);
+    return { ...data, status: status as ReturnOffsetInvoice['status'], remainingCreditRial: Number(data.grandTotalRial ?? 0) - upfront };
+  };
+  const invoices = returnRows.map((row) => toInvoice(row, 'confirmed'));
+  const saleIds = [...new Set(invoices.map((r) => String(r.originalInvoiceId)))];
+  const settled = new Map<string, number>();
+  const ids = [...saleIds, ...invoices.map((r) => r.id)];
+  for (let i = 0; i < ids.length; i += 400) {
+    const chunk = ids.slice(i, i + 400);
+    const marks = chunk.map(() => '?').join(', ');
+    for (const row of db
+      .prepare(`SELECT id, status, data_json FROM invoices WHERE business_id = ? AND type = 'sale' AND json_valid(data_json) AND id IN (${marks})`)
+      .all(businessId, ...chunk) as Array<{ id: string; status: string; data_json: string }>) {
+      invoices.push(toInvoice(row, row.status));
+    }
+    for (const row of db
+      .prepare(
+        `SELECT invoice_id, SUM(allocated_amount_rial) AS total FROM settlement_allocations
+         WHERE business_id = ? AND status = 'active' AND invoice_id IN (${marks}) GROUP BY invoice_id`
+      )
+      .all(businessId, ...chunk) as Array<{ invoice_id: string; total: number }>) {
+      settled.set(row.invoice_id, Number(row.total));
+    }
+  }
+  return computeReturnOffsets(invoices, (id) => settled.get(id) ?? 0);
+}
+
+/**
  * Computes authoritative outstanding balance of an invoice from:
- * grand_total_rial - (upfront paid_cash + paid_bank + paid_check) - SUM(active settlement_allocations).
+ * grand_total_rial - (upfront paid_cash + paid_bank + paid_check) - SUM(active settlement_allocations),
+ * less what a return credited against a sale covers of it.
  */
 export function computeInvoiceOutstandingRial(
   db: DatabaseSync,
@@ -62,7 +108,7 @@ export function computeInvoiceOutstandingRial(
 } {
   const inv = db
     .prepare(
-      `SELECT id, number, type, data_json
+      `SELECT id, number, type, party_id, data_json
        FROM invoices WHERE id = ? AND business_id = ?`
     )
     .get(invoiceId, businessId) as
@@ -70,6 +116,7 @@ export function computeInvoiceOutstandingRial(
         id: string;
         number: string;
         type: string;
+        party_id: string;
         data_json: string;
       }
     | undefined;
@@ -98,7 +145,9 @@ export function computeInvoiceOutstandingRial(
     Number(data.paidBankRial ?? 0) +
     Number(data.paidCheckRial ?? 0);
   const allocatedRial = Number(allocRow.total ?? 0);
-  const outstandingRial = Math.max(0, grandTotalRial - upfrontPaidRial - allocatedRial);
+  const saleId = inv.type === 'sale' ? inv.id : inv.type === 'sale_return' && data.originalInvoiceId ? String(data.originalInvoiceId) : null;
+  const returnOffsetRial = saleId ? (loadReturnOffsets(db, businessId, { saleId, partyId: inv.party_id }).get(inv.id) ?? 0) : 0;
+  const outstandingRial = Math.max(0, grandTotalRial - upfrontPaidRial - allocatedRial - returnOffsetRial);
 
   return {
     invoiceId: inv.id,
@@ -206,7 +255,7 @@ export function getSettlementOverview(db: DatabaseSync, actor: LifecycleActor) {
          WHERE i.business_id = ? AND i.status = 'confirmed'
        )
        WHERE grand - upfront - allocated > 0
-       ORDER BY issue_date_iso DESC LIMIT 120`
+       ORDER BY issue_date_iso DESC`
     )
     .all(actor.businessId, actor.businessId) as Array<{
     id: string;
@@ -220,23 +269,28 @@ export function getSettlementOverview(db: DatabaseSync, actor: LifecycleActor) {
     allocated: number;
   }>;
 
-  const openInvoices = invoiceRows.map((inv) => {
-    const grandTotalRial = Number(inv.grand ?? 0);
-    const upfrontPaidRial = Number(inv.upfront ?? 0);
-    const allocatedRial = Number(inv.allocated ?? 0);
-    return {
-      invoiceId: inv.id,
-      number: inv.number,
-      type: inv.type,
-      grandTotalRial,
-      upfrontPaidRial,
-      allocatedRial,
-      outstandingRial: Math.max(0, grandTotalRial - upfrontPaidRial - allocatedRial),
-      partyId: inv.party_id,
-      partyName: inv.party_name,
-      issueDateIso: inv.issue_date_iso,
-    };
-  });
+  // A return credited against a sale covers part of it; what is covered is open on neither of the two.
+  const returnOffsets = loadReturnOffsets(db, actor.businessId);
+  const openInvoices = invoiceRows
+    .map((inv) => {
+      const grandTotalRial = Number(inv.grand ?? 0);
+      const upfrontPaidRial = Number(inv.upfront ?? 0);
+      const allocatedRial = Number(inv.allocated ?? 0);
+      return {
+        invoiceId: inv.id,
+        number: inv.number,
+        type: inv.type,
+        grandTotalRial,
+        upfrontPaidRial,
+        allocatedRial,
+        outstandingRial: Math.max(0, grandTotalRial - upfrontPaidRial - allocatedRial - (returnOffsets.get(inv.id) ?? 0)),
+        partyId: inv.party_id,
+        partyName: inv.party_name,
+        issueDateIso: inv.issue_date_iso,
+      };
+    })
+    .filter((inv) => inv.outstandingRial > 0)
+    .slice(0, 120);
 
   return { payments: paymentViews, openInvoices, canReverse };
 }
@@ -298,9 +352,15 @@ export function createMixedSettlementTx(
     let allocatedAmountRial = 0;
     const seenInv = new Set<string>();
 
+    if (params.allocations != null && !Array.isArray(params.allocations)) {
+      throw new HttpServiceError(400, 'فهرست تخصیص فاکتورها معتبر نیست.');
+    }
     for (const al of params.allocations ?? []) {
-      const amountRial = Math.trunc(Number(al.amountRial));
-      if (!al.invoiceId || !Number.isSafeInteger(amountRial) || amountRial <= 0) continue;
+      const amountRial = Math.trunc(Number(al?.amountRial));
+      // Skipping such a row would post the money with no invoice while the person believes it is settled.
+      if (!al?.invoiceId || typeof al.invoiceId !== 'string' || !Number.isSafeInteger(amountRial) || amountRial <= 0) {
+        throw new HttpServiceError(400, 'یکی از ردیف‌های تخصیص فاکتور یا مبلغ معتبر ندارد؛ مبلغ تخصیص باید عدد صحیح بزرگ‌تر از صفر باشد.');
+      }
       if (seenInv.has(al.invoiceId)) {
         throw new HttpServiceError(400, 'یک فاکتور نمی‌تواند دوبار در تخصیص یک پرداخت تکرار شود.');
       }

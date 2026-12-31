@@ -6,6 +6,7 @@ import { insertAuditLogRow } from '../db.ts';
 import { assertActorHolds, resolveActorAuth, seesWholeBusiness } from './actorAuthorization.ts';
 import { assertKeepsStock, RETURN_BY_INVOICE_FA } from './catalogKindService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import { assertWarehouseReturnFitsSale, loadReturnCreditStates } from './returnLinkService.ts';
 import { runInTransaction } from './transaction.ts';
 
 function genId(prefix: string): string {
@@ -59,6 +60,7 @@ export function getSupportOverview(db: DatabaseSync, actor: LifecycleActor) {
     createdAtIso: String(t.created_at_iso),
   }));
 
+  const creditStates = loadReturnCreditStates(db, actor.businessId);
   const returns = (
     db
       .prepare(
@@ -81,6 +83,8 @@ export function getSupportOverview(db: DatabaseSync, actor: LifecycleActor) {
       []
     ),
     createdAtIso: String(r.created_at_iso),
+    creditState: creditStates.get(String(r.id))?.state ?? 'not_needed',
+    creditInvoiceNumber: creditStates.get(String(r.id))?.invoiceNumber ?? null,
   }));
 
   return { tickets, returns };
@@ -248,6 +252,7 @@ export function createQuarantineReturnTx(
       throw new HttpServiceError(403, 'انبار مقصد خارج از محدوده دسترسی شماست.');
     }
 
+    const originalInvoiceId = params.originalInvoiceId ? String(params.originalInvoiceId) : null;
     const id = genId('ret');
     const number = nextDocNumber(db, 'customer_returns', 'RET', actor.businessId);
     const nowIso = new Date().toISOString();
@@ -303,6 +308,8 @@ export function createQuarantineReturnTx(
 
       resolvedLines.push({ productId: prod.id, productName: prod.name, qty, unitPriceRial });
     }
+    // The sale decides what these goods cost and which lots they are, so it has to be the right one.
+    if (originalInvoiceId) assertWarehouseReturnFitsSale(db, actor.businessId, party.id, originalInvoiceId, resolvedLines);
 
     db.prepare(
       `INSERT INTO customer_returns (
@@ -314,7 +321,7 @@ export function createQuarantineReturnTx(
       id,
       actor.businessId,
       number,
-      params.originalInvoiceId ?? null,
+      originalInvoiceId,
       party.id,
       party.name,
       wh.id,

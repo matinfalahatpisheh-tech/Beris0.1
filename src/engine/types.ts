@@ -384,6 +384,10 @@ export interface InvoiceRecord extends ComputedInvoice {
   stockCostRial?: number;
   /** The goods receipt this purchase invoice was made from. */
   goodsReceiptId?: string;
+  /** The warehouse return this return invoice credits. */
+  customerReturnId?: string;
+  /** Credit of a warehouse return: quality control already put the goods back, the invoice moves none. */
+  inventoryReturnManaged?: boolean;
   /** What is still unpaid after settlements; the server sets it when a settlement was allocated to the invoice. */
   openBalanceRial?: number;
   status: InvoiceStatus;
@@ -395,7 +399,7 @@ export interface InvoiceRecord extends ComputedInvoice {
   createdBy: string;
   createdAt: string;
   confirmedAt?: string;
-  /** Who posted it, when that was not the person who prepared it. */
+  /** Who posted the document; documents posted before this was recorded do not have it. */
   confirmedBy?: string;
   reversedByEntryId?: string;
   moadianStatus?: MoadianPrepResult;
@@ -481,7 +485,7 @@ export interface JournalEntry {
   id: string;
   businessId: string;
   dateIso: string;
-  referenceType: 'invoice' | 'check' | 'expense' | 'reversal' | 'opening' | 'inventory';
+  referenceType: 'invoice' | 'check' | 'expense' | 'reversal' | 'opening' | 'inventory' | 'manual';
   referenceId: string;
   description: string;
   lines: JournalLine[];
@@ -703,6 +707,8 @@ export interface BalanceSheetSummary {
 }
 
 export interface CashFlowStatementSummary {
+  /** Cash and bank money that came from the opening balance and the owners, less what they took out. */
+  openingAndCapitalRial: number;
   operatingCashInRial: number;
   operatingCashOutRial: number;
   netOperatingCashFlowRial: number;

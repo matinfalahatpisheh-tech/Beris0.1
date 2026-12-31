@@ -621,6 +621,7 @@ app.post(
       separateFromReceipts,
       originalInvoiceId,
       withoutOriginalInvoice,
+      separateFromReturns,
     } = req.body ?? {};
 
 
@@ -652,6 +653,7 @@ app.post(
             separateFromReceipts: separateFromReceipts === true,
             originalInvoiceId: originalInvoiceId ? String(originalInvoiceId) : undefined,
             withoutOriginalInvoice: withoutOriginalInvoice === true,
+            separateFromReturns: separateFromReturns === true,
           }),
         }),
       });
@@ -688,6 +690,7 @@ app.post(
             separateFromReceipts: req.body?.separateFromReceipts === true,
             originalInvoiceId: req.body?.originalInvoiceId ? String(req.body.originalInvoiceId) : undefined,
             withoutOriginalInvoice: req.body?.withoutOriginalInvoice === true,
+            separateFromReturns: req.body?.separateFromReturns === true,
           }),
         }),
       });

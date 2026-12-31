@@ -173,6 +173,13 @@ describe('manual journal and memories are atomic', () => {
     expect(count(db, 'SELECT COUNT(*) c FROM audit_logs')).toBe(1);
   });
 
+  it('is stored as a manual entry, not as an opening balance', () => {
+    const db = makeDb();
+    const entry = createManualJournalTx(db, actor, { dateIso: '2026-12-22', description: 'سند آزمایشی', lines: lines('pty_a') });
+    expect(entry.referenceType).toBe('manual');
+    expect(db.prepare('SELECT reference_type FROM journal_entries WHERE id = ?').get(entry.id)).toEqual({ reference_type: 'manual' });
+  });
+
   it('rolls back the journal row when the audit log insert fails', () => {
     const db = makeDb();
     db.exec('DROP TABLE audit_logs');
