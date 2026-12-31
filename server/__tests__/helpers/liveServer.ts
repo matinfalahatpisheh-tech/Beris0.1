@@ -103,8 +103,8 @@ export async function startBareServer(env: Record<string, string | undefined> = 
   };
 }
 
-export async function startLiveServer(members: MemberOptions[]): Promise<LiveServer> {
-  const server = await startBareServer();
+export async function startLiveServer(members: MemberOptions[], env: Record<string, string | undefined> = {}): Promise<LiveServer> {
+  const server = await startBareServer(env);
   const { db, call } = server;
   seedTeamBusiness(db);
   db.prepare('UPDATE businesses SET demo_unlocked = 0 WHERE id = ?').run(BIZ);

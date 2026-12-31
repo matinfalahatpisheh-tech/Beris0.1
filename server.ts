@@ -16,7 +16,7 @@ import {
 import { isService } from './src/engine/inventory.ts';
 import { todayIsoDate } from './src/engine/jalali.ts';
 import { formatToman } from './src/engine/money.ts';
-import { persianMatch, normalizePersianTight } from './src/engine/persian.ts';
+import { persianMatch, normalizePersianText, normalizePersianTight } from './src/engine/persian.ts';
 import { suggestPurchaseProductMatches } from './src/engine/purchaseMatching.ts';
 import { normalizeTradeSettings } from './src/engine/trades.ts';
 import { assertValuationMethodChange } from './server/services/valuationMethodService.ts';
@@ -1753,10 +1753,11 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
       await localAiFor(db, s.businessId)
     );
 
-    const matchedParty =
-      parties.find((p) => persianMatch(p.name, extracted.partyName)) ??
-      parties.find((p) => p.type === 'customer') ??
-      parties[0];
+    // Only a name that fits exactly one party is offered. Anything else stays empty for the person to pick:
+    // a cheque is never put on somebody's account by a guess.
+    const readName = normalizePersianText(String(extracted.partyName ?? ''));
+    const nameMatches = readName.length >= 2 ? parties.filter((p) => persianMatch(p.name, readName)) : [];
+    const matchedParty = nameMatches.length === 1 ? nameMatches[0] : undefined;
 
     res.json({
       extracted: {
