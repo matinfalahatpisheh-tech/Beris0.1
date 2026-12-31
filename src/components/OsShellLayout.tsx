@@ -57,7 +57,8 @@ import {
   getRoleAccent,
   resolveEffectiveAccent,
 } from '../lib/workspaceTheme.ts';
-import { BerisDock, ISLAND_HEADER_SLOT_ID, type IslandAttentionQueue, type IslandNotification } from './island/BerisIsland.tsx';
+import { BerisDock } from './island/BerisDock.tsx';
+import { ISLAND_HEADER_SLOT_ID, type IslandAttentionQueue, type IslandNotification } from './island/BerisIsland.tsx';
 import { requestIslandOpen } from './island/islandModel.ts';
 import { BerisActivityCapsule } from './island/BerisActivityCapsule.tsx';
 import { ISLAND_MOBILE_CAPSULE_SLOT_ID } from './island/slotIds.ts';
