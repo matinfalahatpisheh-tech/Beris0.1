@@ -23,6 +23,8 @@ function event(overrides: Partial<CapsuleEvent> = {}): CapsuleEvent {
     actions: [{ id: 'review', label: 'بازبینی سند', intent: 'primary', permission: 'purchase.review' }],
     status: 'active',
     progress: 0.4,
+    privacy: 'summary',
+    audience: { businessIds: ['business-1'], userIds: ['buyer-1'] },
     ...overrides,
   };
 }
@@ -34,6 +36,8 @@ describe('BerisActivityCapsule', () => {
     document.getElementById(ISLAND_MOBILE_CAPSULE_SLOT_ID)?.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
+    window.localStorage.clear();
     window.localStorage.clear();
   });
 
@@ -88,7 +92,7 @@ describe('BerisActivityCapsule', () => {
     expect(capsule.getAttribute('data-private')).toBe('false');
   });
 
-  it('opens the scoped destination from the expanded surface', async () => {
+  it('opens the related record directly from the compact capsule', async () => {
     addSlots();
     const onOpenTarget = vi.fn();
     render(<BerisActivityCapsule
@@ -112,7 +116,7 @@ describe('BerisActivityCapsule', () => {
     act(() => {
       window.dispatchEvent(new CustomEvent('beris-personal-timer:start', { detail: { durationSeconds: 90 } }));
     });
-    expect(await screen.findByTestId('beris-activity-capsule')).toBeTruthy();
+    expect(screen.getByTestId('beris-activity-capsule')).toBeTruthy();
     expect(screen.getByText('زمان‌سنج شخصی')).toBeTruthy();
     expect(screen.getByText('۰۱:۳۰')).toBeTruthy();
     const stored = JSON.parse(window.localStorage.getItem('beris.personal-timer.business-1.buyer-1') ?? 'null');
@@ -127,7 +131,7 @@ describe('BerisActivityCapsule', () => {
     render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" />);
     await act(async () => Promise.resolve());
     act(() => window.dispatchEvent(new CustomEvent('beris-personal-timer:start', { detail: { durationSeconds: 300 } })));
-    await screen.findByTestId('beris-activity-capsule');
+    screen.getByTestId('beris-activity-capsule');
     fireEvent.click(screen.getByRole('button', { name: /زمان‌سنج شخصی/ }));
     fireEvent.click(screen.getByRole('button', { name: 'مکث زمان‌سنج' }));
     expect(screen.getByText('متوقف')).toBeTruthy();
