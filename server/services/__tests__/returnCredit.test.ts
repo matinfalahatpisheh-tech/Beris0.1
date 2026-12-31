@@ -192,3 +192,43 @@ describe('goods a customer brought back are put into stock once', () => {
     expect(() => createReturnCreditDraftTx(db, actor, ret.id)).not.toThrow();
   });
 });
+
+describe('a warehouse return that names its sale', () => {
+  const quarantined = (db: DatabaseSync) => (db.prepare("SELECT quarantined_qty AS q FROM products WHERE id = 'prd'").get() as { q: number }).q;
+
+  it('is refused when the invoice is not a confirmed sale of these goods to this customer', () => {
+    const db = makeDb();
+    db.prepare(`INSERT INTO products (id, business_id, sku, name, unit, unit_price_rial, cost_price_rial, stock_qty, min_stock_threshold, track_batches)
+      VALUES ('prd2', ?, 'S2', 'کالای دیگر', 'عدد', 500, 0, 0, 0, 0)`).run(actor.businessId);
+    const purchase = post(db, 'purchase', 10, 100);
+    const sale = post(db, 'sale', 5, 500);
+    const otherCustomer = post(db, 'sale', 1, 500, { partyId: 'pty2' });
+    const draft = post(db, 'sale', 1, 500, { confirmNow: false });
+
+    for (const id of ['inv_missing', purchase.id, otherCustomer.id, draft.id]) {
+      expect(refusal(() => quarantine(db, 1, id))?.statusCode, id).toBe(400);
+    }
+    // Goods that were not on that sale.
+    const wrongGoods = refusal(() =>
+      createQuarantineReturnTx(db, actor, { originalInvoiceId: sale.id, partyId: 'pty', warehouseId: 'wh', reason: 'انصراف مشتری', lines: [{ productId: 'prd2', qty: 1 }] })
+    );
+    expect(wrongGoods?.statusCode).toBe(409);
+    expect(quarantined(db)).toBe(0);
+    expect(db.prepare('SELECT COUNT(*) AS c FROM customer_returns').get()).toEqual({ c: 0 });
+  });
+
+  it('never takes back more than the sale gave out, counting earlier returns', () => {
+    const db = makeDb();
+    post(db, 'purchase', 10, 100);
+    const sale = post(db, 'sale', 5, 500);
+    expect(refusal(() => quarantine(db, 6, sale.id))?.statusCode).toBe(409);
+    quarantine(db, 2, sale.id);
+    release(db, 2);
+    post(db, 'sale_return', 1, 500, { originalInvoiceId: sale.id, separateFromReturns: true });
+    // Five sold, two waiting for their credit, one returned by invoice: two are left.
+    expect(refusal(() => quarantine(db, 3, sale.id))?.statusCode).toBe(409);
+    expect(() => quarantine(db, 2, sale.id)).not.toThrow();
+    // A return without an invoice is still possible (goods sold before the app was used).
+    expect(() => quarantine(db, 1)).not.toThrow();
+  });
+});

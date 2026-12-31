@@ -5,7 +5,7 @@ import type { InvoiceRecord } from '../../src/engine/types.ts';
 import { createInvoiceTx, HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
-type ReturnInvoice = Pick<InvoiceRecord, 'id' | 'type' | 'partyId' | 'lines' | 'originalInvoiceId'>;
+type ReturnInvoice = Pick<InvoiceRecord, 'id' | 'type' | 'partyId' | 'lines' | 'originalInvoiceId' | 'customerReturnId'>;
 
 function qtyByProduct(lines: InvoiceRecord['lines']): Map<string, number> {
   const map = new Map<string, number>();
@@ -96,8 +96,10 @@ export function resolveReturnSource(
   const source = sale;
   const sold = qtyByProduct(source.lines);
   const returned = returnedQty(db, businessId, source.id);
+  // Goods already back in the warehouse on a return that waits for its credit are spoken for.
+  const waiting = waitingWarehouseReturnQty(db, businessId, source, invoice.customerReturnId);
   for (const [productId, qty] of wanted) {
-    const left = (sold.get(productId) ?? 0) - (returned.get(productId) ?? 0);
+    const left = (sold.get(productId) ?? 0) - (returned.get(productId) ?? 0) - (waiting.get(productId) ?? 0);
     if (qty > left) {
       const name = invoice.lines.find((l) => l.productId === productId)?.description ?? '';
       throw new HttpServiceError(
@@ -174,6 +176,46 @@ export function loadUncreditedReturns(db: DatabaseSync, businessId: string, part
     originalInvoiceId: r.original_invoice_id,
     lines: JSON.parse(String(r.lines_json)) as UncreditedReturn['lines'],
   }));
+}
+
+/** Quantities of a sale that warehouse returns took back and no invoice has credited yet. */
+function waitingWarehouseReturnQty(
+  db: DatabaseSync,
+  businessId: string,
+  sale: Pick<InvoiceRecord, 'id' | 'partyId'>,
+  exceptReturnId?: string
+): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const r of loadUncreditedReturns(db, businessId, sale.partyId)) {
+    if (r.originalInvoiceId !== sale.id || r.id === exceptReturnId) continue;
+    for (const l of r.lines) map.set(l.productId, (map.get(l.productId) ?? 0) + l.qty);
+  }
+  return map;
+}
+
+/**
+ * A warehouse return may name the sale its goods come from: that has to be a confirmed sale of these
+ * goods to this customer, with at least that many still to take back.
+ */
+export function assertWarehouseReturnFitsSale(
+  db: DatabaseSync,
+  businessId: string,
+  partyId: string,
+  originalInvoiceId: string,
+  lines: Array<{ productId: string; productName: string; qty: number }>
+): void {
+  const sale = assertReturnSource(db, businessId, partyId, originalInvoiceId);
+  const sold = qtyByProduct(sale.lines);
+  const returned = returnedQty(db, businessId, sale.id);
+  const waiting = waitingWarehouseReturnQty(db, businessId, sale);
+  const wanted = new Map<string, { name: string; qty: number }>();
+  for (const l of lines) wanted.set(l.productId, { name: l.productName, qty: (wanted.get(l.productId)?.qty ?? 0) + l.qty });
+  for (const [productId, { name, qty }] of wanted) {
+    const left = (sold.get(productId) ?? 0) - (returned.get(productId) ?? 0) - (waiting.get(productId) ?? 0);
+    if (qty > left) {
+      throw new HttpServiceError(409, `از «${name}» در فاکتور ${sale.number} فقط ${Math.max(0, left)} عدد قابل برگشت است.`);
+    }
+  }
 }
 
 export type ReturnCreditState = 'not_needed' | 'waiting_qc' | 'open' | 'draft' | 'credited';
