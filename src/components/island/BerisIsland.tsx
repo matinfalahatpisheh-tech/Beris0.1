@@ -74,6 +74,11 @@ import './island.css';
 
 const IslandAttention = lazy(() => import('./IslandAttention.tsx'));
 
+/** No live status is rendered in the dock; BerisActivityCapsule owns that presentation. */
+function getDockTakeover(): ReturnType<typeof deriveLiveActivity> {
+  return null;
+}
+
 export type { IslandAttentionQueue, IslandNotification } from './IslandAttention.tsx';
 
 export interface BerisIslandProps {
@@ -821,7 +826,7 @@ export function BerisIsland(props: BerisIslandProps) {
       }),
     [isRecordingVoice, commandBusy, liveActivity, backgroundTasks, isOffline, pendingQueueCount, isEn, fmtNum]
   );
-  const takeover: ReturnType<typeof deriveLiveActivity> = null;
+  const takeover = getDockTakeover();
 
   const announcement = live
     ? live.text
