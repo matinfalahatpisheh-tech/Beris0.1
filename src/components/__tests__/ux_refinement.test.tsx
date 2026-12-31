@@ -489,7 +489,7 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     expect(island.getAttribute('data-island-mode')).toBe('conversation');
     fireEvent.keyDown(islandInput, { key: 'Escape' });
 
-    // Explicit voice capture shows its waveform in the dock; the capsule remains a separate surface.
+    // Voice capture status is announced in the capsule; the dock remains an input surface.
     rerender(
       <OsShellLayout
         activePillar="home"
@@ -524,7 +524,8 @@ describe('BERIS UX & Functionality Refinement UI', () => {
         <div>Workspace Content</div>
       </OsShellLayout>
     );
-    expect(screen.getByTestId('ai-voice-waveform')).toBeTruthy();
+    expect(screen.getByTestId('beris-activity-capsule').textContent).toContain('در حال شنیدن');
+    expect(screen.queryByTestId('ai-voice-waveform')).toBeNull();
 
     // Busy AI execution shows luminous processing effects
     rerender(
