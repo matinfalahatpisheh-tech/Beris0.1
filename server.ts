@@ -631,6 +631,10 @@ app.post(
         idempotencyKey: idemKey,
         method: req.method,
         path: req.path,
+        // A draft the assistant prepared is one document whatever is pressed on it later ("save" now,
+        // "confirm" after reopening the conversation): its key alone names the request, so the second
+        // press gets "already saved" and not a refusal. Another person's use of the key is still refused.
+        ...(typeof idemKey === 'string' && idemKey.startsWith('assistant-draft:') ? { requestBody: { assistantDraft: idemKey } } : {}),
         execute: () => ({
           statusCode: 200,
           body: createInvoiceTx(db, {
