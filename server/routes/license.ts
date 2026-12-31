@@ -1,5 +1,5 @@
 import type { Express, NextFunction, Request, Response } from 'express';
-import { activateLicense, currentLicense, LicenseError, licenseEnvironment, refreshLicense } from '../license/licenseService.ts';
+import { activateLicense, currentLicense, LicenseError, type LicenseEnvironment, licenseEnvironment, refreshLicense } from '../license/licenseService.ts';
 import type { LicenseState } from '../license/licenseToken.ts';
 
 const MESSAGE: Record<LicenseState, string> = {
@@ -37,13 +37,30 @@ export function licenseGuard(req: Request, res: Response, next: NextFunction): v
   res.status(402).json({ error: status.message, code: 'license_required', state: status.state });
 }
 
+let confirming: Promise<void> | null = null;
+
+/** One online confirmation at a time, however many pages ask. It never rejects. */
+function confirmOnline(environment: LicenseEnvironment): Promise<void> {
+  confirming ??= refreshLicense(environment)
+    .catch(() => undefined)
+    .finally(() => {
+      confirming = null;
+    });
+  return confirming;
+}
+
 export function registerLicenseRoutes(app: Express): void {
   app.get('/api/license/status', async (_req, res) => {
     const environment = licenseEnvironment();
     if (environment.required) {
       const status = currentLicense(environment);
-      // Old enough to confirm again, or past its date: try once now, quietly.
-      if (status.refreshDue) await refreshLicense(environment);
+      // Old enough to confirm again: try quietly. A licence that is still good does not wait for the
+      // answer (a licence server that cannot be reached would hold every page for its whole timeout);
+      // one past its date does, because the answer decides whether the program opens.
+      if (status.refreshDue) {
+        const confirmation = confirmOnline(environment);
+        if (status.state !== 'active') await confirmation;
+      }
     }
     res.json(publicStatus());
   });
