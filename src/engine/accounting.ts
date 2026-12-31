@@ -1359,10 +1359,32 @@ export function generateJournalForSettlement(
   };
 }
 
+/** Both ends included; a missing end is open. Dates are compared by their day (YYYY-MM-DD). */
+export interface DateRangeIso {
+  fromIso?: string;
+  toIso?: string;
+}
+
+/**
+ * Profit and loss of the whole books, or of the entries dated inside `range` when one is given.
+ * A ledger passed in covers the whole books, so it is used only when no range is asked for.
+ */
 export function computeProfitAndLoss(
   entries: JournalEntry[],
-  ledger: LedgerAggregate = buildLedgerAggregate(entries)
+  wholeLedger?: LedgerAggregate,
+  range?: DateRangeIso
 ): ProfitAndLossSummary {
+  const from = range?.fromIso?.slice(0, 10);
+  const to = range?.toIso?.slice(0, 10);
+  const ledger =
+    from || to
+      ? buildLedgerAggregate(
+          entries.filter((entry) => {
+            const day = entry.dateIso.slice(0, 10);
+            return (!from || day >= from) && (!to || day <= to);
+          })
+        )
+      : (wholeLedger ?? buildLedgerAggregate(entries));
   const byCode = (code: AccountCode) => ledger.accounts.get(code);
 
   // Revenue has credit balance (credit - debit)
