@@ -1135,7 +1135,7 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
   }
 
   let scopedParties: Array<{ id: string; name: string; type: string }> = [];
-  let scopedProducts: Array<{ id: string; name: string; unit: string; unitPriceRial: number; stockQty?: number }> = [];
+  let scopedProducts: Array<{ id: string; name: string; unit: string; unitPriceRial: number; costPriceRial?: number; stockQty?: number }> = [];
   let businessSummary: {
     businessName: string;
     tradeSegment: string;
@@ -1164,6 +1164,8 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
       name: p.name,
       unit: p.unit,
       unitPriceRial: p.unitPriceRial,
+      // 0 for a role that may not see costs: a purchase asked by such a person gets a question, not a price.
+      costPriceRial: p.costPriceRial,
       stockQty: isService(p) ? undefined : p.stockQty,
     }));
 
