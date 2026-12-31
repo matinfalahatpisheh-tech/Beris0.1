@@ -10,7 +10,8 @@ export const LICENSE_RECHECK_DAYS = 14;
 /** After this long the installation quietly asks the licence server for a fresh confirmation. */
 const REFRESH_AFTER_MS = 24 * 60 * 60 * 1000;
 
-export type LicenseState = 'active' | 'missing' | 'invalid' | 'wrong_machine' | 'expired' | 'recheck_required';
+/** `refused`: the licence server said no at an online confirmation (revoked, ended, or moved to another computer). */
+export type LicenseState = 'active' | 'missing' | 'invalid' | 'wrong_machine' | 'expired' | 'recheck_required' | 'refused';
 
 export interface LicenseStatus {
   state: LicenseState;

@@ -170,7 +170,14 @@ export function CalmHome({
                       kpi.value === null ? 'is-muted' : kpi.tone === 'danger' ? 'is-danger' : ''
                     }`}
                   >
-                    {kpi.value === null ? tr('بدون داده', 'No data') : isEn ? kpi.formattedEn : kpi.formattedFa}
+                    {/* As the detailed figures do: English money goes through the business's own unit. */}
+                    {kpi.value === null
+                      ? tr('بدون داده', 'No data')
+                      : isEn
+                        ? kpi.valueType === 'money_rial'
+                          ? formatMoney(kpi.value)
+                          : kpi.formattedEn
+                        : kpi.formattedFa}
                   </span>
                   <span className="calm-figure-label">{isEn ? kpi.labelEn : kpi.labelFa}</span>
                 </button>

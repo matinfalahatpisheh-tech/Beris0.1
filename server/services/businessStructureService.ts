@@ -45,6 +45,15 @@ function named<T extends { name: string }>(list: T[] | undefined, what: string, 
   return items;
 }
 
+/** The offices or warehouses a person is placed in: a list of the form's keys, or nothing. */
+function linkKeys(value: unknown): unknown[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new HttpServiceError(400, 'دفترها و انبارهای انتخاب‌شده برای کارکنان درست فرستاده نشده است. فرم را دوباره پر کنید.');
+  }
+  return value;
+}
+
 export function getBusinessStructure(db: DatabaseSync, businessId: string): BusinessStructure {
   const offices = db
     .prepare('SELECT id, name, location, activities FROM offices WHERE business_id = ? ORDER BY rowid')
@@ -84,12 +93,23 @@ export function getBusinessStructure(db: DatabaseSync, businessId: string): Busi
   return { offices, warehouses, people };
 }
 
+function assertOwner(db: DatabaseSync, actor: LifecycleActor, messageFa: string): void {
+  const auth = resolveActorAuth(db, actor);
+  if (!auth.active || !auth.isOwnerOrAdmin) throw new HttpServiceError(403, messageFa);
+}
+
+/**
+ * The whole structure, for the owner. It names every warehouse and every member of staff, which other
+ * roles only see in part (their own warehouses) or not at all (the staff list), so it is not theirs to read.
+ */
+export function readBusinessStructure(db: DatabaseSync, actor: LifecycleActor): BusinessStructure {
+  assertOwner(db, actor, 'دیدن ساختار کسب‌وکار فقط با مالک است.');
+  return getBusinessStructure(db, actor.businessId);
+}
+
 /** Adds what the setup form holds, all of it or none of it. Existing offices, warehouses and staff stay. */
 export function saveBusinessStructureTx(db: DatabaseSync, actor: LifecycleActor, input: BusinessStructureInput): BusinessStructure {
-  const auth = resolveActorAuth(db, actor);
-  if (!auth.active || !auth.isOwnerOrAdmin) {
-    throw new HttpServiceError(403, 'ثبت ساختار کسب‌وکار فقط با مالک است.');
-  }
+  assertOwner(db, actor, 'ثبت ساختار کسب‌وکار فقط با مالک است.');
   const offices = named(input?.offices, 'دفتر یا شعبه', LIMITS.offices);
   const warehouses = named(input?.warehouses, 'انبار', LIMITS.warehouses);
   const people = named(input?.people, 'کارمند', LIMITS.people);
@@ -141,8 +161,8 @@ export function saveBusinessStructureTx(db: DatabaseSync, actor: LifecycleActor,
       const id = newId('emp');
       insertEmployee.run(id, businessId, text(person.name), text(person.duties) || DEFAULT_DUTY, todayIsoDate(), nowIso);
       placed.run(businessId, id);
-      for (const key of person.officeKeys ?? []) inOffice.run(businessId, officeOf(key), id);
-      for (const key of person.warehouseKeys ?? []) inWarehouse.run(businessId, warehouseOf(key), id);
+      for (const key of linkKeys(person.officeKeys)) inOffice.run(businessId, officeOf(key), id);
+      for (const key of linkKeys(person.warehouseKeys)) inWarehouse.run(businessId, warehouseOf(key), id);
     }
 
     if (warehouses.length > 0) repairPlaceholderWarehousePolicies(db, businessId);

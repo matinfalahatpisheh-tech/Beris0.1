@@ -41,3 +41,26 @@ it('finding 11: role-guarded routes honour an active delegation and never treat 
   add.run('dlg_2', BIZ, 'admin', NOW);
   expect((await srv.call(keeper, 'POST', '/api/auth/set-owner-password', { newPassword: 'secret-1' })).status).toBe(403);
 });
+
+it('first-run setup: the structure of the business is the owner\'s to read and to write', async () => {
+  const [owner, sales] = [await srv.login('u_owner'), await srv.login('u_sales')];
+  const structure = {
+    offices: [{ key: 'o1', name: 'دفتر مرکزی' }],
+    warehouses: [{ key: 'w1', name: 'انبار تازه', officeKey: 'o1' }],
+    people: [{ name: 'سارا احمدی', duties: 'حسابدار', officeKeys: ['o1'] }],
+  };
+  expect((await srv.call(sales, 'POST', '/api/setup/structure', structure)).status).toBe(403);
+  expect((await srv.call(owner, 'POST', '/api/setup/structure', structure)).status).toBe(200);
+
+  // A salesperson's own workspace holds the one warehouse they work in and no staff list.
+  const workspace = (await srv.call(sales, 'GET', '/api/workspace')).body;
+  expect(workspace.warehouses.map((w: { id: string }) => w.id)).toEqual(['wh_a']);
+  expect(workspace.employees ?? []).toEqual([]);
+  // This route must not show them more than that.
+  expect((await srv.call(sales, 'GET', '/api/setup/structure')).status).toBe(403);
+  expect((await srv.call(null, 'GET', '/api/setup/structure')).status).toBe(401);
+
+  const seen = (await srv.call(owner, 'GET', '/api/setup/structure')).body;
+  expect(seen.people.map((p: { name: string }) => p.name)).toEqual(['سارا احمدی']);
+  expect(seen.warehouses.map((w: { name: string }) => w.name)).toEqual(['انبار الف', 'انبار ب', 'انبار تازه']);
+});

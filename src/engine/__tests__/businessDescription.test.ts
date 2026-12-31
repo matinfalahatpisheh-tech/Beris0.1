@@ -29,6 +29,33 @@ describe('reading what an owner says about the business', () => {
     expect(readBusinessDescription('سلام خوبی').tradeId).toBeUndefined();
   });
 
+  it('does not take the words for warehouses, staff and offices as the trade', () => {
+    // These are the very words the setup asks for, so they say nothing about what the business sells.
+    for (const sentence of [
+      'سه انبار و ده کارمند داریم',
+      'یک دفتر مرکزی و دو شعبه داریم با ۸ نفر کارمند',
+      'شرکت خدمات فنی هستیم با پنج نفر پرسنل',
+    ]) {
+      const read = readBusinessDescription(sentence);
+      expect(read.tradeId, sentence).toBeUndefined();
+      expect(read.missing, sentence).toContain('trade');
+    }
+  });
+
+  it('still finds the trade when it is named beside those words, however a compound word is spaced', () => {
+    expect(readBusinessDescription('نانوایی داریم با یک انبار و ۳ کارمند').tradeId).toBe('bakery');
+    expect(readBusinessDescription('مطب دندانپزشکی با سه نفر پرسنل').tradeId).toBe('clinic');
+    expect(readBusinessDescription('میوه و تره بار می‌فروشیم، دو انبار داریم').tradeId).toBe('supermarket');
+    expect(readBusinessDescription('لبنیاتی داریم با یک کارمند').tradeId).toBe('food_distribution');
+  });
+
+  it('reads a number said in two words, and the numbers between ten and twenty', () => {
+    expect(readBusinessDescription('بیست و پنج کارمند داریم').people).toBe(25);
+    expect(readBusinessDescription('سی و دو نفر پرسنل و سیزده انبار').people).toBe(32);
+    expect(readBusinessDescription('سی و دو نفر پرسنل و سیزده انبار').warehouses).toBe(13);
+    expect(readBusinessDescription('خودم و پنج کارمند').people).toBe(5);
+  });
+
   it('never invents a count that is too large to be a number of branches', () => {
     expect(readBusinessDescription('فروش ماهانه ۵۰۰۰ شعبه').offices).toBeUndefined();
   });

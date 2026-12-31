@@ -48,6 +48,11 @@ export function SetupWizard({ token, businessName, existingWarehouses, onDone, o
   const [people, setPeople] = useState<PersonRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Saving has two steps (the structure, then the trade). Once the structure is stored it is not sent again.
+  const [structureSaved, setStructureSaved] = useState(false);
+  const saving = useRef(false);
+  // The same form goes out under the same key, so the server recognises a repeat whose answer was lost.
+  const lastSent = useRef<{ body: string; key: string } | null>(null);
 
   // Moving to a step puts focus on its title, so a keyboard or screen-reader user knows the screen changed.
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -102,17 +107,17 @@ export function SetupWizard({ token, businessName, existingWarehouses, onDone, o
   };
 
   const save = async () => {
-    if (busy) return;
+    if (saving.current) return;
+    saving.current = true;
     setBusy(true);
     setError(null);
     const officeKeys = new Set(namedOffices.map((office) => office.key));
     const warehouseKeys = new Set(namedWarehouses.map((warehouse) => warehouse.key));
     const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+    let stored = structureSaved;
     try {
-      const structure = await fetch('/api/setup/structure', {
-        method: 'POST',
-        headers: { ...headers, 'Idempotency-Key': `setup-${Date.now()}` },
-        body: JSON.stringify({
+      if (!stored) {
+        const body = JSON.stringify({
           offices: namedOffices,
           warehouses: namedWarehouses.map((warehouse) => ({ ...warehouse, officeKey: officeKeys.has(warehouse.officeKey) ? warehouse.officeKey : null })),
           people: namedPeople.map((person) => ({
@@ -121,9 +126,19 @@ export function SetupWizard({ token, businessName, existingWarehouses, onDone, o
             officeKeys: person.officeKeys.filter((key) => officeKeys.has(key)),
             warehouseKeys: person.warehouseKeys.filter((key) => warehouseKeys.has(key)),
           })),
-        }),
-      });
-      await safeReadJson(structure, t('ثبت ساختار ناموفق بود', 'Could not save the structure'));
+        });
+        if (lastSent.current?.body !== body) {
+          lastSent.current = { body, key: `setup-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` };
+        }
+        const structure = await fetch('/api/setup/structure', {
+          method: 'POST',
+          headers: { ...headers, 'Idempotency-Key': lastSent.current.key },
+          body,
+        });
+        await safeReadJson(structure, t('ثبت ساختار ناموفق بود', 'Could not save the structure'));
+        stored = true;
+        setStructureSaved(true);
+      }
       if (tradeById(tradeId)) {
         const settings = await fetch('/api/settings', {
           method: 'POST',
@@ -134,8 +149,12 @@ export function SetupWizard({ token, businessName, existingWarehouses, onDone, o
       }
       await onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('ثبت ناموفق بود', 'Could not save'));
+      const message = err instanceof Error ? err.message : t('ثبت ناموفق بود', 'Could not save');
+      // Say what is already stored, so the owner knows a second try does not repeat it.
+      setError(stored ? t(`دفترها، انبارها و کارکنان ثبت شدند، اما صنف ثبت نشد: ${message} دوباره «ثبت و ورود به برنامه» را بزنید.`, `Offices, warehouses and people are saved, but the trade is not: ${message} Press save again.`) : message);
       setBusy(false);
+    } finally {
+      saving.current = false;
     }
   };
 
@@ -362,7 +381,7 @@ export function SetupWizard({ token, businessName, existingWarehouses, onDone, o
               <button type="button" className="setup-btn is-primary" disabled={busy} onClick={save}>
                 {busy ? t('در حال ثبت…', 'Saving…') : t('ثبت و ورود به برنامه', 'Save and open the app')}
               </button>
-              <button type="button" className="setup-btn" disabled={busy} onClick={() => go(STEPS[stepIndex - 1])}>
+              <button type="button" className="setup-btn" disabled={busy || structureSaved} onClick={() => go(STEPS[stepIndex - 1])}>
                 {t('برگشت', 'Back')}
               </button>
             </>

@@ -1,5 +1,5 @@
 import type { Express, NextFunction, Request, Response } from 'express';
-import { activateLicense, currentLicense, LicenseError, licenseEnvironment, refreshLicense } from '../license/licenseService.ts';
+import { activateLicense, currentLicense, LicenseError, type LicenseEnvironment, licenseEnvironment, refreshLicense } from '../license/licenseService.ts';
 import type { LicenseState } from '../license/licenseToken.ts';
 
 const MESSAGE: Record<LicenseState, string> = {
@@ -9,6 +9,7 @@ const MESSAGE: Record<LicenseState, string> = {
   wrong_machine: 'این مجوز برای کامپیوتر دیگری صادر شده است.',
   expired: 'مدت مجوز این برنامه تمام شده است.',
   recheck_required: 'مجوز باید دوباره به‌صورت آنلاین تأیید شود. به اینترنت وصل شوید و دوباره تلاش کنید.',
+  refused: 'سرور مجوز دیگر این مجوز را برای این کامپیوتر تأیید نمی‌کند. کلید مجوز را دوباره وارد کنید یا با پشتیبانی تماس بگیرید.',
 };
 
 function publicStatus() {
@@ -28,10 +29,24 @@ function publicStatus() {
 
 /** Until the installation is licensed, the only API that answers is licensing itself (and the health check). */
 export function licenseGuard(req: Request, res: Response, next: NextFunction): void {
-  if (!req.path.startsWith('/api/') || req.path.startsWith('/api/license/') || req.path === '/api/health') return next();
+  // Routes are matched without regard to case, so the lock reads the address the same way.
+  const path = req.path.toLowerCase();
+  if (!path.startsWith('/api/') || path.startsWith('/api/license/') || path === '/api/health') return next();
   const status = publicStatus();
   if (status.active) return next();
   res.status(402).json({ error: status.message, code: 'license_required', state: status.state });
+}
+
+let confirming: Promise<void> | null = null;
+
+/** One online confirmation at a time, however many pages ask. It never rejects. */
+function confirmOnline(environment: LicenseEnvironment): Promise<void> {
+  confirming ??= refreshLicense(environment)
+    .catch(() => undefined)
+    .finally(() => {
+      confirming = null;
+    });
+  return confirming;
 }
 
 export function registerLicenseRoutes(app: Express): void {
@@ -39,8 +54,13 @@ export function registerLicenseRoutes(app: Express): void {
     const environment = licenseEnvironment();
     if (environment.required) {
       const status = currentLicense(environment);
-      // Old enough to confirm again, or past its date: try once now, quietly.
-      if (status.refreshDue) await refreshLicense(environment);
+      // Old enough to confirm again: try quietly. A licence that is still good does not wait for the
+      // answer (a licence server that cannot be reached would hold every page for its whole timeout);
+      // one past its date does, because the answer decides whether the program opens.
+      if (status.refreshDue) {
+        const confirmation = confirmOnline(environment);
+        if (status.state !== 'active') await confirmation;
+      }
     }
     res.json(publicStatus());
   });

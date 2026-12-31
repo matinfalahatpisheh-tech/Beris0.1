@@ -55,8 +55,8 @@ function BarList({ answer, money }: { answer: BiAnswer; money: (rial: number) =>
   const max = Math.max(...answer.points.map((point) => point.valueRial), 1);
   return (
     <ul className="ask-bars">
-      {answer.points.map((point) => (
-        <li key={point.label} className="ask-bar-row" title={`${point.label}: ${money(point.valueRial)}`}>
+      {answer.points.map((point, i) => (
+        <li key={i} className="ask-bar-row" title={`${point.label}: ${money(point.valueRial)}`}>
           <span className="ask-bar-label">{point.label}</span>
           <span className="ask-bar-track" aria-hidden="true">
             <span className="ask-bar-fill" style={{ inlineSize: `${Math.max(point.valueRial > 0 ? 1.5 : 0, (point.valueRial / max) * 100)}%` }} />
@@ -155,8 +155,8 @@ export function AskYourData({ data, isEn, formatMoney }: AskYourDataProps) {
                   </tr>
                 </thead>
                 <tbody>
-                  {answer.points.map((point) => (
-                    <tr key={point.label}>
+                  {answer.points.map((point, i) => (
+                    <tr key={i}>
                       <th scope="row">{point.label}</th>
                       <td>{money(point.valueRial)}</td>
                     </tr>

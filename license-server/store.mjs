@@ -12,6 +12,7 @@ export function newLicenseKey() {
 }
 
 export const normalizeKey = (value) => String(value ?? '').trim().toUpperCase();
+const MACHINE_ID_MAX = 128;
 
 /** @param {string} file path of the SQLite file, or ':memory:' */
 export function openStore(file) {
@@ -31,18 +32,28 @@ export function openStore(file) {
   const find = (key) => db.prepare('SELECT * FROM licenses WHERE license_key = ?').get(normalizeKey(key));
 
   return {
-    /** @returns {string} the new licence key */
+    /**
+     * @param {{ customer: string, days?: number | null, nowIso?: string }} licence `days` left out: no end date
+     * @returns {string} the new licence key
+     */
     create({ customer, days = null, nowIso = new Date().toISOString() }) {
       if (!String(customer ?? '').trim()) throw new Error('customer is required');
+      // A mistyped number must not quietly become a licence that never ends.
+      if (days !== null && !(Number.isInteger(days) && days > 0)) {
+        throw new Error('days must be a whole number above zero (leave it out for a licence without an end date)');
+      }
       const key = newLicenseKey();
-      const validUntil = days ? new Date(Date.parse(nowIso) + Number(days) * 86_400_000).toISOString() : null;
+      const validUntil = days ? new Date(Date.parse(nowIso) + days * 86_400_000).toISOString() : null;
       db.prepare('INSERT INTO licenses (license_key, customer, valid_until_iso, created_at) VALUES (?, ?, ?, ?)').run(key, String(customer).trim(), validUntil, nowIso);
       return key;
     },
     /** First activation binds the licence to that computer; later calls from the same computer confirm it. */
     activate({ licenseKey, machineId, nowIso = new Date().toISOString() }, privateKeyPem) {
+      // A computer id is a short piece of text. Anything else would bind the licence to a computer
+      // that does not exist and lock the real one out until the licence is released.
+      if (typeof machineId !== 'string' || !machineId.trim() || machineId.length > MACHINE_ID_MAX) return { ok: false, reason: 'bad_request' };
       const row = find(licenseKey);
-      if (!row || !String(machineId ?? '').trim()) return { ok: false, reason: 'unknown' };
+      if (!row) return { ok: false, reason: 'unknown' };
       if (row.revoked) return { ok: false, reason: 'revoked' };
       if (row.valid_until_iso && Date.parse(nowIso) > Date.parse(row.valid_until_iso)) return { ok: false, reason: 'expired' };
       if (row.machine_id && row.machine_id !== machineId) return { ok: false, reason: 'other_machine' };
