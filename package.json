@@ -4,7 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "tsx scripts/start-demo.ts",
+    "dev:existing-data": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",
     "build:exe": "node scripts/build-exe.mjs",

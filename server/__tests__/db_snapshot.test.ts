@@ -43,10 +43,27 @@ function actorOf(u: { id: string; business_id: string; name: string; role: UserR
 }
 
 describe('db.ts workspace snapshot (temp database, never data/business.db)', () => {
-  it('runs against a temp database, not the shared one', () => {
+  it('runs against a temp database and seeds the three isolated demo businesses', () => {
     expect(path.resolve(process.cwd())).not.toBe(path.resolve(tempDir));
     expect(fs.existsSync(path.join(tempDir, 'data', 'business.db'))).toBe(true);
-    expect(businessIds.length).toBeGreaterThanOrEqual(2);
+    expect(businessIds).toEqual(['biz_bahar', 'biz_medical', 'biz_new']);
+
+    const counts = dbMod.db.prepare(
+      'SELECT b.id,
+        (SELECT COUNT(*) FROM users u WHERE u.business_id = b.id) AS users,
+        (SELECT COUNT(*) FROM parties p WHERE p.business_id = b.id) AS parties,
+        (SELECT COUNT(*) FROM products p WHERE p.business_id = b.id) AS products,
+        (SELECT COUNT(*) FROM invoices i WHERE i.business_id = b.id) AS invoices
+       FROM businesses b ORDER BY b.id'
+    ).all() as Array<{ id: string; users: number; parties: number; products: number; invoices: number }>;
+    const byId = new Map(counts.map((row) => [row.id, row]));
+
+    expect(byId.get('biz_bahar')?.products).toBeGreaterThan(0);
+    expect(byId.get('biz_bahar')?.invoices).toBeGreaterThan(0);
+    expect(byId.get('biz_medical')?.products).toBeGreaterThan(0);
+    expect(byId.get('biz_medical')?.parties).toBeGreaterThan(0);
+    expect(byId.get('biz_new')?.users).toBe(1);
+    expect(byId.get('biz_new')?.products).toBe(0);
   });
 
   it('keeps the exact snapshot field set and the unscoped list of all businesses', () => {
