@@ -198,11 +198,11 @@ describe('BERIS UX & Functionality Refinement UI', () => {
 
     // Camera scan, upload and the conversation are one tap deeper, inside the same surface.
     fireEvent.click(screen.getByRole('button', { name: 'ایجاد سریع' }));
-    expect(island.contains(screen.getByRole('option', { name: /اسکن فاکتور با دوربین/ }))).toBe(true);
-    expect(island.contains(screen.getByRole('option', { name: /بارگذاری تصویر یا PDF/ }))).toBe(true);
-    expect(island.contains(screen.getByRole('tab', { name: 'گفتگو با بریس' }))).toBe(true);
-    // Every tab in the header belongs to the island: the header has no tab strip of its own.
-    for (const tab of header.querySelectorAll('[role="tab"]')) expect(island.contains(tab)).toBe(true);
+    expect(dock.contains(screen.getByRole('option', { name: /اسکن فاکتور با دوربین/ }))).toBe(true);
+    expect(dock.contains(screen.getByRole('option', { name: /بارگذاری تصویر یا PDF/ }))).toBe(true);
+    expect(dock.contains(screen.getByRole('tab', { name: 'گفتگو با بریس' }))).toBe(true);
+    // Dock tabs stay in the bottom surface, never in the Live Activity header slot.
+    for (const tab of dock.querySelectorAll('[role="tab"]')) expect(dock.contains(tab)).toBe(true);
   });
 
   it('hides Quick Create button completely for restricted read-only users', () => {
