@@ -1666,6 +1666,7 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
       dueDateIso: extracted.issueDateIso,
       lines: reviewedLines,
       extractedTotalRial: extracted.extractedPrintedTotalRial,
+      priceCurrency: extracted.priceCurrency,
       computedCheck,
       fields: extracted.fields,
       status: 'pending',

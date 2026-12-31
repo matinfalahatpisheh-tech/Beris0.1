@@ -492,6 +492,12 @@ export function PhotoReviewView({
                   پیشنهادهای کاتالوگ فقط راهنما هستند. هر کالا باید توسط شما انتخاب شود؛ تأیید این فاکتور صرفاً پیش‌نویس خرید می‌سازد و موجودی را تغییر نمی‌دهد.
                 </p>
               )}
+              {activeItem.status === 'pending' && activeItem.priceCurrency === 'unknown' && (
+                <p role="status" className="p-2.5 rounded-xl border border-[var(--status-warning)] bg-[var(--brand-gold-soft)]/50 text-xs text-[var(--text-primary)] leading-relaxed">
+                  روی این برگه ننوشته که مبلغ‌ها ریال است یا تومان. بریس عددها را تبدیل نکرده و عدد چاپ‌شده را ریال گرفته است.
+                  فی هر ردیف را با برگه مقایسه کنید؛ اگر برگه به تومان است، در «فی واحد (تومان)» همان عدد روی برگه را بنویسید.
+                </p>
+              )}
               {currentLines.map((line, idx) => {
                 const fieldKey = `line_${idx}`;
                 const needsReview = line.confidence < 0.85 || line.unitPriceRial === 0;

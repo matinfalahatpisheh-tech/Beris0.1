@@ -22,7 +22,8 @@ describe('OCR never invents missing values', () => {
     const answer = {
         partyName: 'علی',
         partyConfidence: 0.9,
-        lines: [{ description: 'کالا', qty: 1, unitPriceRial: 10, confidence: 0.9 }],
+        currency: 'rial',
+        lines: [{ description: 'کالا', qty: 1, unitPrice: 10, confidence: 0.9 }],
       };
     const res = await providerWith(answer).extractInvoiceFromImage('AAAA', 'image/png', ctx);
     expect(res.issueDateIso).toBe('');
