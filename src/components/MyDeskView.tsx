@@ -398,7 +398,19 @@ export function MyDeskView({
 
       </GlassCard>
 
-      <MoreDetails pageId="my_desk" hint={detailsHint}>
+      <MoreDetails pageId="my_desk" hint={detailsHint}
+        sections={[
+          {
+            id: 'summary',
+            label: t('خلاصه', 'Summary'),
+            content: () => (
+              <>
+        <p className="page-note">
+          {t(
+            'نمای شخصی‌شده از روز کاری، مسئولیت‌ها، تحویل‌ها و اختیارات مجاز شما.',
+            'Personalized view of your day, responsibilities, handoffs, and authorized limits.'
+          )}
+        </p>
         {/* Shift / Limit / Authorized Warehouses */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs tabular-nums">
           <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3.5 space-y-1">
@@ -479,7 +491,14 @@ export function MyDeskView({
             )}
           </div>
         )}
-
+              </>
+            ),
+          },
+          {
+            id: 'duties',
+            label: t('مسئولیت‌ها و برنامه', 'Duties and schedule'),
+            content: () => (
+              <>
         {/* Secondary Row: Responsibilities, AI Missions & Daily Schedule */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
           {/* Official Responsibilities */}
@@ -566,14 +585,11 @@ export function MyDeskView({
             )}
           </GlassCard>
         </div>
-
-        <p className="page-note">
-          {t(
-            'نمای شخصی‌شده از روز کاری، مسئولیت‌ها، تحویل‌ها و اختیارات مجاز شما.',
-            'Personalized view of your day, responsibilities, handoffs, and authorized limits.'
-          )}
-        </p>
-      </MoreDetails>
+              </>
+            ),
+          },
+        ]}
+      />
 
       {errorMsg && (
         <div

@@ -423,7 +423,20 @@ export function WarehouseAndMedicalView({
               )}
             </div>
         }
-      >
+        sections={[
+          {
+            id: 'summary',
+            label: t('خلاصه', 'Summary'),
+            content: () => (
+              <>
+        {tab === 'catalog' && (
+          <p className="page-note">
+            {t(
+              'مشخصات فنی، ضرایب بسته‌بندی، قیمت‌گذاری چندسطحی، تأمین‌کنندگان و موجودی لحظه‌ای هر کالا',
+              'Specifications, pack sizes, tiered pricing, suppliers and live stock of every item'
+            )}
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <div className="px-3.5 py-2 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs">
             <span className="text-[var(--text-secondary)]">{t('ارزش انبار:', 'Inventory Valuation:')} </span>
@@ -434,16 +447,20 @@ export function WarehouseAndMedicalView({
             <span className="font-bold tabular-nums">{formatNum(workspace.warehouses.length)}</span>
           </div>
         </div>
+              </>
+            ),
+          },
+          Boolean(details) && {
+            id: 'stock',
+            label: t('موجودی و تطبیق', 'Stock and matching'),
+            content: () => (
+              <>
         {details}
-        {tab === 'catalog' && (
-          <p className="page-note">
-            {t(
-              'مشخصات فنی، ضرایب بسته‌بندی، قیمت‌گذاری چندسطحی، تأمین‌کنندگان و موجودی لحظه‌ای هر کالا',
-              'Specifications, pack sizes, tiered pricing, suppliers and live stock of every item'
-            )}
-          </p>
-        )}
-      </MoreDetails>
+              </>
+            ),
+          },
+        ]}
+      />
 
       {statusMsg && (
         <div className="p-3 rounded-2xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-medium flex items-center justify-between">

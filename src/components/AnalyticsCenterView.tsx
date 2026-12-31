@@ -29,6 +29,7 @@ import { ApiTimeoutError, createIdempotencyKey, mutateApiJson } from '../lib/api
 import type { AnalyticsSubTab, WorkspaceSnapshot } from '../types/workspace.ts';
 import { ReportsView } from './InvoicesAndInventoryView.tsx';
 import { MoreDetails } from './os/MoreDetails.tsx';
+import type { DetailSectionInput } from './os/DetailSections.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 
 interface AnalyticsCenterViewProps {
@@ -41,6 +42,8 @@ interface AnalyticsCenterViewProps {
   onRefreshWorkspace: () => Promise<void>;
   /** The governance panels (replay, deviation radar, tax dry-run); they wait behind the disclosure. */
   details?: ReactNode;
+  /** The same panels by name, shown one at a time. */
+  detailSections?: readonly DetailSectionInput[];
 }
 
 export function AnalyticsCenterView({
@@ -52,6 +55,7 @@ export function AnalyticsCenterView({
   onInspectTrace,
   onRefreshWorkspace,
   details,
+  detailSections,
 }: AnalyticsCenterViewProps) {
   const { lang, t, formatMoney, formatNum, formatDate } = useI18n();
   const today = todayIsoDate();
@@ -183,7 +187,7 @@ export function AnalyticsCenterView({
   const handleToggleAutomation = (id: string) => runRuleAction(id, 'toggle');
 
   // The radar's warnings stay counted while its panel is closed.
-  const hasDetails = Boolean(details);
+  const hasDetails = Boolean(details) || Boolean(detailSections?.some(Boolean));
   const radarAlertCount = useMemo(
     () =>
       hasDetails
@@ -241,6 +245,7 @@ export function AnalyticsCenterView({
             })}
           </div>
         }
+        sections={detailSections}
       >
         {details}
         <p className="page-note">

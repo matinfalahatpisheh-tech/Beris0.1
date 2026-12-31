@@ -54,10 +54,12 @@ import {
   resolveWorkspaceArchetype,
   WorkspaceDashboardView,
 } from './home/WorkspaceDashboardView.tsx';
-import { OnboardingGuideCard } from './experience/OnboardingGuideCard.tsx';
+import { OnboardingGuideCard, useOnboardingGuideOpen } from './experience/OnboardingGuideCard.tsx';
 import { GlassCard, GlassSheet, InlineDecisionTwin } from './os/GlassPrimitives.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 import { AdaptiveMissionControl } from './home/AdaptiveMissionControl.tsx';
+import { DetailSections, type DetailSectionInput } from './os/DetailSections.tsx';
+import { PagedItems } from './os/ListPager.tsx';
 import { CalmHome } from './home/CalmHome.tsx';
 
 export type QuickActionKind =
@@ -220,6 +222,9 @@ export function TodayPulseView({
       }
       return !open;
     });
+
+  // The setup guide keeps its own place only while it still has a step to show.
+  const setupGuideOpen = useOnboardingGuideOpen(authToken ?? null);
 
   const isNewBusiness =
     workspace.invoices.length === 0 &&
@@ -587,124 +592,9 @@ export function TodayPulseView({
   const calm = fullView;
   const showDetails = !calm || detailsOpen || isNewBusiness;
 
-  return (
-    <div className="space-y-5">
-      {/* Pulse Hero */}
-      {calm ? (
-        <CalmHome
-          greeting={isEn ? `Welcome back, ${userName}` : `${getPersianGreeting()}، ${userName}`}
-          dateLabel={isEn ? formatDate(today) : jalaliLongLabel(today)}
-          roleLabel={activeWorkspaceDef ? (isEn ? activeWorkspaceDef.labelEn : activeWorkspaceDef.labelFa) : roleTitle}
-          asOfIso={today}
-          isEn={isEn}
-          priorities={bundle.priorities}
-          kpis={bundle.kpis}
-          insights={bundle.insights}
-          activities={bundle.activities}
-          invoices={workspace.invoices}
-          partyBalances={partyBalances}
-          biData={biData}
-          biAccess={biAccess}
-          onOpenInvoice={(invoiceId) => {
-            const invoice = workspace.invoices.find((candidate) => candidate.id === invoiceId);
-            if (invoice) onSelectInvoice(invoice);
-          }}
-          formatMoney={formatMoney}
-          onOpenTarget={onOpenPillar}
-          onOpenAllAttention={() => onOpenPillar('workflow', 'approvals')}
-          onScan={onOpenQuickScan}
-          onInspectKpi={(kpi) => setInspector({ kind: 'kpi', kpi })}
-          onInspectInsight={(insight) => setInspector({ kind: 'insight', insight })}
-        />
-      ) : (
-      <GlassCard as="section" className="p-6 sm:p-7">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="space-y-1.5 min-w-0">
-            <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2 tabular-nums">
-              <span>{isEn ? formatDate(today) : jalaliDateLabel(today)}</span>
-              <span aria-hidden="true">·</span>
-              <span>
-                {activeWorkspaceDef
-                  ? isEn
-                    ? activeWorkspaceDef.labelEn
-                    : activeWorkspaceDef.labelFa
-                  : roleTitle}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span>{isEn ? bundle.warehouseLabelEn : bundle.warehouseLabelFa}</span>
-              {!isSolo && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className={`w-3.5 h-3.5 ${inShift ? 'text-[var(--status-success)]' : 'text-[var(--status-warning)]'}`} />
-                    <span>{inShift ? t('در شیفت کاری', 'On Shift') : t('خارج از شیفت', 'Off Shift')}</span>
-                  </span>
-                </>
-              )}
-            </div>
-            <h1 className="text-2xl sm:text-[30px] font-bold tracking-tight text-balance">
-              {isEn ? `Welcome back, ${userName}` : `${getPersianGreeting()}، ${userName}`}
-            </h1>
-            <p className="text-sm text-[var(--text-secondary)] max-w-xl leading-relaxed">
-              {bundle.priorities.length > 0
-                ? t(
-                    `${toPersianDigits(bundle.priorities.length)} اقدام اولویت‌دار برای امروز آماده تصمیم‌گیری شماست.`,
-                    `${bundle.priorities.length} priority action(s) are ready for your decision today.`
-                  )
-                : t(
-                    'همه جریان‌های کاری امروز آرام و بدون هشدار فوری هستند.',
-                    'All workflows are calm today with no urgent alerts.'
-                  )}
-            </p>
-          </div>
-
-          <div className="flex flex-col sm:items-end gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenQuickScan}
-              className="min-h-[44px] px-5 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-sm font-semibold flex items-center gap-2 transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap"
-            >
-              <Camera className="w-4 h-4 shrink-0" />
-              <span>{t('اسکن فوری فاکتور', 'Quick Scan Invoice')}</span>
-            </button>
-
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              {onOpenDailyClosing && (
-                <button
-                  type="button"
-                  onClick={onOpenDailyClosing}
-                  className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
-                >
-                  <span>{t('جمع‌بندی پایان روز', 'Daily Closing')}</span>
-                </button>
-              )}
-              {onOpenDailyClosing && onOpenPersonalWorkspace && (
-                <span aria-hidden="true" className="text-[var(--border-hairline)]">·</span>
-              )}
-              {onOpenPersonalWorkspace && (
-                <button
-                  type="button"
-                  onClick={onOpenPersonalWorkspace}
-                  className="text-[var(--brand-primary)] hover:opacity-80 font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-opacity"
-                >
-                  <span>{t('رفتن به میز کار من', 'Open My Workspace')}</span>
-                  <ArrowIcon className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      </GlassCard>
-      )}
-
-      {calm && (
-        <button type="button" className="details-toggle calm-details-toggle" aria-expanded={showDetails} aria-controls="home-details" onClick={toggleDetails}>
-          <span>{showDetails ? t('نمایش کمتر', 'Show less') : t('نمایش جزئیات بیشتر', 'Show more detail')}</span>
-          <ChevronDown className="w-4 h-4" aria-hidden="true" />
-        </button>
-      )}
-      {showDetails && (
-      <div id="home-details" className="space-y-5">
+  // The parts of the detailed home. Each is a function, so a part is built only when it is on screen.
+  const missionPart = () => (
+    <>
       <AdaptiveMissionControl
         priorities={bundle.priorities}
         alerts={bundle.alerts}
@@ -714,7 +604,11 @@ export function TodayPulseView({
         onOpenTarget={onOpenPillar}
         onInspectTrace={onInspectTrace}
       />
+    </>
+  );
 
+  const pulsePart = () => (
+    <>
       {/* Business Pulse: Role-Scoped KPIs (Click opens ContextualPanel with full Source Trace) */}
       <section aria-label={t('نبض کسب‌وکار', 'Business Pulse')} className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -793,7 +687,11 @@ export function TodayPulseView({
           })}
         </div>
       </section>
+    </>
+  );
 
+  const quickActionsPart = () => (
+    <>
       {/* Role-Filtered Quick Actions Bar (connected to real modals/routes only) */}
       <section aria-label={t('اقدام‌های سریع', 'Quick Actions')} className="flex flex-wrap items-center gap-2">
         {quickActions.slice(0, isSimple ? 4 : 6).map((act) => {
@@ -811,7 +709,11 @@ export function TodayPulseView({
           );
         })}
       </section>
+    </>
+  );
 
+  const myWorkPart = () => (
+    <>
       {/* Tasks explicitly assigned to or created by this person. Team-wide tasks stay in Work Center. */}
       <GlassCard as="section" className="space-y-3" aria-label={myWorkTitle ?? t('کارهای مستقیم شما', 'Your assigned work')}>
         <div className="flex items-center justify-between gap-2">
@@ -826,7 +728,7 @@ export function TodayPulseView({
           </p>
         ) : (
           <div className="divide-y divide-[var(--border-hairline)]">
-            {personalTodayItems.map((item) => (
+            <PagedItems items={personalTodayItems} pageSize={4} pagerClassName="pt-2">{(item) => (
               <button
                 key={item.id}
                 type="button"
@@ -843,7 +745,7 @@ export function TodayPulseView({
                 </span>
                 <span className="text-[12px] text-[var(--brand-primary)] shrink-0">{t('بازکردن', 'Open')}</span>
               </button>
-            ))}
+            )}</PagedItems>
           </div>
         )}
         {onOpenPersonalWorkspace && (
@@ -856,7 +758,11 @@ export function TodayPulseView({
           </button>
         )}
       </GlassCard>
+    </>
+  );
 
+  const roleDeckPart = () => (
+    <>
       {/* Distinct Workspace-Specific Operational Deck & Tailored Simple Mode */}
       <WorkspaceDashboardView
         workspace={workspace}
@@ -872,7 +778,11 @@ export function TodayPulseView({
         precomputedPartyBalances={partyBalances}
         precomputedMatchIssues={matchIssues}
       />
+    </>
+  );
 
+  const alertsPart = () => (
+    <>
       {/* Dedicated Critical Alerts (strictly separated from normal tasks, deduplicated) */}
       {bundle.alerts.length > 0 && (
         <GlassCard
@@ -890,7 +800,7 @@ export function TodayPulseView({
             </span>
           </div>
           <div className="divide-y divide-[var(--border-hairline)]">
-            {bundle.alerts.map((alert) => (
+            <PagedItems items={bundle.alerts} pageSize={4} pagerClassName="pt-2">{(alert) => (
               <div
                 key={alert.id}
                 className="py-2.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
@@ -913,11 +823,15 @@ export function TodayPulseView({
                   </button>
                 </div>
               </div>
-            ))}
+            )}</PagedItems>
           </div>
         </GlassCard>
       )}
+    </>
+  );
 
+  const setupPart = () => (
+    <>
       {/* Persistent Guided 10-Minute Onboarding (authenticated sessions) */}
       {authToken && (
         <OnboardingGuideCard
@@ -994,7 +908,11 @@ export function TodayPulseView({
           </div>
         </GlassCard>
       )}
+    </>
+  );
 
+  const salesTargetPart = () => (
+    <>
       {/* Sales Role Target & Commission Progress */}
       {activeRoleId === 'sales' && myTargetRial > 0 && (
         <GlassCard as="section" className="space-y-2.5" aria-label="پیشرفت تارگت و پورسانت فروش">
@@ -1018,10 +936,11 @@ export function TodayPulseView({
           )}
         </GlassCard>
       )}
+    </>
+  );
 
-      {/* Main Split: Today Priorities + Dual Reasoning (Opportunity / Risk) — hidden in Simple Mode for clarity */}
-      {!isSimple && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+  const prioritiesPart = () => (
+    <>
           {/* Today Priorities */}
           <GlassCard as="section" className="lg:col-span-7 2xl:col-span-8 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -1046,7 +965,7 @@ export function TodayPulseView({
             </div>
           ) : (
             <div className="divide-y divide-[var(--border-hairline)]">
-              {bundle.priorities.map((act) => (
+              <PagedItems items={bundle.priorities} pageSize={4} pagerClassName="pt-2">{(act) => (
                 <div
                   key={act.id}
                   className="py-3.5 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -1089,11 +1008,15 @@ export function TodayPulseView({
                     <ArrowIcon className="w-3.5 h-3.5" />
                   </button>
                 </div>
-              ))}
+              )}</PagedItems>
             </div>
           )}
         </GlassCard>
+    </>
+  );
 
+  const keyDecisionPart = () => (
+    <>
         {/* Dual-Reasoning Card (Opportunity vs Risk) for Major Decision */}
         <GlassCard as="section" className="lg:col-span-5 2xl:col-span-4 space-y-4">
           <div className="flex items-center justify-between gap-2">
@@ -1172,9 +1095,11 @@ export function TodayPulseView({
             </div>
           )}
         </GlassCard>
-        </div>
-      )}
+    </>
+  );
 
+  const briefingPart = () => (
+    <>
       {/* Non-blocking Daily Briefing from real /api/ai/briefing */}
       {showBriefing && !isNewBusiness && (
         <AiBriefingCard
@@ -1188,10 +1113,11 @@ export function TodayPulseView({
           }}
         />
       )}
+    </>
+  );
 
-      {/* Beris Intelligence + Business Activity Split */}
-      {!isNewBusiness && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+  const intelligencePart = () => (
+    <>
           {/* Beris Intelligence (Fact vs Recommendation strictly separated) */}
           <GlassCard as="section" className="lg:col-span-7 space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -1230,7 +1156,11 @@ export function TodayPulseView({
               ))}
             </div>
           </GlassCard>
+    </>
+  );
 
+  const activityPart = () => (
+    <>
           {/* Business Activity Timeline (reading directly from Audit Log) */}
           {!isSimple && (
             <GlassCard as="section" className="lg:col-span-5 space-y-3 beris-deferred-content">
@@ -1269,9 +1199,11 @@ export function TodayPulseView({
               )}
             </GlassCard>
           )}
-        </div>
-      )}
+    </>
+  );
 
+  const teamPart = () => (
+    <>
       {/* Director Exceptions Feed, Quick Task Delegation & Team Shift Overview */}
       {activeRoleId === 'admin' && !isNewBusiness && (
         <GlassCard as="section" className="space-y-4" aria-label="فید انحراف‌ها و کنترل تیم مدیر">
@@ -1416,7 +1348,11 @@ export function TodayPulseView({
           </div>
         </GlassCard>
       )}
+    </>
+  );
 
+  const recordsPart = () => (
+    <>
       {/* Pending Drafts & Recent Confirmed */}
       {(draftInvoices.length > 0 || recentConfirmed.length > 0) && (
         <GlassCard as="section" className="space-y-3">
@@ -1424,7 +1360,15 @@ export function TodayPulseView({
             {t('پیش‌نویس‌ها و آخرین اسناد', 'Drafts & Recent Documents')}
           </h2>
           <div className="divide-y divide-[var(--border-hairline)]">
-            {draftInvoices.slice(0, MAX_VISIBLE_DRAFTS).map((inv) => (
+            {/* Drafts first, then what was posted last: one list, a few rows at a time. */}
+            <PagedItems
+              items={[
+                ...draftInvoices.slice(0, MAX_VISIBLE_DRAFTS).map((inv) => ({ inv, draft: true })),
+                ...recentConfirmed.map((inv) => ({ inv, draft: false })),
+              ]}
+              pageSize={5}
+              pagerClassName="pt-2"
+            >{({ inv, draft }) => draft ? (
               <div
                 key={inv.id}
                 className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -1459,18 +1403,7 @@ export function TodayPulseView({
                   </button>
                 </div>
               </div>
-            ))}
-
-            {draftInvoices.length > MAX_VISIBLE_DRAFTS && (
-              <div className="py-3 text-xs text-[var(--text-secondary)] tabular-nums">
-                {t(
-                  `${toPersianDigits(draftInvoices.length - MAX_VISIBLE_DRAFTS)} پیش‌نویس دیگر در صندوق تأییدها`,
-                  `${draftInvoices.length - MAX_VISIBLE_DRAFTS} more drafts in the approvals inbox`
-                )}
-              </div>
-            )}
-
-            {recentConfirmed.map((inv) => (
+            ) : (
               <div
                 key={inv.id}
                 className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
@@ -1499,11 +1432,236 @@ export function TodayPulseView({
                   <span>برگردان</span>
                 </button>
               </div>
-            ))}
+            )}</PagedItems>
+
+            {draftInvoices.length > MAX_VISIBLE_DRAFTS && (
+              <div className="py-3 text-xs text-[var(--text-secondary)] tabular-nums">
+                {t(
+                  `${toPersianDigits(draftInvoices.length - MAX_VISIBLE_DRAFTS)} پیش‌نویس دیگر در صندوق تأییدها`,
+                  `${draftInvoices.length - MAX_VISIBLE_DRAFTS} more drafts in the approvals inbox`
+                )}
+              </div>
+            )}
           </div>
         </GlassCard>
       )}
+    </>
+  );
 
+  const hasRecords = draftInvoices.length > 0 || recentConfirmed.length > 0;
+  const hasSetup = authToken ? setupGuideOpen : isNewBusiness;
+  // One part at a time: opening the details adds about half a screen, not five (design-tokens, section 14).
+  // The overview that repeats the calm cards above is left out here; everything it showed has its own part.
+  const homeSections: DetailSectionInput[] = [
+    {
+      id: 'pulse',
+      label: t('شاخص‌ها', 'Metrics'),
+      content: () => (
+        <>
+          {pulsePart()}
+          {quickActionsPart()}
+          {salesTargetPart()}
+          {roleDeckPart()}
+        </>
+      ),
+    },
+    {
+      id: 'work',
+      label: t('کارها و اولویت‌ها', 'Work and priorities'),
+      count: personalTodayItems.length + bundle.priorities.length,
+      content: () => (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {prioritiesPart()}
+          <div className="lg:col-span-5 2xl:col-span-4">{myWorkPart()}</div>
+        </div>
+      ),
+    },
+    bundle.alerts.length > 0 && {
+      id: 'alerts',
+      label: t('هشدارها', 'Alerts'),
+      count: bundle.alerts.length,
+      tone: 'danger' as const,
+      content: alertsPart,
+    },
+    {
+      id: 'insight',
+      label: t('تحلیل و تصمیم', 'Insight and decisions'),
+      content: () => (
+        <>
+          {briefingPart()}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {!isNewBusiness && intelligencePart()}
+            {keyDecisionPart()}
+          </div>
+        </>
+      ),
+    },
+    activeRoleId === 'admin' && !isNewBusiness && { id: 'team', label: t('تیم و انحراف‌ها', 'Team'), content: teamPart },
+    (hasRecords || !isNewBusiness) && {
+      id: 'records',
+      label: t('اسناد و رویدادها', 'Documents and events'),
+      content: () => (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {hasRecords && <div className="lg:col-span-7">{recordsPart()}</div>}
+          {!isNewBusiness && activityPart()}
+        </div>
+      ),
+    },
+    hasSetup && { id: 'setup', label: t('راه‌اندازی', 'Setup'), content: setupPart },
+  ];
+
+
+  return (
+    <div className="space-y-5">
+      {/* Pulse Hero */}
+      {calm ? (
+        <CalmHome
+          greeting={isEn ? `Welcome back, ${userName}` : `${getPersianGreeting()}، ${userName}`}
+          dateLabel={isEn ? formatDate(today) : jalaliLongLabel(today)}
+          roleLabel={activeWorkspaceDef ? (isEn ? activeWorkspaceDef.labelEn : activeWorkspaceDef.labelFa) : roleTitle}
+          asOfIso={today}
+          isEn={isEn}
+          priorities={bundle.priorities}
+          kpis={bundle.kpis}
+          insights={bundle.insights}
+          activities={bundle.activities}
+          invoices={workspace.invoices}
+          partyBalances={partyBalances}
+          biData={biData}
+          biAccess={biAccess}
+          onOpenInvoice={(invoiceId) => {
+            const invoice = workspace.invoices.find((candidate) => candidate.id === invoiceId);
+            if (invoice) onSelectInvoice(invoice);
+          }}
+          formatMoney={formatMoney}
+          onOpenTarget={onOpenPillar}
+          onOpenAllAttention={() => onOpenPillar('workflow', 'approvals')}
+          onScan={onOpenQuickScan}
+          onInspectKpi={(kpi) => setInspector({ kind: 'kpi', kpi })}
+          onInspectInsight={(insight) => setInspector({ kind: 'insight', insight })}
+        />
+      ) : (
+      <GlassCard as="section" className="p-6 sm:p-7">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-1.5 min-w-0">
+            <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2 tabular-nums">
+              <span>{isEn ? formatDate(today) : jalaliDateLabel(today)}</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {activeWorkspaceDef
+                  ? isEn
+                    ? activeWorkspaceDef.labelEn
+                    : activeWorkspaceDef.labelFa
+                  : roleTitle}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{isEn ? bundle.warehouseLabelEn : bundle.warehouseLabelFa}</span>
+              {!isSolo && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className={`w-3.5 h-3.5 ${inShift ? 'text-[var(--status-success)]' : 'text-[var(--status-warning)]'}`} />
+                    <span>{inShift ? t('در شیفت کاری', 'On Shift') : t('خارج از شیفت', 'Off Shift')}</span>
+                  </span>
+                </>
+              )}
+            </div>
+            <h1 className="text-2xl sm:text-[30px] font-bold tracking-tight text-balance">
+              {isEn ? `Welcome back, ${userName}` : `${getPersianGreeting()}، ${userName}`}
+            </h1>
+            <p className="text-sm text-[var(--text-secondary)] max-w-xl leading-relaxed">
+              {bundle.priorities.length > 0
+                ? t(
+                    `${toPersianDigits(bundle.priorities.length)} اقدام اولویت‌دار برای امروز آماده تصمیم‌گیری شماست.`,
+                    `${bundle.priorities.length} priority action(s) are ready for your decision today.`
+                  )
+                : t(
+                    'همه جریان‌های کاری امروز آرام و بدون هشدار فوری هستند.',
+                    'All workflows are calm today with no urgent alerts.'
+                  )}
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:items-end gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenQuickScan}
+              className="min-h-[44px] px-5 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-sm font-semibold flex items-center gap-2 transition-colors active:scale-[0.98] cursor-pointer whitespace-nowrap"
+            >
+              <Camera className="w-4 h-4 shrink-0" />
+              <span>{t('اسکن فوری فاکتور', 'Quick Scan Invoice')}</span>
+            </button>
+
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              {onOpenDailyClosing && (
+                <button
+                  type="button"
+                  onClick={onOpenDailyClosing}
+                  className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+                >
+                  <span>{t('جمع‌بندی پایان روز', 'Daily Closing')}</span>
+                </button>
+              )}
+              {onOpenDailyClosing && onOpenPersonalWorkspace && (
+                <span aria-hidden="true" className="text-[var(--border-hairline)]">·</span>
+              )}
+              {onOpenPersonalWorkspace && (
+                <button
+                  type="button"
+                  onClick={onOpenPersonalWorkspace}
+                  className="text-[var(--brand-primary)] hover:opacity-80 font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap transition-opacity"
+                >
+                  <span>{t('رفتن به میز کار من', 'Open My Workspace')}</span>
+                  <ArrowIcon className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </GlassCard>
+      )}
+
+      {calm && (
+        <button type="button" className="details-toggle calm-details-toggle" aria-expanded={showDetails} aria-controls="home-details" onClick={toggleDetails}>
+          <span>{showDetails ? t('نمایش کمتر', 'Show less') : t('نمایش جزئیات بیشتر', 'Show more detail')}</span>
+          <ChevronDown className="w-4 h-4" aria-hidden="true" />
+        </button>
+      )}
+      {showDetails && calm && (
+        <div id="home-details">
+          <DetailSections
+            storageKey="home"
+            label={t('بخش‌های داشبورد', 'Parts of the dashboard')}
+            initialId={isNewBusiness ? 'setup' : undefined}
+            sections={homeSections}
+          />
+        </div>
+      )}
+      {showDetails && !calm && (
+      <div id="home-details" className="space-y-5">
+        {missionPart()}
+        {pulsePart()}
+        {quickActionsPart()}
+        {myWorkPart()}
+        {roleDeckPart()}
+        {alertsPart()}
+        {setupPart()}
+        {salesTargetPart()}
+        {!isSimple && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {prioritiesPart()}
+            {keyDecisionPart()}
+          </div>
+        )}
+        {briefingPart()}
+        {!isNewBusiness && (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {intelligencePart()}
+            {activityPart()}
+          </div>
+        )}
+        {teamPart()}
+        {recordsPart()}
       </div>
       )}
 

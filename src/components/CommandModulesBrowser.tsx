@@ -231,16 +231,18 @@ export function CommandModulesBrowser({
         </div>
       </GlassCard>
 
-      <MoreDetails pageId="modules" hint="فهرست همهٔ بخش‌های برنامه">
-        {/* 4 Grouped Sections = 24 Navigable Modules */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {MODULE_GROUPS.map((group) => (
-            <GlassCard key={group.id} as="section" className="space-y-3">
-              <div>
-                <h3 className="text-sm font-bold text-[var(--text-primary)]">{group.title}</h3>
-                <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{group.subtitle}</p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      {/* One group of modules at a time: the name of the group is its tab. */}
+      <MoreDetails
+        pageId="modules"
+        hint="فهرست همهٔ بخش‌های برنامه"
+        sections={MODULE_GROUPS.map((group) => ({
+          id: group.id,
+          label: group.title,
+          count: group.items.length,
+          content: () => (
+            <GlassCard as="section" className="space-y-3" aria-label={group.title}>
+              <p className="text-[12px] text-[var(--text-secondary)]">{group.subtitle}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                 {group.items.map((item) => {
                   const Icon = item.icon;
                   const disabledByProfile =
@@ -272,8 +274,9 @@ export function CommandModulesBrowser({
                 })}
               </div>
             </GlassCard>
-          ))}
-        </div>
+          ),
+        }))}
+      >
         <p className="page-note">
           هسته عمومی بریس سبک باقی می‌ماند؛ افزونه‌های تخصصی مثل لوازم پزشکی به‌صورت اختیاری فعال یا غیرفعال می‌شوند
         </p>

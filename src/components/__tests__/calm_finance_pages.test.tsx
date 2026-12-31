@@ -84,6 +84,9 @@ describe('Finance pages open calm and keep their warnings in sight', () => {
     expect(screen.getByText('۱ چک برگشتی')).toBeTruthy();
     // With no duplicate parties the page itself has no disclosure; the dossier's is the last one.
     fireEvent.click(toggles().at(-1)!);
+    // The dossier's details are named parts, one on screen at a time.
+    expect(screen.queryByText('راهنمای دستیار:')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'راهنمای دستیار' }));
     expect(screen.getByText('راهنمای دستیار:')).toBeTruthy();
   });
 

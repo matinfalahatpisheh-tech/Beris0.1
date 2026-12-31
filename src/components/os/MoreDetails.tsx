@@ -1,6 +1,7 @@
 import { Suspense, useId, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useI18n } from '../../i18n/index.tsx';
+import { DetailSections, presentSections, type DetailSectionInput } from './DetailSections.tsx';
 
 const STORAGE_PREFIX = 'beris.page.details.';
 
@@ -22,17 +23,34 @@ interface MoreDetailsProps {
   /** False when nothing waits inside right now: the row keeps `trailing` and drops the disclosure. */
   hasContent?: boolean;
   className?: string;
-  children: ReactNode;
+  /**
+   * The parts that wait inside, by name. One part is on screen at a time, so opening the details never
+   * turns a calm page into a long one. A page with a single small panel may pass `children` instead.
+   */
+  sections?: readonly DetailSectionInput[];
+  /** The part to open on when the person has not chosen one. */
+  initialSectionId?: string;
+  children?: ReactNode;
 }
 
 /**
  * The calm-page rule (see the calm home): a page opens with its title, its main action and its work.
  * Summaries, breakdowns and explanations stay one click away behind this disclosure; nothing is removed.
  */
-export function MoreDetails({ pageId, hint, trailing, hasContent = true, className = '', children }: MoreDetailsProps) {
+export function MoreDetails({
+  pageId,
+  hint,
+  trailing,
+  hasContent = true,
+  className = '',
+  sections,
+  initialSectionId,
+  children,
+}: MoreDetailsProps) {
   const { t } = useI18n();
   const regionId = useId();
   const [open, setOpen] = useState(() => readOpen(pageId));
+  const anythingInside = hasContent && (sections ? presentSections(sections).length > 0 || Boolean(children) : true);
 
   const toggle = () =>
     setOpen((wasOpen) => {
@@ -44,7 +62,7 @@ export function MoreDetails({ pageId, hint, trailing, hasContent = true, classNa
       return !wasOpen;
     });
 
-  if (!hasContent) {
+  if (!anythingInside) {
     return trailing ? (
       <div className={`more-details ${className}`}>
         <div className="more-details-bar">
@@ -67,7 +85,10 @@ export function MoreDetails({ pageId, hint, trailing, hasContent = true, classNa
       {open && (
         <div id={regionId} className="more-details-body">
           {/* A panel that loads on demand must not blank the page around it while it arrives. */}
-          <Suspense fallback={null}>{children}</Suspense>
+          <Suspense fallback={null}>
+            {children}
+            {sections ? <DetailSections sections={sections} storageKey={pageId} initialId={initialSectionId} /> : null}
+          </Suspense>
         </div>
       )}
     </div>

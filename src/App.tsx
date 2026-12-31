@@ -2601,11 +2601,23 @@ export default function App() {
                 {activePillar === 'intelligence' && (
                   <div className="space-y-5">
                     <AnalyticsCenterView
-                      details={
-                        <Suspense fallback={null}>
-                          <GovernanceIntelligencePanel mode="intelligence" workspace={workspace} />
-                        </Suspense>
-                      }
+                      detailSections={[
+                        {
+                          id: 'replay',
+                          label: 'بازپخش زمانی',
+                          content: () => <GovernanceIntelligencePanel mode="intelligence" part="replay" workspace={workspace} />,
+                        },
+                        {
+                          id: 'radar',
+                          label: 'رادار انحراف',
+                          content: () => <GovernanceIntelligencePanel mode="intelligence" part="radar" workspace={workspace} />,
+                        },
+                        {
+                          id: 'tax',
+                          label: 'برآورد مالیات',
+                          content: () => <GovernanceIntelligencePanel mode="intelligence" part="tax" workspace={workspace} />,
+                        },
+                      ]}
                       workspace={workspace}
                       token={token}
                       activeSubTab={analyticsSubTab}

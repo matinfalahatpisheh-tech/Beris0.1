@@ -488,12 +488,14 @@ describe('Beris critical UI flows (draft -> confirm -> undo & source trace)', ()
 
     // The page shows its own disclosure only when duplicates wait inside; the dossier's is the last one.
     fireEvent.click(screen.getAllByRole('button', { name: 'نمایش جزئیات بیشتر' }).at(-1)!);
+    fireEvent.click(screen.getByRole('tab', { name: 'الگوی خرید' }));
     expect(screen.getByText('کالاهای پرمصرف این مشتری:')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /تعاملات/ }));
     expect(screen.getByText(/پیگیری سفارش ماهانه دستکش/)).toBeTruthy();
 
     // Switch to supplier dossier
     fireEvent.click(screen.getByRole('button', { name: 'تأمین‌کنندگان' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'پروندهٔ تأمین' }));
     expect(screen.getByText('پرونده تأمین‌کننده و عملکرد تأمین')).toBeTruthy();
   });
 });

@@ -520,7 +520,12 @@ export function PartiesView({
                     'اعتبار، الگوی خرید و راهنمای دستیار'
                   )
                 }
-              >
+                sections={[
+                  {
+                    id: 'terms',
+                    label: 'اعتبار و سررسید',
+                    content: () => (
+                      <>
                 {/* Commercial Terms Strip */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-2xl bg-[var(--bg-canvas)] text-xs tabular-nums">
                   <div>
@@ -563,7 +568,44 @@ export function PartiesView({
                     )}
                   </div>
                 </div>
-
+                {/* Aging Bars (30/60/90) */}
+                {activeSummary.netReceivableRial > 0 && (
+                  <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] space-y-2">
+                    <div className="text-xs font-semibold text-[var(--text-secondary)]">مرور سررسید بدهی (Aging)</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
+                      <div>
+                        <div className="text-[var(--text-secondary)]">جاری (سررسید نشده)</div>
+                        <div className="font-semibold mt-0.5">{formatToman(activeSummary.aging.currentRial)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-secondary)]">۱ تا ۳۰ روز</div>
+                        <div className="font-semibold mt-0.5 text-[var(--status-warning)]">
+                          {formatToman(activeSummary.aging.days1To30Rial)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-secondary)]">۳۱ تا ۶۰ روز</div>
+                        <div className="font-semibold mt-0.5 text-[var(--status-danger)]">
+                          {formatToman(activeSummary.aging.days31To60Rial)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-secondary)]">۶۱ تا ۹۰+ روز</div>
+                        <div className="font-semibold mt-0.5 text-[var(--status-danger)]">
+                          {formatToman(activeSummary.aging.days61To90Rial + activeSummary.aging.over90DaysRial)}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+                      </>
+                    ),
+                  },
+                  customerMetrics && {
+                    id: 'buying',
+                    label: 'الگوی خرید',
+                    content: () => (
+                      <>
                 {/* Customer Behavioral Analytics + Top Consumed Products */}
                 {customerMetrics && (
                   <div className="space-y-3 p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs tabular-nums">
@@ -624,7 +666,14 @@ export function PartiesView({
                     )}
                   </div>
                 )}
-
+                      </>
+                    ),
+                  },
+                  supplierMetrics && {
+                    id: 'supply',
+                    label: 'پروندهٔ تأمین',
+                    content: () => (
+                      <>
                 {/* Supplier Dossier: Categories, Catalog Links, Price Deltas, Reliability */}
                 {supplierMetrics && (
                   <div className="space-y-3 p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs tabular-nums">
@@ -718,7 +767,14 @@ export function PartiesView({
                     )}
                   </div>
                 )}
-
+                      </>
+                    ),
+                  },
+                  {
+                    id: 'guide',
+                    label: 'راهنمای دستیار',
+                    content: () => (
+                      <>
                 {/* AI Follow-up Guidance */}
                 <div className="p-3 rounded-xl bg-[var(--brand-gold-soft)]/50 border border-[var(--border-hairline)] flex items-start gap-2 text-xs">
                   <Sparkles className="w-4 h-4 text-[var(--brand-gold)] shrink-0 mt-0.5" />
@@ -735,38 +791,11 @@ export function PartiesView({
                             : 'حساب این طرف‌حساب در حال حاضر تسویه است.'}
                   </span>
                 </div>
-
-                {/* Aging Bars (30/60/90) */}
-                {activeSummary.netReceivableRial > 0 && (
-                  <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] space-y-2">
-                    <div className="text-xs font-semibold text-[var(--text-secondary)]">مرور سررسید بدهی (Aging)</div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
-                      <div>
-                        <div className="text-[var(--text-secondary)]">جاری (سررسید نشده)</div>
-                        <div className="font-semibold mt-0.5">{formatToman(activeSummary.aging.currentRial)}</div>
-                      </div>
-                      <div>
-                        <div className="text-[var(--text-secondary)]">۱ تا ۳۰ روز</div>
-                        <div className="font-semibold mt-0.5 text-[var(--status-warning)]">
-                          {formatToman(activeSummary.aging.days1To30Rial)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[var(--text-secondary)]">۳۱ تا ۶۰ روز</div>
-                        <div className="font-semibold mt-0.5 text-[var(--status-danger)]">
-                          {formatToman(activeSummary.aging.days31To60Rial)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[var(--text-secondary)]">۶۱ تا ۹۰+ روز</div>
-                        <div className="font-semibold mt-0.5 text-[var(--status-danger)]">
-                          {formatToman(activeSummary.aging.days61To90Rial + activeSummary.aging.over90DaysRial)}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </MoreDetails>
+                      </>
+                    ),
+                  },
+                ]}
+              />
 
               {/* Profile Sub-tabs */}
               <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">

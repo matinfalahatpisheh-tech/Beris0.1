@@ -27,11 +27,14 @@ import { PagedItems } from './os/ListPager.tsx';
 interface GovernanceIntelligencePanelProps {
   mode: 'intelligence' | 'ai_workforce';
   workspace: WorkspaceSnapshot;
+  /** One card of the intelligence mode on its own; without it the whole mode is shown. */
+  part?: 'replay' | 'radar' | 'tax';
 }
 
 export function GovernanceIntelligencePanel({
   mode,
   workspace,
+  part,
 }: GovernanceIntelligencePanelProps) {
   const { lang, t } = useI18n();
   const isEn = lang === 'en';
@@ -258,9 +261,8 @@ export function GovernanceIntelligencePanel({
 
   // mode === 'intelligence'
   if (!taxDryRun) return null;
-  return (
-    <div className="space-y-4">
-      {/* 1. Time-Machine Replay */}
+  // Each card can stand alone, so a page can show one of them at a time behind its details.
+  const replayCard = (
       <GlassCard as="section" className="p-4 sm:p-5 space-y-3" aria-label={t('بازپخش زمانی دفتر کل', 'Time-Machine Replay')}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
@@ -315,9 +317,8 @@ export function GovernanceIntelligencePanel({
           </div>
         )}
       </GlassCard>
-
-      {/* 2. Collusion & Anomaly Radar + Tax Dry-Run */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+  );
+  const radarCard = (
         <GlassCard as="section" className="p-4 sm:p-5 space-y-3" aria-label={t('رادار انحراف و تبانی', 'Collusion and anomaly radar')}>
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
@@ -360,8 +361,8 @@ export function GovernanceIntelligencePanel({
             </div>
           )}
         </GlassCard>
-
-        {/* 3. Tax & VAT Dry-Run Estimator */}
+  );
+  const taxCard = (
         <GlassCard as="section" className="p-4 sm:p-5 space-y-3" aria-label={t('برآورد آزمایشی مالیات و ارزش افزوده', 'Tax and VAT dry-run')}>
           <div className="flex items-center gap-2 text-sm font-bold text-[var(--text-primary)]">
             <FileSpreadsheet className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
@@ -405,6 +406,16 @@ export function GovernanceIntelligencePanel({
             {taxDryRun.disclaimerFa}
           </p>
         </GlassCard>
+  );
+  if (part === 'replay') return replayCard;
+  if (part === 'radar') return radarCard;
+  if (part === 'tax') return taxCard;
+  return (
+    <div className="space-y-4">
+      {replayCard}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {radarCard}
+        {taxCard}
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -55,6 +55,40 @@ const ONBOARDING_CACHE_TTL_MS = 60_000;
 const onboardingCache = new Map<string, { at: number; data: OnboardingStateDto }>();
 const isOnboardingFinished = (d: OnboardingStateDto) => d.dismissed || d.isComplete;
 
+// One state for the guide and for whoever gives it a place on a page.
+const onboardingListeners = new Set<() => void>();
+function publishOnboarding(token: string, data: OnboardingStateDto) {
+  onboardingCache.set(token, { at: Date.now(), data });
+  onboardingListeners.forEach((listener) => listener());
+}
+function subscribeOnboarding(listener: () => void) {
+  onboardingListeners.add(listener);
+  return () => {
+    onboardingListeners.delete(listener);
+  };
+}
+
+/**
+ * Whether the setup guide still has a step to show. A page asks before it sets aside a place for the
+ * guide, so a finished or dismissed guide leaves no empty tab behind.
+ */
+export function useOnboardingGuideOpen(authToken: string | null): boolean {
+  const data = useSyncExternalStore(subscribeOnboarding, () => (authToken ? (onboardingCache.get(authToken)?.data ?? null) : null));
+  useEffect(() => {
+    if (!authToken || onboardingCache.has(authToken)) return;
+    const controller = new AbortController();
+    fetchApiJson<OnboardingStateDto>({ url: '/api/experience/onboarding', token: authToken, signal: controller.signal })
+      .then((loaded) => {
+        if (!controller.signal.aborted) publishOnboarding(authToken, loaded);
+      })
+      .catch(() => {
+        /* the guide is optional: offline or not allowed means no guide */
+      });
+    return () => controller.abort();
+  }, [authToken]);
+  return Boolean(data && !isOnboardingFinished(data));
+}
+
 interface OnboardingGuideCardProps {
   authToken: string | null;
   onTriggerAction: (kind: StepActionKind) => void;
@@ -96,7 +130,7 @@ export function OnboardingGuideCard({
           signal,
         });
         if (signal?.aborted) return;
-        onboardingCache.set(authToken, { at: Date.now(), data });
+        publishOnboarding(authToken, data);
         setState(data);
       } catch {
         // Quietly hide optional onboarding guide if unauthorized or offline
@@ -129,7 +163,7 @@ export function OnboardingGuideCard({
         idempotencyKey: createIdempotencyKey(),
         body: payload,
       });
-      onboardingCache.set(authToken, { at: Date.now(), data: next });
+      publishOnboarding(authToken, next);
       setState(next);
     } catch {
       // Keep UI responsive

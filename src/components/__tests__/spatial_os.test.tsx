@@ -635,9 +635,12 @@ describe('Spatial Future OS UX Components', () => {
     expect(screen.getByText(/۱ افزونه فعال/)).toBeTruthy();
 
     // The directory of every page is one click away.
-    expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
+    expect(screen.queryByRole('tablist')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات بیشتر' }));
-    expect(screen.getAllByRole('heading', { level: 3 }).length).toBe(4);
+    // Four groups of pages, one group on screen at a time.
+    const groups = within(screen.getByRole('tablist')).getAllByRole('tab');
+    expect(groups.length).toBe(4);
+    expect(groups.filter((tab) => tab.getAttribute('aria-selected') === 'true').length).toBe(1);
 
     fireEvent.click(screen.getByRole('button', { name: /افزونه لوازم پزشکی.*قرارداد بیمارستانی/ }));
     await waitFor(() => {

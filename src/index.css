@@ -1168,6 +1168,51 @@ body {
 .more-details-trailing { margin-inline-start: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .page-note { font-size: var(--fs-13); line-height: 1.7; color: var(--text-secondary); max-width: 72ch; }
 .more-details-body { display: grid; gap: 16px; min-width: 0; animation: more-details-in 220ms var(--ease-out-soft); }
+/* The parts behind a details disclosure: one row of names, one part on screen (section 14). */
+.detail-sections { display: grid; gap: 14px; min-width: 0; }
+.detail-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--bg-surface-muted);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.detail-tabs::-webkit-scrollbar { display: none; }
+.detail-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-out-soft), color 160ms var(--ease-out-soft);
+}
+.detail-tab:hover { color: var(--text-primary); }
+.detail-tab[aria-selected="true"] {
+  background: var(--bg-surface-solid);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+.detail-tab:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 1px; }
+.detail-tab-count { font-size: var(--fs-12); font-weight: 600; color: var(--text-secondary); }
+.detail-tab[data-tone="danger"] .detail-tab-count { color: var(--status-danger); }
+.detail-tab[data-tone="warning"] .detail-tab-count { color: var(--status-warning); }
+.detail-panel { display: grid; gap: 16px; min-width: 0; animation: more-details-in 200ms var(--ease-out-soft); }
+@media (pointer: coarse) { .detail-tab { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) {
+  .detail-panel { animation: none; }
+  .detail-tab { transition: none; }
+}
 @keyframes more-details-in {
   from { opacity: 0; transform: translateY(-6px); }
 }

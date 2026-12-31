@@ -697,6 +697,25 @@ describe('home for a one-person business', () => {
     expect(document.querySelector('[data-experience-mode]')).toBeNull();
   });
 
+  it('opens the details of the calm home one part at a time, without repeating the cards above', () => {
+    renderHome(3, { fullView: true });
+    fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات بیشتر' }));
+    const tablist = screen.getByRole('tablist', { name: 'بخش‌های داشبورد' });
+    const names = within(tablist).getAllByRole('tab').map((tab) => tab.textContent ?? '');
+    expect(names[0]).toBe('شاخص‌ها');
+    expect(names.length).toBeLessThanOrEqual(7);
+    // One part is on screen: the metrics, not the documents or the team feed.
+    expect(screen.getByText('نبض کسب‌وکار')).toBeTruthy();
+    expect(screen.queryByText('پیش‌نویس‌ها و آخرین اسناد')).toBeNull();
+    expect(screen.queryByText('فید انحراف‌ها و وضعیت شیفت تیم')).toBeNull();
+    // The overview that repeated the calm cards above is not shown a second time.
+    expect(document.querySelector('[data-testid="adaptive-mission-control"]')).toBeNull();
+
+    fireEvent.click(within(tablist).getByRole('tab', { name: /تیم و انحراف‌ها/ }));
+    expect(screen.getByText('فید انحراف‌ها و وضعیت شیفت تیم')).toBeTruthy();
+    expect(screen.queryByText('نبض کسب‌وکار')).toBeNull();
+  });
+
   it('speaks of assigned work and shifts to a team', () => {
     renderHome(3);
     expect(screen.getAllByText('کارهای مستقیم شما').length).toBeGreaterThan(0);
