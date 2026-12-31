@@ -214,11 +214,9 @@ export function ProductCatalogView({
     ];
     const productBatches = workspace.batches.filter((b) => b.productId === selectedProduct.id);
     const productMovements = workspace.inventoryMovements
-      .filter((m) => m.productId === selectedProduct.id)
-      .slice(0, 10);
+      .filter((m) => m.productId === selectedProduct.id);
     const relatedInvoices = workspace.invoices
-      .filter((inv) => inv.status === 'confirmed' && inv.lines.some((l) => l.productId === selectedProduct.id))
-      .slice(0, 8);
+      .filter((inv) => inv.status === 'confirmed' && inv.lines.some((l) => l.productId === selectedProduct.id));
 
     const similarProducts = (selectedProduct.similarProductIds ?? [])
       .map((id) => workspace.products.find((p) => p.id === id))
@@ -832,8 +830,8 @@ export function ProductCatalogView({
             {relatedInvoices.length === 0 && productMovements.length === 0 ? (
               <p className="text-[var(--text-secondary)]">هنوز تراکنشی برای این کالا ثبت نشده است.</p>
             ) : (
-              <div className="divide-y divide-[var(--border-hairline)] max-h-56 overflow-y-auto">
-                {relatedInvoices.map((inv) => {
+              <div className="divide-y divide-[var(--border-hairline)]">
+                <PagedItems items={relatedInvoices} pageSize={6} resetKey={selectedProduct.id}>{(inv) => {
                   const line = inv.lines.find((l) => l.productId === selectedProduct.id);
                   return (
                     <div key={inv.id} className="py-2 flex items-center justify-between gap-2">
@@ -854,15 +852,15 @@ export function ProductCatalogView({
                       )}
                     </div>
                   );
-                })}
-                {productMovements.map((m) => (
+                }}</PagedItems>
+                <PagedItems items={productMovements} pageSize={6} resetKey={selectedProduct.id}>{(m) => (
                   <div key={m.id} className="py-2 flex items-center justify-between gap-2">
                     <span className="text-[var(--text-secondary)]">{m.notes || m.movementType}</span>
                     <span className={`font-bold ${m.qtyDelta >= 0 ? 'text-[var(--status-success)]' : 'text-[var(--status-danger)]'}`}>
                       {m.qtyDelta >= 0 ? `+${toPersianDigits(m.qtyDelta)}` : toPersianDigits(m.qtyDelta)}
                     </span>
                   </div>
-                ))}
+                )}</PagedItems>
               </div>
             )}
           </div>

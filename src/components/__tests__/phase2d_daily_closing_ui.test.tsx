@@ -161,4 +161,17 @@ describe('DailyClosingSheet UI (Phase 2D Moment 7)', () => {
       expect(screen.getByText('1 bounced check open')).toBeTruthy();
     });
   });
+
+  it('reaches every open task it was given, six at a time', async () => {
+    const task = makeBrief().openTasks[0];
+    const openTasks = Array.from({ length: 12 }, (_, index) => ({ ...task, id: `t${index}`, title: `کار ${index + 1}` }));
+    render(
+      <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
+        <DailyClosingSheet open onClose={vi.fn()} authToken="test-token" loadBriefOverride={async () => makeBrief({ openTasks })} />
+      </I18nContext.Provider>
+    );
+    await waitFor(() => expect(screen.getAllByText(/^کار \d+$/)).toHaveLength(6));
+    fireEvent.click(screen.getByRole('button', { name: 'بعدی' }));
+    expect(screen.getAllByText(/^کار \d+$/)[0].textContent).toBe('کار 7');
+  });
 });

@@ -562,7 +562,7 @@ export function AiCommandCenterPanel({
                     {Array.isArray((result.readResult.data as { items?: unknown[] }).items) &&
                     ((result.readResult.data as { items: Array<Record<string, unknown>> }).items.length > 0) ? (
                       <div className="space-y-2">
-                        <PagedItems items={(result.readResult.data as { items: Array<Record<string, unknown>> }).items} pageSize={6}>{(item, idx) => (
+                        <PagedItems items={(result.readResult.data as { items: Array<Record<string, unknown>> }).items} pageSize={6} resetKey={result.missionId ?? result.readResult.titleFa}>{(item, idx) => (
                           <div
                             key={String(item.id ?? idx)}
                             className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -594,7 +594,7 @@ export function AiCommandCenterPanel({
                       </div>
                     ) : Array.isArray((result.readResult.data as { topDebtors?: unknown[] }).topDebtors) ? (
                       <div className="space-y-2">
-                        <PagedItems items={(result.readResult.data as { topDebtors: Array<Record<string, unknown>> }).topDebtors} pageSize={6}>{(d) => (
+                        <PagedItems items={(result.readResult.data as { topDebtors: Array<Record<string, unknown>> }).topDebtors} pageSize={6} resetKey={result.missionId ?? result.readResult.titleFa}>{(d) => (
                           <div
                             key={String(d.partyId)}
                             className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex items-center justify-between text-xs"

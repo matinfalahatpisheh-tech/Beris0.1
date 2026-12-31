@@ -69,7 +69,7 @@ describe('Purchasing, settlements and positions', () => {
       orders: many(12, (n) => ({ id: `o${n}`, number: `PO-${n}`, supplierId: 's', supplierName: 'x', warehouseId: 'w', status: 'ordered', totalAmountRial: 10, lines: [] })),
       grns: many(12, (n) => ({ id: `g${n}`, number: `GRN-${n}`, poId: null, supplierName: 'x', status: 'received', totalReceivedValueRial: 10, uninvoiced: n > 6, lines: [] })),
       inspections: many(9, (n) => ({ id: `q${n}`, productName: `قلم ${n}`, quarantinedQty: 1, status: 'pending' })),
-      matches: many(9, (n) => ({ id: `m${n}`, status: 'matched', summary: { poNumber: `تطبیق ${n}`, grnNumber: 'g', invoiceNumber: 'i' }, discrepancies: [] })),
+      matches: many(9, (n) => ({ id: `m${n}`, status: 'matched', summary: { poNumber: `تطبیق ${n}`, grnNumber: 'g', invoiceNumber: 'i' }, discrepancies: n === 1 ? many(9, (d) => ({ detailFa: `اختلاف ${d}` })) : [] })),
       permissions: { canApprove: true, canReceive: true, canMatch: true },
     });
     await waitFor(() => expect(screen.getAllByText(/^PR-\d+$/).length).toBeGreaterThan(0));
@@ -77,6 +77,7 @@ describe('Purchasing, settlements and positions', () => {
     expectPaged(/^PO-\d+$/, 5, 12);
     expectPaged(/^GRN-\d+$/, 5, 12);
     expectPaged(/^قلم \d+$/, 4, 9);
+    expectPaged(/^اختلاف \d+$/, 4, 9);
     expectPaged(/تطبیق \d+ \/ g/, 4, 9);
   });
 

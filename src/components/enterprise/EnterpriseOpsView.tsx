@@ -1086,11 +1086,11 @@ export function EnterpriseOpsView({
                           <span className="text-[var(--text-secondary)]"> · {t('مانده سفارش:', 'Order remaining:')} {fmtNum(Number(m.summary.orderRemainingQty))}</span>
                         )}
                       </div>
-                      {m.discrepancies.slice(0, 4).map((item, index) => (
+                      <PagedItems items={m.discrepancies} pageSize={4}>{(item, index) => (
                         <p key={index} className="ps-2 border-s-2 border-[var(--status-danger)]/50 text-[12px] leading-relaxed text-[var(--status-danger)]">
                           {item.detailFa}
                         </p>
-                      ))}
+                      )}</PagedItems>
                     </div>
                   )}</PagedItems>
                 </div>

@@ -95,6 +95,28 @@ describe('The product catalogue with thousands of items', () => {
     expect(names()[0]).toBe('کالا 1');
   });
 
+  it('reaches every invoice and movement of one item', () => {
+    const line = { productId: 'p1', qty: 1, unit: 'عدد', unitPriceRial: 10, netRial: 10 };
+    const workspace = stockWorkspace({
+      products: [{ ...product(1), id: 'p1' }],
+      invoices: many(20, (n) => ({ id: `i${n}`, number: `F-${n}`, type: 'sale', status: 'confirmed', partyName: 'x', issueDateIso: '2026-05-01', remainingCreditRial: 0, lines: [line] })),
+      inventoryMovements: many(20, (n) => ({ id: `m${n}`, productId: 'p1', warehouseId: 'w1', qtyDelta: n, movementType: 'sale', notes: `گردش ${n}`, createdAtIso: '2026-05-01T00:00:00Z' })),
+    });
+    render(
+      <ProductCatalogView
+        workspace={workspace} searchQuery="" onOrderRestock={vi.fn()} onAdjustStock={vi.fn()} onAddProduct={vi.fn()} onEditProduct={vi.fn()}
+        onGenerateLowStockDraft={vi.fn()} onSaveSupplierLink={vi.fn()} onDeleteSupplierLink={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: product(1).name }));
+    for (const rows of [/F-\d+$/, /^گردش \d+$/]) {
+      expect(screen.getAllByText(rows)).toHaveLength(6);
+      const pager = rows.source.startsWith('F') ? 0 : 1;
+      for (let page = 1; page < 4; page++) fireEvent.click(screen.getAllByRole('button', { name: 'بعدی' })[pager]);
+      expect(screen.getAllByText(rows)).toHaveLength(2);
+    }
+  });
+
   it('goes back to the first page of what a search finds', () => {
     renderCatalog(many(3000, product));
     next();

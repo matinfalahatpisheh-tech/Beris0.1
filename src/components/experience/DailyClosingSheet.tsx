@@ -421,7 +421,7 @@ export function DailyClosingSheet({
                 </div>
               ) : (
                 <div className="divide-y divide-[var(--border-hairline)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/60 overflow-hidden">
-                  {brief.openTasks.slice(0, 6).map((task) => (
+                  <PagedItems items={brief.openTasks} pageSize={6} pagerClassName="px-3.5 pb-2.5">{(task) => (
                     <div key={task.id} className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="min-w-0 flex-1">
                         <div className="font-semibold text-[var(--text-primary)] truncate">
@@ -468,7 +468,7 @@ export function DailyClosingSheet({
                         </div>
                       )}
                     </div>
-                  ))}
+                  )}</PagedItems>
                 </div>
               )}
             </section>
