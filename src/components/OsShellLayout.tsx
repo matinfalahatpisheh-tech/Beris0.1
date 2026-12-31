@@ -952,7 +952,7 @@ export function OsShellLayout({
       {/* Main Content Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top activity island: independent of navigation, role tools and the bottom assistant dock. */}
-        <header className="no-print sticky top-0 z-40 relative px-3 sm:px-5 lg:px-7 xl:px-8 pt-[3.35rem] pb-2 header-frosted header-island-wrap">
+        <header className="no-print sticky top-0 z-40 relative px-3 sm:px-5 lg:px-7 xl:px-8 pt-2.5 pb-2 header-frosted header-island-wrap">
           <div id={ISLAND_HEADER_SLOT_ID} className="beris-live-island-slot hidden md:flex" />
           <div id={ISLAND_MOBILE_CAPSULE_SLOT_ID} className="beris-live-island-slot md:hidden" />
           <div className="w-full max-w-[1920px] mx-auto space-y-1.5">

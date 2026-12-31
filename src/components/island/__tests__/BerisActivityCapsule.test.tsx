@@ -76,6 +76,21 @@ describe('BerisActivityCapsule', () => {
     expect(screen.getByText('سه قلم برای بازبینی استخراج شد')).toBeTruthy();
     expect(screen.getByText(/پیشرفت\s+40٪/)).toBeTruthy();
   });
+  it('does not reserve a top header lane when there is no live activity', async () => {
+    addSlots();
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" />);
+    await act(async () => Promise.resolve());
+    expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
+  });
+
+  it('marks active AI work as the command activity kind', async () => {
+    addSlots();
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" commandBusy />);
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(capsule.getAttribute('data-activity-kind')).toBe('command');
+    expect(capsule.className).toContain('beris-activity-capsule');
+  });
+
   it('renders as a compact top activity pill and expands in place without adding composer controls', async () => {
     addSlots();
     render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event()} />);

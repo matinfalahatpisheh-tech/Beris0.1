@@ -1,4 +1,26 @@
 /* Beris Live Island: a glanceable, black, top-center activity surface. The composer is elsewhere. */
+/* Keep the header compact while idle; reserve the Live Island's top lane only when it exists. */
+.header-island-wrap {
+  transition: padding-top 220ms cubic-bezier(.2,.75,.25,1);
+}
+.header-island-wrap:has(.beris-live-island-slot .beris-activity-capsule) {
+  padding-top: 3.35rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .header-island-wrap { transition: none; }
+}
+
+/* AI work gets one restrained pulse; it signals progress without turning the island into a light show. */
+@keyframes beris-live-ai-pulse {
+  0%, 100% { filter: drop-shadow(0 0 0 rgba(128,168,255,0)); transform: scale(1); }
+  50% { filter: drop-shadow(0 0 7px rgba(128,168,255,.58)); transform: scale(1.055); }
+}
+.beris-activity-capsule[data-activity-kind="command"] .beris-activity-capsule-icon {
+  animation: beris-live-ai-pulse 2.35s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .beris-activity-capsule[data-activity-kind="command"] .beris-activity-capsule-icon { animation: none; }
+}
 .beris-live-island-slot {
   position: absolute;
   top: 6px;
