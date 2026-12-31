@@ -2,6 +2,7 @@
 .beris-capsule-slot {
   display: flex; justify-content: center; align-items: flex-start;
   width: 100%; min-width: 0; pointer-events: none;
+  container: beris-capsule-slot / inline-size;
 }
 .beris-activity-capsule {
   pointer-events: auto; position: relative; width: min(520px, 100%); min-width: 0;
@@ -124,4 +125,31 @@
 }
 @media (max-width: 380px) {
   .beris-activity-capsule-kind-grid { grid-template-columns: 1fr; }
+}
+
+
+/* Minimal Live Activity treatment for narrow header slots: preserve identity and the primary target. */
+@container beris-capsule-slot (max-width: 340px) {
+  .beris-activity-capsule:not(.is-expanded) .beris-activity-capsule-status,
+  .beris-activity-capsule:not(.is-expanded) .beris-activity-capsule-progress {
+    display: none;
+  }
+  .beris-activity-capsule:not(.is-expanded) .beris-activity-capsule-row {
+    min-height: 40px;
+    gap: 6px;
+    padding-inline: 6px;
+  }
+  .beris-activity-capsule:not(.is-expanded) .beris-activity-capsule-icon {
+    width: 26px;
+    height: 26px;
+    border-radius: 9px;
+  }
+  .beris-activity-capsule:not(.is-expanded) .beris-activity-capsule-main {
+    min-height: 34px;
+    gap: 6px;
+  }
+  .beris-activity-capsule:not(.is-expanded) .beris-activity-capsule-expand {
+    width: 30px;
+    height: 30px;
+  }
 }
