@@ -60,24 +60,36 @@ export function licenseEnvironment(cwd: string = process.cwd(), env: NodeJS.Proc
   };
 }
 
-function readToken(file: string): string | null {
+interface StoredLicense { token?: string; licenseKey?: string; refused?: string }
+
+function readStored(file: string): StoredLicense {
   try {
-    return (JSON.parse(fs.readFileSync(file, 'utf8')) as { token?: string }).token ?? null;
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8')) as StoredLicense | null;
+    return stored && typeof stored === 'object' ? stored : {};
   } catch {
-    return null;
+    return {};
   }
 }
 
 export function currentLicense(environment: LicenseEnvironment = licenseEnvironment(), nowIso = new Date().toISOString()): LicenseStatus {
-  return evaluateLicense(readToken(environment.licenseFile), { publicKeyPem: environment.publicKeyPem, machineId: environment.machineId, nowIso });
+  const stored = readStored(environment.licenseFile);
+  // The vendor's server said no at the last confirmation: the signed licence was put away then.
+  if (!stored.token && stored.refused) return { state: 'refused', refreshDue: false };
+  return evaluateLicense(typeof stored.token === 'string' ? stored.token : null, { publicKeyPem: environment.publicKeyPem, machineId: environment.machineId, nowIso });
 }
 
+/** The licence server's own decisions. Anything else (no network, a proxy's error page, a busy server) is not a refusal. */
+const VENDOR_REFUSALS: ReadonlySet<string> = new Set(['revoked', 'expired', 'other_machine']);
+
 export class LicenseError extends Error {
-  // A plain field, not a constructor parameter property: the server runs under Node's type stripping.
+  // Plain fields, not constructor parameter properties: the server runs under Node's type stripping.
   readonly statusCode: number;
-  constructor(message: string, statusCode = 400) {
+  /** The licence server's reason, when it gave one. */
+  readonly reason: string | undefined;
+  constructor(message: string, statusCode = 400, reason?: string) {
     super(message);
     this.statusCode = statusCode;
+    this.reason = reason;
   }
 }
 
@@ -101,8 +113,14 @@ export async function activateLicense(
   } catch {
     throw new LicenseError('به سرور مجوز دسترسی نیست. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.', 503);
   }
-  const body = (await response.json().catch(() => ({}))) as { token?: string; error?: string };
-  if (!response.ok || !body.token) throw new LicenseError(body.error || 'فعال‌سازی انجام نشد.', response.status >= 400 ? response.status : 400);
+  const body = (await response.json().catch(() => ({}))) as { token?: string; error?: string; reason?: string };
+  if (!response.ok || !body.token) {
+    throw new LicenseError(
+      body.error || 'فعال‌سازی انجام نشد.',
+      response.status >= 400 ? response.status : 400,
+      typeof body.reason === 'string' ? body.reason : undefined
+    );
+  }
 
   const status = evaluateLicense(body.token, { publicKeyPem: environment.publicKeyPem, machineId: environment.machineId, nowIso: new Date().toISOString() });
   if (status.state !== 'active') throw new LicenseError('پاسخ سرور مجوز برای این کامپیوتر معتبر نیست.', 502);
@@ -111,18 +129,21 @@ export async function activateLicense(
   return status;
 }
 
-/** A quiet online confirmation with the stored key. Being offline is not an error until the recheck date passes. */
+/**
+ * A quiet online confirmation with the stored key. Being offline is not an error until the recheck date
+ * passes. When the licence server itself says no (revoked, ended, or now on another computer), the stored
+ * licence is put away at once; the key is kept so the same computer can be activated again.
+ */
 export async function refreshLicense(environment: LicenseEnvironment = licenseEnvironment(), fetchFn: typeof fetch = fetch): Promise<void> {
-  let key = '';
-  try {
-    key = (JSON.parse(fs.readFileSync(environment.licenseFile, 'utf8')) as { licenseKey?: string }).licenseKey ?? '';
-  } catch {
-    return;
-  }
-  if (!key || !environment.serverUrl) return;
+  const stored = readStored(environment.licenseFile);
+  const key = typeof stored.licenseKey === 'string' ? stored.licenseKey : '';
+  if (!key || !stored.token || !environment.serverUrl) return;
   try {
     await activateLicense(key, environment, fetchFn);
-  } catch {
-    /* kept as it is; the stored licence says when it stops being accepted */
+  } catch (err) {
+    if (err instanceof LicenseError && err.reason && VENDOR_REFUSALS.has(err.reason)) {
+      fs.writeFileSync(environment.licenseFile, JSON.stringify({ licenseKey: key, refused: err.reason }));
+    }
+    /* otherwise kept as it is; the stored licence says when it stops being accepted */
   }
 }
