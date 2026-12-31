@@ -25,6 +25,7 @@ import {
   Loader2,
   MessageCircle,
   Mic,
+  Paperclip,
   Plus,
   RotateCcw,
   Search,
