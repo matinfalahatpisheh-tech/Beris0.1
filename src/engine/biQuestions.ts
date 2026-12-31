@@ -70,12 +70,34 @@ function signedSale(invoice: InvoiceRecord): 1 | -1 | 0 {
   return 0;
 }
 
-function ranked(totals: Map<string, number>): BiPoint[] {
-  return [...totals.entries()]
-    .filter(([, value]) => value > 0)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, TOP)
-    .map(([label, valueRial]) => ({ label, valueRial }));
+/**
+ * Adds figures up by what the thing is (its id), not by how it was written: two customers can share a
+ * name, and one customer or product can be worded differently from one document to the next. Each is
+ * shown under the name on its latest document.
+ */
+function tally() {
+  const rows = new Map<string, { label: string; dateIso: string; valueRial: number }>();
+  return {
+    add(key: string, label: string, dateIso: string, valueRial: number): void {
+      const row = rows.get(key);
+      if (!row) {
+        rows.set(key, { label, dateIso, valueRial });
+        return;
+      }
+      row.valueRial += valueRial;
+      if (dateIso >= row.dateIso) {
+        row.label = label;
+        row.dateIso = dateIso;
+      }
+    },
+    ranked(): BiPoint[] {
+      return [...rows.values()]
+        .filter((row) => row.valueRial > 0)
+        .sort((a, b) => b.valueRial - a.valueRial)
+        .slice(0, TOP)
+        .map(({ label, valueRial }) => ({ label, valueRial }));
+    },
+  };
 }
 
 const NOTHING = 'هنوز فروش ثبت‌شده‌ای برای این تحلیل وجود ندارد.';
@@ -87,12 +109,12 @@ export function runBiAnalysis(id: BiAnalysisId, data: BiData): BiAnswer {
   };
 
   if (id === 'top_customers') {
-    const totals = new Map<string, number>();
+    const totals = tally();
     for (const invoice of data.invoices) {
       const sign = signedSale(invoice);
-      if (sign) totals.set(invoice.partyName, (totals.get(invoice.partyName) ?? 0) + sign * invoice.grandTotalRial);
+      if (sign) totals.add(invoice.partyId || `name:${invoice.partyName}`, invoice.partyName, invoice.issueDateIso, sign * invoice.grandTotalRial);
     }
-    const points = ranked(totals);
+    const points = totals.ranked();
     return answer(
       'بهترین مشتری‌ها',
       'bars',
@@ -103,16 +125,17 @@ export function runBiAnalysis(id: BiAnalysisId, data: BiData): BiAnswer {
   }
 
   if (id === 'top_products') {
-    const totals = new Map<string, number>();
+    const totals = tally();
     for (const invoice of data.invoices) {
       const sign = signedSale(invoice);
       if (!sign) continue;
       for (const line of invoice.lines ?? []) {
         const name = line.description || '—';
-        totals.set(name, (totals.get(name) ?? 0) + sign * line.netRial);
+        // A line without a catalogue item (a one-off service) can only be told apart by its wording.
+        totals.add(line.productId ? `id:${line.productId}` : `name:${name}`, name, invoice.issueDateIso, sign * line.netRial);
       }
     }
-    const points = ranked(totals);
+    const points = totals.ranked();
     return answer(
       'پرفروش‌ترین کالاها و خدمات',
       'bars',

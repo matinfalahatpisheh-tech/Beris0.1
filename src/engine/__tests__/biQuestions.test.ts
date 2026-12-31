@@ -54,6 +54,42 @@ describe('questions the dashboard can answer from the books', () => {
     ]);
   });
 
+  it('keeps two customers with the same name apart, and one customer together after a rename', () => {
+    const answer = runBiAnalysis('top_customers', {
+      ...data,
+      invoices: [
+        inv({ partyId: 'a', partyName: 'محمد حسینی', grandTotalRial: 5_000_000 }),
+        inv({ partyId: 'b', partyName: 'محمد حسینی', grandTotalRial: 4_000_000 }),
+        inv({ partyId: 'c', partyName: 'فروشگاه نور', grandTotalRial: 3_000_000, issueDateIso: '2026-12-01' }),
+        inv({ partyId: 'c', partyName: 'فروشگاه نور (شعبه ۲)', grandTotalRial: 3_500_000, issueDateIso: '2026-12-10' }),
+      ],
+    });
+    // The renamed customer is one customer, shown under the name on its latest invoice.
+    expect(answer.points.map((p) => [p.label, p.valueRial])).toEqual([
+      ['فروشگاه نور (شعبه ۲)', 6_500_000],
+      ['محمد حسینی', 5_000_000],
+      ['محمد حسینی', 4_000_000],
+    ]);
+  });
+
+  it('adds up one product however its invoice line was worded, and keeps different products apart', () => {
+    const line = (productId: string | undefined, description: string, netRial: number) =>
+      ({ description, productId, qty: 1, unit: 'عدد', unitPriceRial: netRial, discountRial: 0, grossRial: netRial, netRial });
+    const answer = runBiAnalysis('top_products', {
+      ...data,
+      invoices: [
+        inv({ issueDateIso: '2026-12-01', lines: [line('prd_milk', 'شیر', 2_000_000), line(undefined, 'نصب', 500_000)] }),
+        inv({ issueDateIso: '2026-12-05', lines: [line('prd_milk', 'شیر پرچرب (سفارش ویژه)', 3_000_000), line(undefined, 'نصب', 700_000)] }),
+        inv({ issueDateIso: '2026-12-03', lines: [line('prd_other', 'شیر', 1_000_000)] }),
+      ],
+    });
+    expect(answer.points.map((p) => [p.label, p.valueRial])).toEqual([
+      ['شیر پرچرب (سفارش ویژه)', 5_000_000],
+      ['نصب', 1_200_000],
+      ['شیر', 1_000_000],
+    ]);
+  });
+
   it('draws the last fourteen days, one point a day, oldest first', () => {
     const answer = runBiAnalysis('sales_trend', data);
     expect(answer.chart).toBe('line');
