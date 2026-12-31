@@ -574,6 +574,17 @@ export function listWorkTasks(
   return visible;
 }
 
+/** Whether the person may see this task at all: the rule of their task list, for one task. */
+export function isWorkTaskVisibleTo(db: DatabaseSync, actor: LifecycleActor, taskId: string): boolean {
+  const row = db
+    .prepare('SELECT * FROM work_tasks WHERE id = ? AND business_id = ?')
+    .get(taskId, actor.businessId) as Record<string, unknown> | undefined;
+  if (!row) return false;
+  const { roleId, policy } = getEffectiveRoleId(db, actor);
+  const podsMap = getPodsMap(db, actor.businessId);
+  return canViewTask(mapTaskRow(row, podsMap), actor, roleId, policy, getActorMemberPodIds(podsMap, actor.userId));
+}
+
 export function createWorkTaskTx(
   db: DatabaseSync,
   actor: LifecycleActor,
