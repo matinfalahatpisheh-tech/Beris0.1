@@ -955,6 +955,46 @@ export function invoiceOpenBalanceRial(inv: Pick<InvoiceRecord, 'openBalanceRial
   return inv.openBalanceRial ?? inv.remainingCreditRial;
 }
 
+export type ReturnOffsetInvoice = Pick<
+  InvoiceRecord,
+  'id' | 'type' | 'status' | 'originalInvoiceId' | 'remainingCreditRial' | 'confirmedAt'
+>;
+
+/**
+ * A sale return that names its sale first covers what that sale still owes; only the rest is owed back
+ * to the customer. Gives, for each sale and return involved, the amount to take off its open balance.
+ * `settledRial` says what settlements have already paid of an invoice.
+ */
+export function computeReturnOffsets(
+  invoices: ReturnOffsetInvoice[],
+  settledRial: (invoiceId: string) => number
+): Map<string, number> {
+  const byId = new Map(invoices.map((i) => [i.id, i]));
+  const returnsBySale = new Map<string, ReturnOffsetInvoice[]>();
+  for (const inv of invoices) {
+    if (inv.type !== 'sale_return' || inv.status !== 'confirmed' || !inv.originalInvoiceId) continue;
+    const sale = byId.get(inv.originalInvoiceId);
+    if (!sale || sale.type !== 'sale' || sale.status !== 'confirmed') continue;
+    const list = returnsBySale.get(sale.id);
+    if (list) list.push(inv);
+    else returnsBySale.set(sale.id, [inv]);
+  }
+  const offsets = new Map<string, number>();
+  for (const [saleId, returns] of returnsBySale) {
+    let left = Math.max(0, byId.get(saleId)!.remainingCreditRial - settledRial(saleId));
+    // Earlier returns are served first; the id only makes the order the same everywhere.
+    returns.sort((a, b) => (a.confirmedAt ?? '').localeCompare(b.confirmedAt ?? '') || a.id.localeCompare(b.id));
+    for (const ret of returns) {
+      const used = Math.min(left, Math.max(0, ret.remainingCreditRial - settledRial(ret.id)));
+      if (used <= 0) continue;
+      left -= used;
+      offsets.set(ret.id, used);
+      offsets.set(saleId, (offsets.get(saleId) ?? 0) + used);
+    }
+  }
+  return offsets;
+}
+
 function isAgingSaleInvoice(inv: InvoiceRecord): boolean {
   return inv.status === 'confirmed' && inv.type === 'sale' && invoiceOpenBalanceRial(inv) > 0;
 }

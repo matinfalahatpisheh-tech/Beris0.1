@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import {
   computeInvoiceTotals,
+  computeReturnOffsets,
   generateJournalForCheckReceipt,
   generateJournalForExpense,
   generateJournalForInvoice,
@@ -1564,6 +1565,14 @@ export function getWorkspaceSnapshot(
     if (settledRial > 0) parsed.openBalanceRial = Math.max(0, parsed.remainingCreditRial - settledRial);
     return parsed;
   });
+  // A return credited against a sale lowers what that sale still owes.
+  const returnOffsets = computeReturnOffsets(invoices, (id) => settledByInvoice.get(id) ?? 0);
+  if (returnOffsets.size > 0) {
+    for (const inv of invoices) {
+      const offset = returnOffsets.get(inv.id);
+      if (offset) inv.openBalanceRial = Math.max(0, inv.remainingCreditRial - (settledByInvoice.get(inv.id) ?? 0) - offset);
+    }
+  }
 
   const checks = (
     prepareCached(db, 'SELECT * FROM checks WHERE business_id = ? ORDER BY due_date_iso ASC')
