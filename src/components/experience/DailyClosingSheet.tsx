@@ -14,6 +14,7 @@ import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
 import { GlassSheet } from '../os/GlassPrimitives.tsx';
+import { PagedItems } from '../os/ListPager.tsx';
 
 export interface DailyClosingBriefData {
   dateIso: string;
@@ -495,7 +496,7 @@ export function DailyClosingSheet({
                   <span>{t('ریسک‌های باز برای پیگیری', 'Open Risks to Track')}</span>
                 </h3>
                 <div className="space-y-1.5">
-                  {brief.openRisks.map((risk) => (
+                  <PagedItems items={brief.openRisks} pageSize={5}>{(risk) => (
                     <button
                       key={risk.id}
                       type="button"
@@ -512,7 +513,7 @@ export function DailyClosingSheet({
                         {isEn ? risk.detailEn : risk.detailFa}
                       </div>
                     </button>
-                  ))}
+                  )}</PagedItems>
                 </div>
               </section>
             )}

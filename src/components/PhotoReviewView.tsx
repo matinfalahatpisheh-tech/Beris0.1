@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Camera, Check, CheckCircle2, Lock, Trash2, Upload } from 'lucide-react';
 import { computeInvoiceTotals } from '../engine/accounting.ts';
 import { jalaliDateLabel, todayIsoDate } from '../engine/jalali.ts';
@@ -8,6 +8,7 @@ import { toPersianDigits } from '../engine/persian.ts';
 import { buildOcrDocumentDraft, ocrFieldsChangedByReviewer } from '../engine/policies.ts';
 import type { OcrReviewItem, Party, Product, SourceTrace, UserAccount } from '../engine/types.ts';
 import { prepareUploadDocumentDataUrl } from '../lib/imageUpload.ts';
+import { ListPager, usePagedList } from './os/ListPager.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 
 interface PhotoReviewViewProps {
@@ -31,6 +32,9 @@ interface PhotoReviewViewProps {
   ) => Promise<void>;
   onInspectTrace: (trace: SourceTrace) => void;
 }
+
+/** Photos in the queue strip at a time. */
+const QUEUE_PAGE_SIZE = 6;
 
 export function PhotoReviewView({
   items,
@@ -59,6 +63,14 @@ export function PhotoReviewView({
     pendingItems[0] ??
     items[0];
 
+  // Every photo ever scanned stays in this strip, so it is paged and follows the one being reviewed.
+  const queuePages = usePagedList(items, QUEUE_PAGE_SIZE, 'queue');
+  const activeIndex = activeItem ? items.findIndex((i) => i.id === activeItem.id) : -1;
+  useEffect(() => {
+    if (activeIndex >= 0) queuePages.setPage(Math.floor(activeIndex / QUEUE_PAGE_SIZE) + 1);
+    // Only another active photo moves the strip; paging it by hand must not be undone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeItem?.id]);
   const [editedPartyId, setEditedPartyId] = useState<string>('');
   const [editedIssueDateIso, setEditedIssueDateIso] = useState<string>('');
   const [editedLines, setEditedLines] = useState<OcrReviewItem['lines']>([]);
@@ -265,8 +277,9 @@ export function PhotoReviewView({
 
       {/* Queue selector */}
       {items.length > 0 && (
+        <div>
         <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          {items.map((item) => (
+          {queuePages.items.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -285,6 +298,8 @@ export function PhotoReviewView({
                   : 'رد شده'}
             </button>
           ))}
+        </div>
+        <ListPager paged={queuePages} />
         </div>
       )}
 

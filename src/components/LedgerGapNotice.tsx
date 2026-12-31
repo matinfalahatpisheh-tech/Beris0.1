@@ -6,6 +6,7 @@ import { formatToman } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
 import { fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
 import { useAsyncAction } from './enterprise/useAsyncAction.ts';
+import { PagedItems } from './os/ListPager.tsx';
 
 interface InventoryPosition {
   layerValueRial: number;
@@ -133,7 +134,7 @@ export function LedgerGapNotice({ token }: { token?: string | null }) {
         </div>
       )}
 
-      {cheques.map((c) => {
+      <PagedItems items={cheques} pageSize={4}>{(c) => {
         const key = `${c.documentType}:${c.documentId}`;
         const sayad = validateSayadId(form.sayadId);
         return (
@@ -193,7 +194,7 @@ export function LedgerGapNotice({ token }: { token?: string | null }) {
             )}
           </div>
         );
-      })}
+      }}</PagedItems>
 
       {error && (
         <p role="alert" className="text-xs text-[var(--status-danger)]">

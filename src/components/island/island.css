@@ -544,6 +544,10 @@ button.island-row:hover:not(:disabled) { background: var(--island-fill); }
 .island-accent-text { color: var(--island-accent); }
 .island-accent-bg { background: var(--island-accent); }
 .island-text-muted { color: var(--island-fg-muted); }
+/* The shared list pager on the island's own dark ground, in either theme. */
+.island-surface .list-pager { color: var(--island-fg-muted); }
+.island-surface .list-pager-btn { color: var(--island-fg); background: var(--island-hairline); border-color: var(--island-hairline); }
+.island-surface .list-pager-btn:hover:not(:disabled) { background: var(--island-hairline); }
 .island-text-faint { color: var(--island-fg-faint); }
 .island-danger-text { color: var(--island-danger); }
 .island-warning-text { color: var(--island-gold); }

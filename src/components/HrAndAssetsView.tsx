@@ -9,6 +9,7 @@ import { useI18n } from '../i18n/index.tsx';
 import { ApiTimeoutError, createIdempotencyKey, mutateApiJson } from '../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { MoreDetails } from './os/MoreDetails.tsx';
+import { PagedItems } from './os/ListPager.tsx';
 
 /**
  * Automatic commission base for ONE salesperson and ONE payroll period:
@@ -525,8 +526,8 @@ export function HrAndAssetsView({
                 {t('هنوز همکاری ثبت نشده است.', 'No employees added yet.')}
               </div>
             ) : (
-              workspace.employees.map((emp) => (
-                <div key={emp.id} className="p-4 flex items-center justify-between gap-3">
+              <PagedItems items={workspace.employees} pagerClassName="px-4 pb-3">{(emp) => (
+                <div key={emp.id} className="px-4 py-3 flex items-center justify-between gap-3">
                   <div>
                     <div className="font-semibold text-sm">{emp.fullName}</div>
                     <div className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
@@ -540,7 +541,7 @@ export function HrAndAssetsView({
                     </div>
                   </div>
                 </div>
-              ))
+              )}</PagedItems>
             )}
           </div>
 
@@ -646,7 +647,7 @@ export function HrAndAssetsView({
               </div>
             ) : (
               <div className="space-y-3">
-                {(workspace.payrollRuns ?? []).map((run) => {
+                <PagedItems items={workspace.payrollRuns ?? []} pageSize={3}>{(run) => {
                   const totalNet = run.lines.reduce((s, l) => s + l.netPayableRial, 0);
                   const stageLabel =
                     run.status === 'draft'
@@ -721,7 +722,7 @@ export function HrAndAssetsView({
                       </div>
 
                       <div className="divide-y divide-[var(--border-hairline)] text-xs tabular-nums">
-                        {run.lines.map((line) => (
+                        <PagedItems items={run.lines} pageSize={5}>{(line) => (
                           <div key={line.employeeId} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
                             <span className="font-medium">{line.employeeName}</span>
                             <span className="text-[var(--text-secondary)]">
@@ -735,7 +736,7 @@ export function HrAndAssetsView({
                               {formatToman(line.netPayableRial)}
                             </span>
                           </div>
-                        ))}
+                        )}</PagedItems>
                       </div>
 
                       <p className="text-[12px] text-[var(--status-warning)] font-medium">
@@ -743,7 +744,7 @@ export function HrAndAssetsView({
                       </p>
                     </div>
                   );
-                })}
+                }}</PagedItems>
               </div>
             )}
           </div>
@@ -813,12 +814,12 @@ export function HrAndAssetsView({
                   دارایی ثابتی ثبت نشده است.
                 </div>
               ) : (
-                workspace.fixedAssets.map((a) => {
+                <PagedItems items={workspace.fixedAssets} pagerClassName="px-4 pb-3">{(a) => {
                   const monthlyDep = Math.round(
                     (a.purchaseCostRial - a.salvageValueRial) / Math.max(1, a.usefulLifeMonths)
                   );
                   return (
-                    <div key={a.id} className="p-4 flex items-center justify-between gap-3">
+                    <div key={a.id} className="px-4 py-3 flex items-center justify-between gap-3">
                       <div>
                         <div className="font-semibold text-sm">{a.name} ({a.assetCode})</div>
                         <div className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
@@ -833,7 +834,7 @@ export function HrAndAssetsView({
                       </div>
                     </div>
                   );
-                })
+                }}</PagedItems>
               )}
             </div>
           </div>
@@ -898,8 +899,8 @@ export function HrAndAssetsView({
                   تسهیلات یا قسطی ثبت نشده است.
                 </div>
               ) : (
-                workspace.loans.map((l) => (
-                  <div key={l.id} className="p-4 flex items-center justify-between gap-3">
+                <PagedItems items={workspace.loans} pagerClassName="px-4 pb-3">{(l) => (
+                  <div key={l.id} className="px-4 py-3 flex items-center justify-between gap-3">
                     <div>
                       <div className="font-semibold text-sm">{l.lenderName}</div>
                       <div className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
@@ -915,7 +916,7 @@ export function HrAndAssetsView({
                       </div>
                     </div>
                   </div>
-                ))
+                )}</PagedItems>
               )}
             </div>
           </div>

@@ -22,6 +22,7 @@ import { toPersianDigits } from '../engine/persian.ts';
 import { useI18n } from '../i18n/index.tsx';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { GlassCard } from './os/GlassPrimitives.tsx';
+import { PagedItems } from './os/ListPager.tsx';
 
 interface GovernanceIntelligencePanelProps {
   mode: 'intelligence' | 'ai_workforce';
@@ -335,7 +336,7 @@ export function GovernanceIntelligencePanel({
             </div>
           ) : (
             <div className="space-y-2">
-              {radarAlerts.slice(0, 5).map((alert) => (
+              <PagedItems items={radarAlerts} pageSize={5}>{(alert) => (
                 <div
                   key={alert.id}
                   className={`rounded-2xl border p-3 text-xs space-y-1 ${
@@ -355,7 +356,7 @@ export function GovernanceIntelligencePanel({
                   </div>
                   <p className="text-[var(--text-secondary)] leading-relaxed">{alert.detailFa}</p>
                 </div>
-              ))}
+              )}</PagedItems>
             </div>
           )}
         </GlassCard>

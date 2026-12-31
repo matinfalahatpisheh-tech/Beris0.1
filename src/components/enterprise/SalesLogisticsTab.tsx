@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n/index.tsx';
 import { mutateApiJson } from '../../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../../types/workspace.ts';
 import { GlassCard, GlassSheet } from '../os/GlassPrimitives.tsx';
+import { PagedItems } from '../os/ListPager.tsx';
 import { useAsyncAction } from './useAsyncAction.ts';
 
 export interface SalesLogisticsOverview {
@@ -305,7 +306,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
             </p>
           ) : (
             <div className="divide-y divide-[var(--border-hairline)] text-xs">
-              {data?.orders.map((so) => {
+              <PagedItems items={data?.orders ?? []} pageSize={4}>{(so) => {
                 const remainingLines = so.lines
                   .map((line) => ({
                     ...line,
@@ -409,7 +410,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                               {t('لغو سفارش', 'Cancel order')}
                             </button>
                           ))}
-                        {so.invoiceReady && !so.invoiceId && data.permissions.canCreateOrder && (
+                        {so.invoiceReady && !so.invoiceId && data?.permissions.canCreateOrder && (
                           <button
                             type="button"
                             disabled={isBusy(`invoice:${so.id}`)}
@@ -443,17 +444,17 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                     </div>
 
                     <div className="space-y-1 rounded-xl bg-[var(--bg-canvas)]/70 px-3 py-2">
-                      {so.lines.map((line) => (
+                      <PagedItems items={so.lines} pageSize={4}>{(line) => (
                         <div key={line.productId} className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
                           <span className="text-[var(--text-secondary)]">{line.productName}</span>
                           <span className="font-medium tabular-nums">
                             {fmtNum(line.deliveredQty ?? 0)} {t('ارسال‌شده', 'dispatched')} / {fmtNum(line.qty)}
                           </span>
                         </div>
-                      ))}
+                      )}</PagedItems>
                     </div>
 
-                    {data.permissions.canDispatch &&
+                    {data?.permissions.canDispatch &&
                       remainingLines.length > 0 &&
                       so.status !== 'cancelled' &&
                       so.status !== 'delivered' && (
@@ -479,7 +480,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                       )}
                   </div>
                 );
-              })}
+              }}</PagedItems>
             </div>
           )}
         </GlassCard>
@@ -497,7 +498,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
             </p>
           ) : (
             <div className="divide-y divide-[var(--border-hairline)] text-xs">
-              {data?.deliveries.map((dlv) => {
+              <PagedItems items={data?.deliveries ?? []} pageSize={4}>{(dlv) => {
                 const label = DLV_STATUS_LABELS[dlv.status]
                   ? isEn
                     ? DLV_STATUS_LABELS[dlv.status][1]
@@ -516,7 +517,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                         {dlv.proofOfDeliveryNote ? ` · ${t('رسید:', 'PoD:')} ${dlv.proofOfDeliveryNote}` : ''}
                       </div>
                     </div>
-                    {dlv.status === 'in_transit' && data.permissions.canDispatch && (
+                    {dlv.status === 'in_transit' && data?.permissions.canDispatch && (
                       <div className="space-y-2">
                         <div className="flex flex-wrap gap-2">
                           <input
@@ -587,7 +588,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                         </div>
                       </div>
                     )}
-                    {dlv.status === 'failed' && data.permissions.canReturnDelivery && !dlv.customerReturnId && (
+                    {dlv.status === 'failed' && data?.permissions.canReturnDelivery && !dlv.customerReturnId && (
                       <div className="flex flex-wrap gap-2">
                         <input
                           value={failureReasonByDlv[dlv.id] ?? ''}
@@ -627,7 +628,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                     )}
                   </div>
                 );
-              })}
+              }}</PagedItems>
             </div>
           )}
         </GlassCard>

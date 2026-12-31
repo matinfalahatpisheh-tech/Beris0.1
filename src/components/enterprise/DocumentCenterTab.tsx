@@ -4,6 +4,7 @@ import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import { mutateApiJson } from '../../lib/apiClient.ts';
 import { GlassCard } from '../os/GlassPrimitives.tsx';
+import { PagedItems } from '../os/ListPager.tsx';
 import { useAsyncAction } from './useAsyncAction.ts';
 
 export interface DocumentsOverview {
@@ -139,7 +140,7 @@ export function DocumentCenterTab({ data, authToken, onSuccess, onError }: Props
           </p>
         ) : (
           <div className="divide-y divide-[var(--border-hairline)] text-xs">
-            {data?.documents.map((doc) => (
+            <PagedItems items={data?.documents ?? []} pageSize={4}>{(doc) => (
               <div key={doc.id} className="py-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
@@ -208,7 +209,7 @@ export function DocumentCenterTab({ data, authToken, onSuccess, onError }: Props
                   </button>
                 </div>
               </div>
-            ))}
+            )}</PagedItems>
           </div>
         )}
       </GlassCard>

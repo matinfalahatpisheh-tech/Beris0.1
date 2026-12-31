@@ -4,6 +4,7 @@ import { formatToman, rialToToman, tomanToRial } from '../../engine/money.ts';
 import { formatNumberFa, persianMatch, toAsciiDigits } from '../../engine/persian.ts';
 import type { Product } from '../../engine/types.ts';
 import { useI18n } from '../../i18n/index.tsx';
+import { ListPager, LIST_PAGE_SIZE, usePagedList } from '../os/ListPager.tsx';
 import './services.css';
 
 /** What is sent for a service: an item with a rate, and by definition no stock and no cost. */
@@ -215,6 +216,10 @@ export function ServicesView({ services, canEdit, searchQuery = '', addRequest =
     [services, query]
   );
 
+  const pages = usePagedList(shown, LIST_PAGE_SIZE, query);
+  /** The row's form holds what is being typed, so the page waits until it is saved or cancelled. */
+  const editingOnPage = pages.items.some((item) => item.id === open);
+
   const addButton = canEdit && open !== 'new' && (
     <button type="button" className="svc-btn svc-btn-primary" onClick={() => setOpen('new')}>
       <Plus className="svc-btn-icon" aria-hidden="true" />
@@ -268,7 +273,7 @@ export function ServicesView({ services, canEdit, searchQuery = '', addRequest =
 
       {shown.length > 0 && (
         <ul className="svc-list" aria-label={t('خدمات', 'Services')}>
-          {shown.map((item) =>
+          {pages.items.map((item) =>
             open === item.id ? (
               <li key={item.id} className="svc-row-editing">
                 <ServiceForm
@@ -305,6 +310,7 @@ export function ServicesView({ services, canEdit, searchQuery = '', addRequest =
           )}
         </ul>
       )}
+      {!editingOnPage && <ListPager paged={pages} />}
     </section>
   );
 }

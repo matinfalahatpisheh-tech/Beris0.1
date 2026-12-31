@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, FileSpreadsheet, Sparkles, Upload, X } fro
 import { normalizePersianText, toAsciiDigits, toPersianDigits } from '../engine/persian.ts';
 import type { Party, Product } from '../engine/types.ts';
 import { useI18n } from '../i18n/index.tsx';
+import { PagedItems } from './os/ListPager.tsx';
 
 export type ImportEntityKind = 'parties' | 'products';
 
@@ -438,7 +439,7 @@ export function ImportWizardModal({
             {historyRows.length === 0 && (
               <div className="p-5 rounded-xl bg-[var(--bg-canvas)] text-center text-[var(--text-secondary)]">هنوز بسته ورودی برای این حساب ثبت نشده است.</div>
             )}
-            {historyRows.map((batch) => (
+            <PagedItems items={historyRows}>{(batch) => (
               <button
                 key={batch.batchId}
                 type="button"
@@ -457,7 +458,7 @@ export function ImportWizardModal({
                   <div className="text-[var(--text-secondary)]">{toPersianDigits(batch.importedRows)} ثبت قطعی</div>
                 </div>
               </button>
-            ))}
+            )}</PagedItems>
             {errorMsg && <div className="text-[var(--status-danger)]">{errorMsg}</div>}
           </div>
           <div className="px-5 py-3 border-t border-[var(--border-hairline)] flex justify-between items-center">
@@ -511,7 +512,7 @@ export function ImportWizardModal({
               فقط ردیف‌های آماده ثبت می‌شوند. تکراری‌ها و موارد نامعتبر وارد اطلاعات اصلی نمی‌شوند. موجودی اولیه کالاها مستقیماً ثبت نمی‌شود و برای افتتاحیه انبار به بررسی جداگانه نیاز دارد.
             </p>
             <div className="rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
-              {stagedBatch.previewRows.slice(0, 60).map((row) => (
+              <PagedItems items={stagedBatch.previewRows} pageSize={8} resetKey={stagedBatch.batchId} pagerClassName="px-4 pb-3">{(row) => (
                 <div key={row.rowIndex} className="p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-semibold min-w-0 truncate">{toPersianDigits(row.rowIndex)} · {row.name || 'بدون نام'}</span>
@@ -522,10 +523,7 @@ export function ImportWizardModal({
                   {row.warnings.length > 0 && <div className="text-[var(--status-warning)]">{row.warnings.join(' · ')}</div>}
                   {row.errors.length > 0 && <div className="text-[var(--status-danger)]">{row.errors.join(' · ')}</div>}
                 </div>
-              ))}
-              {stagedBatch.previewRows.length > 60 && (
-                <div className="p-3 text-[var(--text-secondary)]">۶۰ ردیف اول نمایش داده شده‌اند. همه ردیف‌ها و منشأ آن‌ها در بسته ورود ذخیره شده است.</div>
-              )}
+              )}</PagedItems>
             </div>
             {errorMsg && <div className="text-[var(--status-danger)] font-medium">{errorMsg}</div>}
           </div>
@@ -825,8 +823,8 @@ export function ImportWizardModal({
                   </span>
                 )}
               </div>
-              <div className="max-h-52 overflow-y-auto divide-y divide-[var(--border-hairline)]">
-                {previewRows.slice(0, 30).map((row) => (
+              <div className="divide-y divide-[var(--border-hairline)]">
+                <PagedItems<(typeof previewRows)[number]> items={previewRows} pageSize={6} pagerClassName="px-3.5 pb-2.5">{(row) => (
                   <div key={row.rowIndex} className="px-3.5 py-2 flex items-center justify-between gap-2 tabular-nums">
                     <div className="min-w-0 truncate">
                       <span className="font-semibold">{row.name || '—'}</span>
@@ -855,7 +853,7 @@ export function ImportWizardModal({
                       )}
                     </div>
                   </div>
-                ))}
+                )}</PagedItems>
               </div>
             </div>
           )}

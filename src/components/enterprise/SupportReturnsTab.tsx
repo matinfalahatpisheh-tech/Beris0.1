@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n/index.tsx';
 import { mutateApiJson } from '../../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../../types/workspace.ts';
 import { GlassCard } from '../os/GlassPrimitives.tsx';
+import { PagedItems } from '../os/ListPager.tsx';
 import { useAsyncAction } from './useAsyncAction.ts';
 
 export interface SupportOverview {
@@ -279,7 +280,7 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
             </p>
           ) : (
             <div className="divide-y divide-[var(--border-hairline)] text-xs">
-              {data?.tickets.map((tk) => (
+              <PagedItems items={data?.tickets ?? []}>{(tk) => (
                 <div key={tk.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="font-bold">{tk.number}</span> · {tk.subject}
@@ -314,7 +315,7 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
                     </button>
                   )}
                 </div>
-              ))}
+              )}</PagedItems>
             </div>
           )}
         </GlassCard>
@@ -329,7 +330,7 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
             </p>
           ) : (
             <div className="divide-y divide-[var(--border-hairline)] text-xs">
-              {data?.returns.map((ret) => (
+              <PagedItems items={data?.returns ?? []} pageSize={6}>{(ret) => (
                 <div key={ret.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className="font-bold">{ret.number}</span> · {ret.partyName} · {formatToman(ret.totalReturnRial)}
@@ -349,7 +350,7 @@ export function SupportReturnsTab({ data, workspace, authToken, onSuccess, onErr
                     </button>
                   )}
                 </div>
-              ))}
+              )}</PagedItems>
             </div>
           )}
         </GlassCard>

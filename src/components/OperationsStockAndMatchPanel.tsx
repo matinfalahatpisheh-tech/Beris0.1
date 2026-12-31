@@ -16,6 +16,7 @@ import { toPersianDigits } from '../engine/persian.ts';
 import { useI18n } from '../i18n/index.tsx';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { GlassCard } from './os/GlassPrimitives.tsx';
+import { ListPager, LIST_PAGE_SIZE, PagedItems, usePagedList } from './os/ListPager.tsx';
 
 interface OperationsStockAndMatchPanelProps {
   mode: 'inventory' | 'sales' | 'purchases';
@@ -59,12 +60,11 @@ export function OperationsStockAndMatchPanel({
     return { orders, awaitingReceipt, posted };
   }, [workspace.invoices]);
 
-  const visibleRows = useMemo(() => {
-    const base = onlyConstrained
-      ? stockSummary.rows.filter((r) => r.needsRestock)
-      : stockSummary.rows;
-    return base.slice(0, 8);
-  }, [stockSummary.rows, onlyConstrained]);
+  const visibleRows = useMemo(
+    () => (onlyConstrained ? stockSummary.rows.filter((r) => r.needsRestock) : stockSummary.rows),
+    [stockSummary.rows, onlyConstrained]
+  );
+  const stockPages = usePagedList(visibleRows, LIST_PAGE_SIZE, onlyConstrained ? 'constrained' : 'all');
 
   if (mode === 'sales') {
     return (
@@ -152,14 +152,14 @@ export function OperationsStockAndMatchPanel({
               <ShieldAlert className="w-4 h-4 shrink-0" />
               <span>{t(`${fmtNum(matchIssues.length)} هشدار تطبیق سه‌جانبه شناسایی شد`, `${fmtNum(matchIssues.length)} 3-way match alert(s) detected`)}</span>
             </div>
-            {matchIssues.slice(0, 3).map((iss, i) => (
+            <PagedItems items={matchIssues} pageSize={3}>{(iss, i) => (
               <div key={`${iss.invoiceId}_${i}`} className="flex flex-wrap items-center justify-between gap-2 text-[var(--text-primary)]">
                 <span>{iss.description}</span>
                 <span className="font-bold tabular-nums text-[var(--status-danger)]">
                   {formatToman(Math.abs(iss.varianceRial))}
                 </span>
               </div>
-            ))}
+            )}</PagedItems>
           </div>
         ) : (
           <div className="text-xs text-[var(--status-success)] font-medium flex items-center gap-1.5">
@@ -253,7 +253,7 @@ export function OperationsStockAndMatchPanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
-              {visibleRows.map((row) => (
+              {stockPages.items.map((row) => (
                 <tr key={row.productId}>
                   <td className="py-2.5 px-3 font-medium text-[var(--text-primary)]">{row.productName}</td>
                   <td className="py-2.5 px-2.5 text-end">{fmtNum(row.onHandQty)}</td>
@@ -271,6 +271,7 @@ export function OperationsStockAndMatchPanel({
               ))}
             </tbody>
           </table>
+          <ListPager paged={stockPages} className="px-3 pb-3" />
         </div>
       )}
     </GlassCard>

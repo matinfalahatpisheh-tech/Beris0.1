@@ -19,6 +19,7 @@ import { toPersianDigits } from '../../engine/persian.ts';
 import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
 import type { AiMission } from '../../types/workCenter.ts';
 import type { NavSection } from '../../types/workspace.ts';
+import { PagedItems } from '../os/ListPager.tsx';
 
 type UiCommandState =
   | 'idle'
@@ -560,8 +561,8 @@ export function AiCommandCenterPanel({
                     </div>
                     {Array.isArray((result.readResult.data as { items?: unknown[] }).items) &&
                     ((result.readResult.data as { items: Array<Record<string, unknown>> }).items.length > 0) ? (
-                      <div className="space-y-2 max-h-64 overflow-y-auto">
-                        {(result.readResult.data as { items: Array<Record<string, unknown>> }).items.map((item, idx) => (
+                      <div className="space-y-2">
+                        <PagedItems items={(result.readResult.data as { items: Array<Record<string, unknown>> }).items} pageSize={6}>{(item, idx) => (
                           <div
                             key={String(item.id ?? idx)}
                             className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -589,11 +590,11 @@ export function AiCommandCenterPanel({
                               )}
                             </div>
                           </div>
-                        ))}
+                        )}</PagedItems>
                       </div>
                     ) : Array.isArray((result.readResult.data as { topDebtors?: unknown[] }).topDebtors) ? (
                       <div className="space-y-2">
-                        {(result.readResult.data as { topDebtors: Array<Record<string, unknown>> }).topDebtors.map((d) => (
+                        <PagedItems items={(result.readResult.data as { topDebtors: Array<Record<string, unknown>> }).topDebtors} pageSize={6}>{(d) => (
                           <div
                             key={String(d.partyId)}
                             className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex items-center justify-between text-xs"
@@ -603,7 +604,7 @@ export function AiCommandCenterPanel({
                               {String(d.netReceivableFormatted)}
                             </span>
                           </div>
-                        ))}
+                        )}</PagedItems>
                       </div>
                     ) : (
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
@@ -774,8 +775,8 @@ export function AiCommandCenterPanel({
                 هنوز مأموریتی در محدوده مجاز شما ثبت نشده است.
               </p>
             ) : (
-              <div className="space-y-2 max-h-96 overflow-y-auto">
-                {missions.map((m) => (
+              <div className="space-y-2">
+                <PagedItems items={missions} pageSize={6}>{(m) => (
                   <div
                     key={m.id}
                     className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs"
@@ -795,7 +796,7 @@ export function AiCommandCenterPanel({
                       {m.status}
                     </span>
                   </div>
-                ))}
+                )}</PagedItems>
               </div>
             )}
           </div>

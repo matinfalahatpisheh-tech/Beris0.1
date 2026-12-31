@@ -21,6 +21,7 @@ import { useI18n } from '../../i18n/index.tsx';
 import { fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../../types/workspace.ts';
 import { GlassCard, GlassSheet } from '../os/GlassPrimitives.tsx';
+import { PagedItems } from '../os/ListPager.tsx';
 import { DocumentCenterTab, type DocumentsOverview } from './DocumentCenterTab.tsx';
 import { SalesLogisticsTab, type SalesLogisticsOverview } from './SalesLogisticsTab.tsx';
 import { SupportReturnsTab, type SupportOverview } from './SupportReturnsTab.tsx';
@@ -385,6 +386,15 @@ export function EnterpriseOpsView({
   };
 
   const selectedGrnOrder = procurement?.orders.find((order) => order.id === grnPoId) ?? null;
+  // A receipt still waiting for its invoice asks for work, so it comes before the settled ones.
+  const receiptsToInvoiceFirst = useMemo(
+    () => [...(procurement?.grns ?? [])].sort((a, b) => Number(Boolean(b.uninvoiced)) - Number(Boolean(a.uninvoiced))),
+    [procurement?.grns]
+  );
+  const pendingInspections = useMemo(
+    () => (procurement?.inspections ?? []).filter((qc) => qc.status === 'pending'),
+    [procurement?.inspections]
+  );
   // One pass over all GRNs: received qty (accepted + quarantined + damaged) per `poId:productId`.
   const receivedQtyByPoProduct = useMemo(() => {
     const totals = new Map<string, number>();
@@ -785,14 +795,14 @@ export function EnterpriseOpsView({
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--border-hairline)] text-xs">
-                  {procurement?.requisitions.slice(0, 6).map((pr) => (
+                  <PagedItems items={procurement?.requisitions ?? []} pageSize={5}>{(pr) => (
                     <div key={pr.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <span className="font-bold">{pr.number}</span>
                         <span className="text-[var(--text-secondary)]"> · {pr.requestedByName} · {formatToman(pr.estimatedTotalRial)}</span>
                         <div className="text-[12px] text-[var(--text-secondary)]">{pr.status}</div>
                       </div>
-                      {procurement.permissions.canApprove && pr.status === 'pending_approval' && (
+                      {procurement?.permissions.canApprove && pr.status === 'pending_approval' && (
                         <button
                           type="button"
                           disabled={isBusy(`pr:approve:${pr.id}`)}
@@ -818,8 +828,8 @@ export function EnterpriseOpsView({
                         </button>
                       )}
                     </div>
-                  ))}
-                  {procurement?.orders.slice(0, 6).map((po) => (
+                  )}</PagedItems>
+                  <PagedItems items={procurement?.orders ?? []} pageSize={5}>{(po) => (
                     <div key={po.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
                         <span className="font-bold">{po.number}</span>
@@ -828,7 +838,7 @@ export function EnterpriseOpsView({
                           {po.status} · {t('بدون افزایش موجودی قبل از GRN', 'No stock impact until GRN')}
                         </div>
                       </div>
-                      {procurement.permissions.canReceive && !['cancelled', 'received'].includes(po.status) && (
+                      {procurement?.permissions.canReceive && !['cancelled', 'received'].includes(po.status) && (
                         <button
                           type="button"
                           onClick={() => openGoodsReceipt(po)}
@@ -839,7 +849,7 @@ export function EnterpriseOpsView({
                         </button>
                       )}
                     </div>
-                  ))}
+                  )}</PagedItems>
                 </div>
               )}
             </GlassCard>
@@ -950,7 +960,7 @@ export function EnterpriseOpsView({
                 </p>
               ) : (
                 <div className="divide-y divide-[var(--border-hairline)] text-xs">
-                  {(procurement?.receiptConflicts ?? []).map((c) => (
+                  <PagedItems items={procurement?.receiptConflicts ?? []} pageSize={3}>{(c) => (
                     <div key={c.invoiceId} className="py-2 space-y-1.5">
                       <p className="leading-relaxed">
                         {t(
@@ -982,15 +992,13 @@ export function EnterpriseOpsView({
                         {t('خرید جداگانه است؛ ثبت قطعی', 'It is a separate purchase, post it')}
                       </button>
                     </div>
-                  ))}
-                  {procurement?.grns
-                    .filter((g, index) => index < 5 || g.uninvoiced)
-                    .map((g) => (
+                  )}</PagedItems>
+                  <PagedItems items={receiptsToInvoiceFirst} pageSize={5}>{(g) => (
                       <div key={g.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
                         <span>
                           <span className="font-bold">{g.number}</span> · {g.supplierName} · {formatToman(g.totalReceivedValueRial)} ({g.status})
                         </span>
-                        {g.uninvoiced && g.status !== 'qc_pending' && procurement.permissions.canMatch && (
+                        {g.uninvoiced && g.status !== 'qc_pending' && procurement?.permissions.canMatch && (
                           <button
                             type="button"
                             disabled={isBusy(`grn:invoice:${g.id}`)}
@@ -1016,10 +1024,8 @@ export function EnterpriseOpsView({
                           </button>
                         )}
                       </div>
-                    ))}
-                  {procurement?.inspections
-                    .filter((qc) => qc.status === 'pending')
-                    .map((qc) => (
+                  )}</PagedItems>
+                  <PagedItems items={pendingInspections} pageSize={4}>{(qc) => (
                       <div key={qc.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
                         <span>
                           {t('قرنطینه:', 'Quarantine:')} <strong>{qc.productName}</strong> ({fmtNum(qc.quarantinedQty)})
@@ -1068,8 +1074,8 @@ export function EnterpriseOpsView({
                           {t('آزادسازی سالم', 'Release OK')}
                         </button>
                       </div>
-                    ))}
-                  {procurement?.matches.slice(0, 5).map((m) => (
+                  )}</PagedItems>
+                  <PagedItems items={procurement?.matches ?? []} pageSize={4}>{(m) => (
                     <div key={m.id} className="py-2 space-y-1.5">
                       <div>
                         <span className={m.status === 'matched' ? 'text-[var(--status-success)] font-bold' : 'text-[var(--status-danger)] font-bold'}>
@@ -1086,7 +1092,7 @@ export function EnterpriseOpsView({
                         </p>
                       ))}
                     </div>
-                  ))}
+                  )}</PagedItems>
                 </div>
               )}
             </GlassCard>
@@ -1176,7 +1182,7 @@ export function EnterpriseOpsView({
               </p>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)] text-xs tabular-nums">
-                {settlements?.payments.map((p) => (
+                <PagedItems items={settlements?.payments ?? []}>{(p) => (
                   <div key={p.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="font-bold">{p.partyName}</span>
@@ -1188,7 +1194,7 @@ export function EnterpriseOpsView({
                       </span>
                       <div className="text-[12px] text-[var(--text-secondary)]">{p.status} · {p.dateIso}</div>
                     </div>
-                    {settlements.canReverse && p.status === 'posted' && (
+                    {settlements?.canReverse && p.status === 'posted' && (
                       <ConfirmAction
                         disabled={isBusy(`settlement:reverse:${p.id}`)}
                         question={t(
@@ -1219,7 +1225,7 @@ export function EnterpriseOpsView({
                       </ConfirmAction>
                     )}
                   </div>
-                ))}
+                )}</PagedItems>
               </div>
             )}
           </GlassCard>
@@ -1432,13 +1438,13 @@ export function EnterpriseOpsView({
               </p>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)] text-xs">
-                {org?.assignments.map((a) => (
+                <PagedItems items={org?.assignments ?? []}>{(a) => (
                   <div key={a.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <strong>{a.userName}</strong> — {a.positionTitle} ({a.permissionRole}) ·{' '}
                       <span className="text-[var(--text-secondary)]">{a.active ? t('فعال', 'Active') : t('لغوشده', 'Revoked')}</span>
                     </div>
-                    {org.canManage && a.active && (
+                    {org?.canManage && a.active && (
                       <button
                         type="button"
                         disabled={isBusy(`org:revoke:${a.id}`)}
@@ -1467,7 +1473,7 @@ export function EnterpriseOpsView({
                       </button>
                     )}
                   </div>
-                ))}
+                )}</PagedItems>
               </div>
             )}
           </GlassCard>

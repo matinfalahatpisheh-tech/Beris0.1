@@ -22,6 +22,7 @@ import type {
   WorkTaskStatus,
 } from '../../types/workCenter.ts';
 import { ContextualPanel } from '../os/ContextualPanel.tsx';
+import { PagedItems } from '../os/ListPager.tsx';
 
 export interface WorkCenterDetailPanelProps {
   item: WorkCenterInboxItem | null;
@@ -257,7 +258,7 @@ export function WorkCenterDetailPanel({
                     {t('تاریخچه وظیفه', 'Task History')}
                   </div>
                   <div className="divide-y divide-[var(--border-hairline)]">
-                    {item.task.history.map((h, i) => (
+                    <PagedItems items={item.task.history} pageSize={5} resetKey={item.id}>{(h, i) => (
                       <div key={`${h.atIso}_${i}`} className="py-2 space-y-0.5">
                         <div className="text-[var(--text-primary)] font-medium">
                           {h.action} · {h.actorName}
@@ -267,7 +268,7 @@ export function WorkCenterDetailPanel({
                           {jalaliDateLabel(h.atIso.slice(0, 10))}
                         </div>
                       </div>
-                    ))}
+                    )}</PagedItems>
                   </div>
                 </section>
               )}
@@ -540,7 +541,7 @@ export function WorkCenterDetailPanel({
                     {t('تاریخچه انتقال', 'Handoff Trail')}
                   </div>
                   <div className="divide-y divide-[var(--border-hairline)]">
-                    {item.handoff.history.map((h, i) => (
+                    <PagedItems items={item.handoff.history} pageSize={5} resetKey={item.id}>{(h, i) => (
                       <div key={`${h.atIso}_${i}`} className="py-2 space-y-0.5">
                         <div className="text-[var(--text-primary)] font-medium">
                           {h.action} · {h.actorName}
@@ -550,7 +551,7 @@ export function WorkCenterDetailPanel({
                           {jalaliDateLabel(h.atIso.slice(0, 10))}
                         </div>
                       </div>
-                    ))}
+                    )}</PagedItems>
                   </div>
                 </section>
               )}

@@ -4,6 +4,7 @@ import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
 import type { RoleId, UserPolicy } from '../engine/osContracts.ts';
 import { AddUserForm, type NewUserInput, ResetPasswordForm } from './UserAccountForms.tsx';
+import { PagedItems } from './os/ListPager.tsx';
 
 interface UserPoliciesPanelProps {
   policies: UserPolicy[];
@@ -169,7 +170,7 @@ export function UserPoliciesPanel({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
-          {policies.map((p) => (
+          <PagedItems items={policies} pageSize={12} pagerClassName="basis-full !pt-1">{(p) => (
             <button
               key={p.userId}
               type="button"
@@ -182,7 +183,7 @@ export function UserPoliciesPanel({
             >
               {p.fullName} · {ROLE_OPTIONS.find((r) => r.id === p.role)?.label ?? p.role}
             </button>
-          ))}
+          )}</PagedItems>
         </div>
       </div>
 
