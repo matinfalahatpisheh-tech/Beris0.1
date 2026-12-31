@@ -69,6 +69,7 @@
 .beris-activity-capsule-secondary:hover:not(:disabled) { background: rgba(120,130,145,.10); }
 .beris-activity-capsule-secondary span:last-child { color: var(--text-secondary, #687386); font-size: 11px; }
 .beris-activity-capsule-secondary:disabled { opacity: .65; cursor: default; }
+.beris-activity-capsule-details[hidden] { display: none; }
 .beris-activity-capsule-details {
   display: flex; flex-wrap: wrap; align-items: center; gap: 7px; padding: 8px 12px 11px;
   border-top: 1px solid var(--border-hairline, rgba(100,116,139,.18));
