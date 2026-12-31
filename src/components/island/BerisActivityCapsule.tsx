@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, Check, CheckCircle2, ChevronDown, Clock, ExternalLink, FileText, Package, RefreshCw, Sparkles, Timer, Users, X } from 'lucide-react';
+import { AlertCircle, Check, CheckCircle2, ChevronDown, Clock, FileText, Package, RefreshCw, Sparkles, Timer, Users, X } from 'lucide-react';
 import type { CapsuleEvent } from '../os/capsuleTypes.ts';
 import { filterPermittedCapsuleActions } from '../os/capsuleTypes.ts';
 import { ISLAND_HEADER_SLOT_ID, ISLAND_MOBILE_CAPSULE_SLOT_ID } from './slotIds.ts';
@@ -10,6 +10,7 @@ import './activity-capsule.css';
 type CapsuleTarget = NonNullable<CapsuleEvent['target']>;
 
 interface BerisActivityCapsuleProps {
+  businessId: string;
   userId: string;
   workspaceId?: string | null;
   warehouseId?: string | null;
@@ -85,6 +86,7 @@ function useCapsulePortalTarget(): HTMLElement | null {
 
 /** A status-only capsule. Text, voice, files and tools belong to the separate assistant dock. */
 export function BerisActivityCapsule({
+  businessId,
   userId,
   workspaceId = null,
   warehouseId = null,
@@ -107,11 +109,12 @@ export function BerisActivityCapsule({
   const [expanded, setExpanded] = useState(false);
   const portalTarget = useCapsulePortalTarget();
   const context = useMemo<CapsuleAudienceContext>(() => ({
+    businessId,
     userId,
     workspaceId,
     officeIds,
     warehouseIds: warehouseId && warehouseId !== 'all' ? [warehouseId] : [],
-  }), [userId, workspaceId, officeIds, warehouseId]);
+  }), [businessId, userId, workspaceId, officeIds, warehouseId]);
   const events = useMemo(
     () => (capsuleEvent ? [capsuleEvent, ...backgroundTasks] : backgroundTasks),
     [capsuleEvent, backgroundTasks]
@@ -119,7 +122,7 @@ export function BerisActivityCapsule({
   const presentation = useMemo(() => selectCapsulePresentation(events, context), [events, context]);
   const event = presentation.primary;
   const actions = useMemo(
-    () => event ? filterPermittedCapsuleActions(event.actions, grantedPermissions).slice(0, 2) : [],
+    () => event ? filterPermittedCapsuleActions(event.actions, grantedPermissions).slice(0, 1) : [],
     [event, grantedPermissions]
   );
 
@@ -149,6 +152,7 @@ export function BerisActivityCapsule({
     : null;
   const remaining = presentation.remainingCount;
   const canOpenTarget = Boolean(event?.target && onOpenTarget);
+  const additionalEvents = presentation.visibleEvents.slice(1, 3);
   const progressLabel = progress === null ? '' : String(Math.round(progress * 100));
 
   const content = (
@@ -166,10 +170,11 @@ export function BerisActivityCapsule({
           <button
             type="button"
             className="beris-activity-capsule-main"
-            aria-expanded={expanded}
-            aria-controls="beris-activity-capsule-details"
-            onClick={() => setExpanded((value) => !value)}
-            aria-label={title + '. ' + status}
+            onClick={() => {
+              if (canOpenTarget && event?.target) onOpenTarget?.(event.target);
+              else setExpanded((value) => !value);
+            }}
+            aria-label={canOpenTarget ? (isEn ? 'Open ' + title : 'رفتن به ' + title) : title + '. ' + status}
           >
             <span className="beris-activity-capsule-copy">
               <span className="beris-activity-capsule-title">{title}</span>
@@ -185,6 +190,15 @@ export function BerisActivityCapsule({
                 +{remaining}
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            className="beris-activity-capsule-expand"
+            aria-expanded={expanded}
+            aria-controls="beris-activity-capsule-details"
+            aria-label={expanded ? (isEn ? 'Collapse activity details' : 'بستن جزئیات فعالیت') : (isEn ? 'Expand activity details' : 'نمایش جزئیات فعالیت')}
+            onClick={() => setExpanded((value) => !value)}
+          >
             <ChevronDown className="beris-activity-capsule-chevron" size={15} aria-hidden="true" />
           </button>
           {event?.status === 'completed' && (
@@ -206,32 +220,38 @@ export function BerisActivityCapsule({
                 {isEn ? progressLabel + '% complete' : 'پیشرفت ' + progressLabel + '٪'}
               </div>
             )}
-            {canOpenTarget && (
-              <button type="button" className="beris-activity-capsule-action" onClick={() => onOpenTarget?.(event!.target!)}>
-                <ExternalLink size={14} />
-                {isEn ? 'Open related work' : 'رفتن به کار مرتبط'}
-              </button>
-            )}
-            {event && actions.map((action) => (
-              <button
-                type="button"
-                key={action.id}
-                className={'beris-activity-capsule-action' + (action.intent === 'primary' ? ' is-primary' : '')}
-                onClick={() => onAction?.(event, action.id)}
-              >
-                {action.label}
-              </button>
-            ))}
-            {commandBusy && onCancelCommand && (
-              <button type="button" className="beris-activity-capsule-action" onClick={onCancelCommand}>
-                {isEn ? 'Cancel request' : 'لغو درخواست'}
-              </button>
-            )}
-            {liveActivity?.undoInvoiceId && onUndoInvoice && (
-              <button type="button" className="beris-activity-capsule-action" onClick={() => onUndoInvoice(liveActivity.undoInvoiceId!)}>
+            {liveActivity?.undoInvoiceId && onUndoInvoice ? (
+              <button type="button" className="beris-activity-capsule-action is-primary" onClick={() => onUndoInvoice(liveActivity.undoInvoiceId!)}>
                 {isEn ? 'Undo last invoice' : 'برگرداندن فاکتور'}
               </button>
-            )}
+            ) : commandBusy && onCancelCommand ? (
+              <button type="button" className="beris-activity-capsule-action is-primary" onClick={onCancelCommand}>
+                {isEn ? 'Cancel request' : 'لغو درخواست'}
+              </button>
+            ) : event && actions[0] ? (
+              <button
+                type="button"
+                className={'beris-activity-capsule-action' + (actions[0].intent === 'primary' ? ' is-primary' : '')}
+                onClick={() => onAction?.(event, actions[0].id)}
+              >
+                {actions[0].label}
+              </button>
+            ) : null}
+            {additionalEvents.map((item) => {
+              const itemTitle = item.privacy === 'private' ? labelForKind(item.kind, isEn) : item.title;
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  className="beris-activity-capsule-secondary"
+                  disabled={!item.target || !onOpenTarget}
+                  onClick={() => item.target && onOpenTarget?.(item.target)}
+                >
+                  <span>{itemTitle}</span>
+                  <span>{statusLabel(item, isEn)}</span>
+                </button>
+              );
+            })}
             {event && capsuleEvent?.id === event.id && onDismiss && (
               <button type="button" className="beris-activity-capsule-dismiss" onClick={onDismiss}>
                 <X size={14} />
