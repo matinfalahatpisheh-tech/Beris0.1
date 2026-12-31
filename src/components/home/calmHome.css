@@ -289,21 +289,4 @@
 .calm-event-meta { color: var(--text-secondary); }
 
 /* The detailed home behind one disclosure. */
-.calm-details-toggle {
-  justify-self: center;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  padding-inline: 18px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-hairline);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--fs-13);
-  font-weight: 500;
-  cursor: pointer;
-}
-.calm-details-toggle:hover { color: var(--text-primary); }
-.calm-details-toggle svg { transition: transform 200ms var(--ease-out-soft); }
-.calm-details-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.calm-details-toggle { justify-self: center; }

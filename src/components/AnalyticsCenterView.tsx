@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
   BarChart3,
@@ -18,6 +18,7 @@ import {
   computeLiquiditySummary,
   computeProfitAndLoss,
 } from '../engine/accounting.ts';
+import { computeAnomalyAndCollusionRadar } from '../engine/governance.ts';
 import { computeInventoryAnalytics, computeWhatIfDigitalTwin } from '../engine/inventory.ts';
 import { todayIsoDate } from '../engine/jalali.ts';
 import { tomanToRial } from '../engine/money.ts';
@@ -26,6 +27,7 @@ import { useI18n } from '../i18n/index.tsx';
 import { ApiTimeoutError, createIdempotencyKey, mutateApiJson } from '../lib/apiClient.ts';
 import type { AnalyticsSubTab, WorkspaceSnapshot } from '../types/workspace.ts';
 import { ReportsView } from './InvoicesAndInventoryView.tsx';
+import { MoreDetails } from './os/MoreDetails.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 
 interface AnalyticsCenterViewProps {
@@ -36,6 +38,8 @@ interface AnalyticsCenterViewProps {
   onDownloadBackup: () => void;
   onInspectTrace: (trace: SourceTrace) => void;
   onRefreshWorkspace: () => Promise<void>;
+  /** The governance panels (replay, deviation radar, tax dry-run); they wait behind the disclosure. */
+  details?: ReactNode;
 }
 
 export function AnalyticsCenterView({
@@ -46,6 +50,7 @@ export function AnalyticsCenterView({
   onDownloadBackup,
   onInspectTrace,
   onRefreshWorkspace,
+  details,
 }: AnalyticsCenterViewProps) {
   const { lang, t, formatMoney, formatNum, formatDate } = useI18n();
   const today = todayIsoDate();
@@ -170,6 +175,21 @@ export function AnalyticsCenterView({
   const handleRunAutomation = (id: string) => runRuleAction(id, 'run');
   const handleToggleAutomation = (id: string) => runRuleAction(id, 'toggle');
 
+  // The radar's warnings stay counted while its panel is closed.
+  const hasDetails = Boolean(details);
+  const radarAlertCount = useMemo(
+    () =>
+      hasDetails
+        ? computeAnomalyAndCollusionRadar(
+            workspace.invoices,
+            workspace.products,
+            workspace.auditLogs,
+            workspace.userPolicies ?? []
+          ).length
+        : 0,
+    [hasDetails, workspace.invoices, workspace.products, workspace.auditLogs, workspace.userPolicies]
+  );
+
   const subTabs: Array<{ id: AnalyticsSubTab; label: string; icon: typeof BarChart3 }> = [
     { id: 'overview', label: t('سودآوری و ترازنامه', 'Financial Statements'), icon: Scale },
     { id: 'reports', label: t('پیش‌بینی نقدینگی و خروجی', 'Cash Forecast & Export'), icon: TrendingUp },
@@ -179,40 +199,50 @@ export function AnalyticsCenterView({
 
   return (
     <div className="space-y-5 pb-10">
-      {/* Sub-navigation */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">{t('تحلیل، صورت‌های مالی و پیش‌بینی', 'Analytics, Statements & Digital Twin')}</h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            {t(
-              'گزارش‌های حسابرسی‌پذیر با ترازنامه، جریان وجوه نقد، شبیه‌ساز تصمیم‌گیری و قوانین خودکار',
-              'Auditable Balance Sheet, Cash Flow statement, What-If simulator, and workflow automations'
-            )}
-          </p>
-        </div>
+      <h1 className="text-2xl font-bold">{t('تحلیل، صورت‌های مالی و پیش‌بینی', 'Analytics, Statements & Digital Twin')}</h1>
 
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface-muted)]">
-          {subTabs.map((st) => {
-            const Icon = st.icon;
-            const active = activeSubTab === st.id;
-            return (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => onChangeSubTab(st.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
-                  active
-                    ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{st.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      {/* Sub-navigation */}
+      <MoreDetails
+        pageId="intelligence"
+        hint={
+          radarAlertCount > 0
+            ? `${formatNum(radarAlertCount)} ${t('هشدار رادار انحراف', 'radar alerts')}`
+            : hasDetails
+              ? t('بازپخش زمانی، رادار انحراف و برآورد مالیات', 'Replay, anomaly radar and tax estimate')
+              : undefined
+        }
+        trailing={
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface-muted)]">
+            {subTabs.map((st) => {
+              const Icon = st.icon;
+              const active = activeSubTab === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => onChangeSubTab(st.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
+                    active
+                      ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{st.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        }
+      >
+        {details}
+        <p className="page-note">
+          {t(
+            'گزارش‌های حسابرسی‌پذیر با ترازنامه، جریان وجوه نقد، شبیه‌ساز تصمیم‌گیری و قوانین خودکار',
+            'Auditable Balance Sheet, Cash Flow statement, What-If simulator, and workflow automations'
+          )}
+        </p>
+      </MoreDetails>
 
       {overview && (
         <div className="space-y-5">

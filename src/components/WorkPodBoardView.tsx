@@ -25,6 +25,7 @@ import type { OcrReviewItem, SourceTrace, UserAccount } from '../engine/types.ts
 import { prepareUploadImageDataUrl } from '../lib/imageUpload.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { GlassCard, GlassSheet, InlineDecisionTwin } from './os/GlassPrimitives.tsx';
+import { MoreDetails } from './os/MoreDetails.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 
 interface WorkPodBoardViewProps {
@@ -185,210 +186,219 @@ export function WorkPodBoardView({
 
   return (
     <div className="space-y-5">
-      {/* Zero-Friction Unified Scan -> Match -> Handoff Card */}
-      <GlassCard as="section" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold">اسکن ← تطبیق ← تحویل ← ثبت</h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              تصویر سند را بررسی کنید و با یک لمس به‌صورت پیش‌نویس تحویل انبار دهید
-            </p>
-          </div>
-          <label className="min-h-[44px] px-5 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap">
-            <Camera className="w-4 h-4 shrink-0" />
-            <span>{uploading ? 'در حال خواندن تصویر…' : 'اسکن فاکتور یا رسید'}</span>
-            <input
-              type="file"
-              aria-label="بارگذاری یا عکسبرداری فاکتور"
-              accept="image/*,.heic,.heif"
-              capture="environment"
-              className="hidden"
-              disabled={uploading}
-              onChange={handleScanUpload}
-            />
-          </label>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold">غرفه‌های همکاری بین نقش‌ها</h2>
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            setPodError(null);
+            setNewPodSheetOpen(true);
+          }}
+          className="min-h-[40px] px-4 rounded-full bg-[var(--bg-surface-muted)] hover:bg-[var(--brand-primary-soft)] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          <span>غرفه جدید</span>
+        </button>
+      </div>
 
-        {errorMsg && (
-          <div
-            role="alert"
-            aria-live="polite"
-            className="p-3 rounded-2xl bg-[var(--bg-canvas)] text-xs text-[var(--status-danger)] flex items-center gap-2"
-          >
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>{errorMsg}</span>
-          </div>
-        )}
-
-        {activeOcr && ocrDraft ? (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch pt-1">
-            {/* Compact Preview */}
-            <div className="lg:col-span-4 rounded-2xl bg-[var(--bg-canvas)] overflow-hidden flex items-center justify-center min-h-[160px] border border-[var(--border-hairline)]">
-              {activeOcr.imageDataUrl ? (
-                <img
-                  src={activeOcr.imageDataUrl}
-                  alt={activeOcr.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full max-h-[220px] object-cover"
-                />
-              ) : (
-                <div className="text-center p-4 space-y-1.5 text-[var(--text-secondary)]">
-                  <FileText className="w-8 h-8 mx-auto text-[var(--brand-primary)]" />
-                  <div className="text-xs font-medium">{activeOcr.title}</div>
-                </div>
-              )}
+      <MoreDetails
+        pageId="work_pods"
+        hint={
+          pendingOcr.length > 0
+            ? `${toPersianDigits(pendingOcr.length)} سند اسکن‌شده منتظر تطبیق`
+            : 'اسکن سند و تحویل به انبار'
+        }
+        trailing={
+          pods.length > 0 ? (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {pods.map((pod) => (
+                <button
+                  key={pod.id}
+                  type="button"
+                  onClick={() => setSelectedPodId(pod.id)}
+                  className={`min-h-[38px] px-4 rounded-full text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    activePod?.id === pod.id
+                      ? 'bg-[var(--brand-primary)] text-white font-semibold'
+                      : 'bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {pod.nameFa} · {toPersianDigits(pod.items.length)}
+                </button>
+              ))}
             </div>
+          ) : null
+        }
+      >
+        {/* Zero-Friction Unified Scan -> Match -> Handoff Card */}
+        <GlassCard as="section" className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold">اسکن ← تطبیق ← تحویل ← ثبت</h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                تصویر سند را بررسی کنید و با یک لمس به‌صورت پیش‌نویس تحویل انبار دهید
+              </p>
+            </div>
+            <label className="min-h-[44px] px-5 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap">
+              <Camera className="w-4 h-4 shrink-0" />
+              <span>{uploading ? 'در حال خواندن تصویر…' : 'اسکن فاکتور یا رسید'}</span>
+              <input
+                type="file"
+                aria-label="بارگذاری یا عکسبرداری فاکتور"
+                accept="image/*,.heic,.heif"
+                capture="environment"
+                className="hidden"
+                disabled={uploading}
+                onChange={handleScanUpload}
+              />
+            </label>
+          </div>
 
-            {/* Unified Extracted Summary + Single Disambiguation Question */}
-            <div className="lg:col-span-8 flex flex-col justify-between gap-3">
-              <div className="space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-sm font-bold text-[var(--text-primary)]">{activeOcr.title}</div>
-                  <div className="text-xs text-[var(--text-secondary)] tabular-nums">
-                    اطمینان کل:{' '}
-                    <span
-                      className={
-                        ocrDraft.requiresManualLock
-                          ? 'text-[var(--status-warning)] font-semibold'
-                          : 'text-[var(--status-success)] font-semibold'
-                      }
-                    >
-                      {toPersianDigits(Math.round((ocrDraft.trace.confidence ?? 0.9) * 100))}٪
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs tabular-nums">
-                  <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)]">
-                    <div className="text-[var(--text-secondary)]">طرف‌حساب</div>
-                    <div className="font-semibold mt-0.5 truncate">{ocrDraft.vendorOrPartyName.value}</div>
-                  </div>
-                  <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)]">
-                    <div className="text-[var(--text-secondary)]">تاریخ</div>
-                    <div className="font-semibold mt-0.5">{jalaliDateLabel(activeOcr.issueDateIso)}</div>
-                  </div>
-                  <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)]">
-                    <div className="text-[var(--text-secondary)]">جمع استخراج‌شده</div>
-                    <div className="font-semibold mt-0.5 text-[var(--brand-primary)]">
-                      {formatToman(ocrDraft.totalAmountRial.value)}
-                    </div>
-                  </div>
-                </div>
-
-                {disambiguationQuestion && (
-                  <div className="p-3 rounded-2xl bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-xs flex items-start gap-2">
-                    <Lock className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div className="space-y-1">
-                      <div className="font-semibold">یک پرسش کوتاه پیش از ارسال:</div>
-                      <p className="leading-relaxed">{disambiguationQuestion}</p>
-                    </div>
+          {activeOcr && ocrDraft ? (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch pt-1">
+              {/* Compact Preview */}
+              <div className="lg:col-span-4 rounded-2xl bg-[var(--bg-canvas)] overflow-hidden flex items-center justify-center min-h-[160px] border border-[var(--border-hairline)]">
+                {activeOcr.imageDataUrl ? (
+                  <img
+                    src={activeOcr.imageDataUrl}
+                    alt={activeOcr.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full max-h-[220px] object-cover"
+                  />
+                ) : (
+                  <div className="text-center p-4 space-y-1.5 text-[var(--text-secondary)]">
+                    <FileText className="w-8 h-8 mx-auto text-[var(--brand-primary)]" />
+                    <div className="text-xs font-medium">{activeOcr.title}</div>
                   </div>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                {ocrDraft.requiresManualLock && (
+              {/* Unified Extracted Summary + Single Disambiguation Question */}
+              <div className="lg:col-span-8 flex flex-col justify-between gap-3">
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-sm font-bold text-[var(--text-primary)]">{activeOcr.title}</div>
+                    <div className="text-xs text-[var(--text-secondary)] tabular-nums">
+                      اطمینان کل:{' '}
+                      <span
+                        className={
+                          ocrDraft.requiresManualLock
+                            ? 'text-[var(--status-warning)] font-semibold'
+                            : 'text-[var(--status-success)] font-semibold'
+                        }
+                      >
+                        {toPersianDigits(Math.round((ocrDraft.trace.confidence ?? 0.9) * 100))}٪
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs tabular-nums">
+                    <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)]">
+                      <div className="text-[var(--text-secondary)]">طرف‌حساب</div>
+                      <div className="font-semibold mt-0.5 truncate">{ocrDraft.vendorOrPartyName.value}</div>
+                    </div>
+                    <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)]">
+                      <div className="text-[var(--text-secondary)]">تاریخ</div>
+                      <div className="font-semibold mt-0.5">{jalaliDateLabel(activeOcr.issueDateIso)}</div>
+                    </div>
+                    <div className="p-2.5 rounded-2xl bg-[var(--bg-canvas)]">
+                      <div className="text-[var(--text-secondary)]">جمع استخراج‌شده</div>
+                      <div className="font-semibold mt-0.5 text-[var(--brand-primary)]">
+                        {formatToman(ocrDraft.totalAmountRial.value)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {disambiguationQuestion && (
+                    <div className="p-3 rounded-2xl bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-xs flex items-start gap-2">
+                      <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <div className="font-semibold">یک پرسش کوتاه پیش از ارسال:</div>
+                        <p className="leading-relaxed">{disambiguationQuestion}</p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {ocrDraft.requiresManualLock && (
+                    <button
+                      type="button"
+                      disabled={busyId === 'verify_ocr'}
+                      onClick={async () => {
+                        setBusyId('verify_ocr');
+                        setErrorMsg(null);
+                        try {
+                          await onVerifyOcrFields(activeOcr.id, ['partyName', 'issueDateIso', 'totalAmountRial']);
+                        } catch (err) {
+                          setErrorMsg(err instanceof Error ? err.message : 'تأیید مقدار استخراج‌شده ناموفق بود.');
+                        } finally {
+                          setBusyId(null);
+                        }
+                      }}
+                      className="min-h-[44px] px-4 rounded-full bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-xs font-semibold cursor-pointer"
+                    >
+                      نام، تاریخ و جمع را دیدم و تأیید می‌کنم
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    disabled={busyId === 'verify_ocr'}
+                    disabled={busyId === 'handoff_ocr' || !activePod || Boolean(ocrDraft.requiresManualLock)}
                     onClick={async () => {
-                      setBusyId('verify_ocr');
+                      if (!activePod) return;
+                      setBusyId('handoff_ocr');
                       setErrorMsg(null);
                       try {
-                        await onVerifyOcrFields(activeOcr.id, ['partyName', 'issueDateIso', 'totalAmountRial']);
+                        await onHandoffOcrToPod(activeOcr.id, activePod.id, warehouseUser?.id);
                       } catch (err) {
-                        setErrorMsg(err instanceof Error ? err.message : 'تأیید مقدار استخراج‌شده ناموفق بود.');
+                        setErrorMsg(err instanceof Error ? err.message : 'ارسال به انبار ناموفق بود.');
                       } finally {
                         setBusyId(null);
                       }
                     }}
-                    className="min-h-[44px] px-4 rounded-full bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-xs font-semibold cursor-pointer"
+                    className="flex-1 sm:flex-none min-h-[44px] px-5 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer transition-colors"
                   >
-                    نام، تاریخ و جمع را دیدم و تأیید می‌کنم
+                    <Send className="w-4 h-4 shrink-0" />
+                    <span>ارسال به انبار (Work Pod)</span>
                   </button>
-                )}
 
-                <button
-                  type="button"
-                  disabled={busyId === 'handoff_ocr' || !activePod || Boolean(ocrDraft.requiresManualLock)}
-                  onClick={async () => {
-                    if (!activePod) return;
-                    setBusyId('handoff_ocr');
-                    setErrorMsg(null);
-                    try {
-                      await onHandoffOcrToPod(activeOcr.id, activePod.id, warehouseUser?.id);
-                    } catch (err) {
-                      setErrorMsg(err instanceof Error ? err.message : 'ارسال به انبار ناموفق بود.');
-                    } finally {
-                      setBusyId(null);
-                    }
-                  }}
-                  className="flex-1 sm:flex-none min-h-[44px] px-5 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer transition-colors"
-                >
-                  <Send className="w-4 h-4 shrink-0" />
-                  <span>ارسال به انبار (Work Pod)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onOpenDetailedOcr}
-                  className="min-h-[44px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-xs font-medium cursor-pointer"
-                >
-                  بازبینی کامل
-                </button>
+                  <button
+                    type="button"
+                    onClick={onOpenDetailedOcr}
+                    className="min-h-[44px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-xs font-medium cursor-pointer"
+                  >
+                    بازبینی کامل
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        ) : (
-          <div className="py-5 text-center text-xs text-[var(--text-secondary)]">
-            همه اسناد اسکن‌شده بررسی شده‌اند. با زدن «اسکن فاکتور یا رسید» یک سند جدید وارد جریان کار کنید.
-          </div>
-        )}
-      </GlassCard>
+          ) : (
+            <div className="py-5 text-center text-xs text-[var(--text-secondary)]">
+              همه اسناد اسکن‌شده بررسی شده‌اند. با زدن «اسکن فاکتور یا رسید» یک سند جدید وارد جریان کار کنید.
+            </div>
+          )}
+        </GlassCard>
+        <p className="page-note">
+          مسیر قفل‌شده: پیش‌نویس ← بررسی ← تأیید ← ثبت نهایی ({ROLE_FA_LABEL[activeRoleId]})
+        </p>
+      </MoreDetails>
 
-      {/* Work Pod Switcher + Handoff Pipeline */}
-      <GlassCard as="section" className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold">غرفه‌های همکاری بین نقش‌ها</h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              مسیر قفل‌شده: پیش‌نویس ← بررسی ← تأیید ← ثبت نهایی ({ROLE_FA_LABEL[activeRoleId]})
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setPodError(null);
-              setNewPodSheetOpen(true);
-            }}
-            className="min-h-[40px] px-4 rounded-full bg-[var(--bg-surface-muted)] hover:bg-[var(--brand-primary-soft)] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>غرفه جدید</span>
-          </button>
+      {errorMsg && (
+        <div
+          role="alert"
+          aria-live="polite"
+          className="p-3 rounded-2xl bg-[var(--bg-canvas)] text-xs text-[var(--status-danger)] flex items-center gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
         </div>
+      )}
+      {!newPodSheetOpen && podErrorNote}
 
-        {!newPodSheetOpen && podErrorNote}
-
-        {pods.length > 0 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-            {pods.map((pod) => (
-              <button
-                key={pod.id}
-                type="button"
-                onClick={() => setSelectedPodId(pod.id)}
-                className={`min-h-[38px] px-4 rounded-full text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  activePod?.id === pod.id
-                    ? 'bg-[var(--brand-primary)] text-white font-semibold'
-                    : 'bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {pod.nameFa} · {toPersianDigits(pod.items.length)}
-              </button>
-            ))}
-          </div>
-        )}
-
+      {/* Handoff Pipeline of the chosen room */}
+      <GlassCard as="section" className="space-y-4">
         {!activePod ? (
           <div className="py-6 text-center text-xs text-[var(--text-secondary)]">
             هنوز غرفه همکاری ساخته نشده است.

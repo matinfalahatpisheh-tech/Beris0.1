@@ -143,6 +143,7 @@ function makeFixture(overrides: Partial<WorkCenterInboxResponse> = {}): WorkCent
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
 });
 
 describe('Phase 2C: WorkCenterView UI', () => {
@@ -173,6 +174,19 @@ describe('Phase 2C: WorkCenterView UI', () => {
       const approveBtn = screen.getByRole('button', { name: /تأیید نهایی/ }) as HTMLButtonElement;
       expect(approveBtn.disabled).toBe(true);
     });
+  });
+
+  it('keeps the team workload behind the disclosure and its late work counted beside it', async () => {
+    render(<WorkCenterView fetchInbox={vi.fn().mockResolvedValue(makeFixture({ withinShift: false }))} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('۱ عقب‌افتاده · خارج از ساعت شیفت')).toBeTruthy();
+    });
+    expect(screen.queryByText('بار کاری فعال تیم')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات بیشتر' }));
+    expect(screen.getByText('بار کاری فعال تیم')).toBeTruthy();
+    expect(screen.getByText(/08:00 – 20:00/)).toBeTruthy();
   });
 
   it('switches tabs/views and renders honest empty & error states', async () => {

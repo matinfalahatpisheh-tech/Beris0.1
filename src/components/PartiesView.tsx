@@ -36,6 +36,7 @@ import type {
 } from '../engine/types.ts';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 import { ConfirmAction } from './os/ConfirmAction.tsx';
+import { MoreDetails } from './os/MoreDetails.tsx';
 
 interface PartiesViewProps {
   parties: Party[];
@@ -232,14 +233,20 @@ export function PartiesView({
       ? Math.max(0, activeParty.creditLimitRial - Math.max(0, activeSummary.netReceivableRial))
       : 0;
 
+  // Said beside the closed dossier details, so a warning inside is never out of sight.
+  const dossierWarnings: string[] = [];
+  if (activeSummary && activeSummary.bouncedChecksCount > 0) {
+    dossierWarnings.push(`${toPersianDigits(activeSummary.bouncedChecksCount)} چک برگشتی`);
+  }
+  if (activeSummary && activeSummary.maxOverdueDays > 0) {
+    dossierWarnings.push(`${toPersianDigits(activeSummary.maxOverdueDays)} روز تأخیر سررسید`);
+  }
+
   return (
     <div className="space-y-5 pb-8">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">پرونده کامل مشتریان و تأمین‌کنندگان</h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            تراز دقیق حساب، مصرف کالاها، سوابق تماس و پیگیری، شرایط تسویه تأمین‌کنندگان و ارسال یادآوری
-          </p>
         </div>
         <button
           type="button"
@@ -251,81 +258,95 @@ export function PartiesView({
         </button>
       </div>
 
-      {/* Smart Duplicate Party Alert */}
-      {duplicates.length > 0 && (
-        <div className="soft-card p-4 space-y-2 border border-[var(--status-warning)]/35">
-          <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[var(--brand-gold)]">
-            <GitMerge className="w-4 h-4" />
-            <span>هشدار هوشمند پرونده‌های تکراری احتمالی ({toPersianDigits(duplicates.length)} مورد)</span>
-          </div>
-          <div className="space-y-2">
-            {duplicates.slice(0, 3).map((d) => (
-              <div
-                key={`${d.primaryPartyId}_${d.duplicatePartyId}`}
-                className="p-2.5 rounded-xl bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-2 text-xs"
-              >
-                <span>
-                  <strong>{d.primaryPartyName}</strong> و <strong>{d.duplicatePartyName}</strong> ({d.reason})
-                </span>
-                {onMergeDuplicate && (
-                  <ConfirmAction
-                    disabled={mergeBusy}
-                    question={`پروندهٔ «${d.duplicatePartyName}» در «${d.primaryPartyName}» ادغام و حذف می‌شود و برگشت ندارد. ادغام شود؟`}
-                    confirmLabel="بله، ادغام شود"
-                    onConfirm={async () => {
-                      setMergeBusy(true);
-                      try {
-                        await onMergeDuplicate(d.primaryPartyId, d.duplicatePartyId);
-                      } finally {
-                        setMergeBusy(false);
-                      }
-                    }}
-                    className="px-3 py-1 rounded-full bg-[var(--brand-primary)] text-white font-medium cursor-pointer"
-                  >
-                    ادغام در یک پرونده
-                  </ConfirmAction>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Customers / Suppliers / All switch + Group Filter; duplicates and the page note wait inside */}
+      <MoreDetails
+        pageId="parties"
+        hasContent={duplicates.length > 0}
+        hint={
+          <span className="font-semibold text-[var(--status-warning)]">
+            {toPersianDigits(duplicates.length)} پروندهٔ تکراری احتمالی
+          </span>
+        }
+        trailing={
+          <>
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">
+              {[
+                { id: 'customer' as const, label: 'مشتری‌ها' },
+                { id: 'supplier' as const, label: 'تأمین‌کنندگان' },
+                { id: 'all' as const, label: 'همه طرف‌حساب‌ها' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                    tab === t.id ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
 
-      {/* Customers / Suppliers / All switch + Group Filter */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">
-          {[
-            { id: 'customer' as const, label: 'مشتری‌ها' },
-            { id: 'supplier' as const, label: 'تأمین‌کنندگان' },
-            { id: 'all' as const, label: 'همه طرف‌حساب‌ها' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                tab === t.id ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
-              }`}
+            <select
+              value={groupFilter}
+              onChange={(e) => setGroupFilter(e.target.value)}
+              aria-label="فیلتر گروه طرف‌حساب"
+              className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs"
             >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        <select
-          value={groupFilter}
-          onChange={(e) => setGroupFilter(e.target.value)}
-          aria-label="فیلتر گروه طرف‌حساب"
-          className="px-3 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs"
-        >
-          <option value="all">همه گروه‌ها</option>
-          {Object.entries(GROUP_LABELS).map(([k, lbl]) => (
-            <option key={k} value={k}>
-              {lbl}
-            </option>
-          ))}
-        </select>
-      </div>
+              <option value="all">همه گروه‌ها</option>
+              {Object.entries(GROUP_LABELS).map(([k, lbl]) => (
+                <option key={k} value={k}>
+                  {lbl}
+                </option>
+              ))}
+            </select>
+          </>
+        }
+      >
+        {/* Smart Duplicate Party Alert */}
+        {duplicates.length > 0 && (
+          <div className="soft-card p-4 space-y-2 border border-[var(--status-warning)]/35">
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[var(--brand-gold)]">
+              <GitMerge className="w-4 h-4" />
+              <span>هشدار هوشمند پرونده‌های تکراری احتمالی ({toPersianDigits(duplicates.length)} مورد)</span>
+            </div>
+            <div className="space-y-2">
+              {duplicates.slice(0, 3).map((d) => (
+                <div
+                  key={`${d.primaryPartyId}_${d.duplicatePartyId}`}
+                  className="p-2.5 rounded-xl bg-[var(--bg-canvas)] flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <span>
+                    <strong>{d.primaryPartyName}</strong> و <strong>{d.duplicatePartyName}</strong> ({d.reason})
+                  </span>
+                  {onMergeDuplicate && (
+                    <ConfirmAction
+                      disabled={mergeBusy}
+                      question={`پروندهٔ «${d.duplicatePartyName}» در «${d.primaryPartyName}» ادغام و حذف می‌شود و برگشت ندارد. ادغام شود؟`}
+                      confirmLabel="بله، ادغام شود"
+                      onConfirm={async () => {
+                        setMergeBusy(true);
+                        try {
+                          await onMergeDuplicate(d.primaryPartyId, d.duplicatePartyId);
+                        } finally {
+                          setMergeBusy(false);
+                        }
+                      }}
+                      className="px-3 py-1 rounded-full bg-[var(--brand-primary)] text-white font-medium cursor-pointer"
+                    >
+                      ادغام در یک پرونده
+                    </ConfirmAction>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        <p className="page-note">
+          تراز دقیق حساب، مصرف کالاها، سوابق تماس و پیگیری، شرایط تسویه تأمین‌کنندگان و ارسال یادآوری
+        </p>
+      </MoreDetails>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Parties List */}
@@ -454,6 +475,13 @@ export function PartiesView({
                       {formatToman(Math.abs(activeSummary.netReceivableRial))}
                     </span>
                   </div>
+                  <div className="text-[12px] text-[var(--text-secondary)]">
+                    {activeSummary.netReceivableRial > 0
+                      ? 'بدهکار به شما'
+                      : activeSummary.netReceivableRial < 0
+                        ? 'طلبکار از شما'
+                        : 'تسویه'}
+                  </div>
                   <div className="text-xs text-[var(--text-secondary)] flex items-center gap-1 justify-end">
                     <ShieldAlert className="w-3.5 h-3.5" />
                     <span>
@@ -483,251 +511,263 @@ export function PartiesView({
                 </div>
               </div>
 
-              {/* Commercial Terms Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-2xl bg-[var(--bg-canvas)] text-xs tabular-nums">
-                <div>
-                  <div className="text-[var(--text-secondary)]">سقف و مانده اعتبار</div>
-                  <div className="font-semibold mt-0.5">{formatToman(activeParty.creditLimitRial)}</div>
-                  <div className="text-[12px] text-[var(--status-success)]">
-                    باقی‌مانده: {formatToman(remainingCreditRial)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[var(--text-secondary)]">تعرفه و تسویه</div>
-                  <div className="font-semibold mt-0.5">
-                    {TIER_LABELS[activeParty.pricingTier || 'standard']} ·{' '}
-                    {toPersianDigits(activeParty.paymentTermsDays ?? 30)} روز
-                  </div>
-                  {(activeParty.contractDiscountBps ?? 0) > 0 && (
-                    <div className="text-[12px] text-[var(--brand-primary)]">
-                      تخفیف قراردادی: {toPersianDigits(Math.round((activeParty.contractDiscountBps ?? 0) / 100))}٪
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <div className="text-[var(--text-secondary)]">مسئول فروش / بازاریاب</div>
-                  <div className="font-semibold mt-0.5">{activeParty.assignedSalespersonName || 'تعیین نشده'}</div>
-                  {activeParty.nationalOrEconomicId && (
-                    <div className="text-[12px] text-[var(--text-secondary)]">
-                      شناسه: {toPersianDigits(activeParty.nationalOrEconomicId)}
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <div className="text-[var(--text-secondary)]">آخرین تماس / پیگیری بعدی</div>
-                  <div className="font-semibold mt-0.5">
-                    {activeParty.lastContactIso ? jalaliDateLabel(activeParty.lastContactIso) : 'ثبت نشده'}
-                  </div>
-                  {activeParty.nextFollowUpIso && (
-                    <div className="text-[12px] text-[var(--brand-gold)]">
-                      پیگیری: {jalaliDateLabel(activeParty.nextFollowUpIso)}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Customer Behavioral Analytics + Top Consumed Products */}
-              {customerMetrics && (
-                <div className="space-y-3 p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs tabular-nums">
-                  <div className="font-bold">شاخص‌های رفتاری و الگوی خرید مشتری</div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <div>
-                      <div className="text-[var(--text-secondary)]">خالص خرید (LTV)</div>
-                      <div className="font-bold mt-0.5">
-                        {formatToman(activeLtv?.totalNetSalesRial ?? customerMetrics.totalNetSalesRial)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[var(--text-secondary)]">تعداد و میانگین سفارش</div>
-                      <div className="font-bold mt-0.5">
-                        {toPersianDigits(customerMetrics.orderCount)} سفارش ·{' '}
-                        {formatToman(customerMetrics.averageOrderValueRial)}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[var(--text-secondary)]">فاصله میانگین خرید</div>
-                      <div className="font-bold mt-0.5">
-                        {customerMetrics.averageIntervalDays !== null
-                          ? `هر ${toPersianDigits(customerMetrics.averageIntervalDays)} روز`
-                          : 'تک‌خرید'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[var(--text-secondary)]">آخرین خرید / مرجوعی</div>
-                      <div className="font-bold mt-0.5">
-                        {customerMetrics.lastPurchaseDateIso
-                          ? jalaliDateLabel(customerMetrics.lastPurchaseDateIso)
-                          : '—'}{' '}
-                        · {toPersianDigits(customerMetrics.returnsCount)} مرجوعی
-                      </div>
+              {/* Terms, behaviour, supply record, advice and aging: one click away */}
+              <MoreDetails
+                pageId="party-dossier"
+                hint={
+                  dossierWarnings.length > 0 ? (
+                    <span className="font-semibold text-[var(--status-danger)]">{dossierWarnings.join(' · ')}</span>
+                  ) : (
+                    'اعتبار، الگوی خرید و راهنمای دستیار'
+                  )
+                }
+              >
+                {/* Commercial Terms Strip */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 p-3 rounded-2xl bg-[var(--bg-canvas)] text-xs tabular-nums">
+                  <div>
+                    <div className="text-[var(--text-secondary)]">سقف و مانده اعتبار</div>
+                    <div className="font-semibold mt-0.5">{formatToman(activeParty.creditLimitRial)}</div>
+                    <div className="text-[12px] text-[var(--status-success)]">
+                      باقی‌مانده: {formatToman(remainingCreditRial)}
                     </div>
                   </div>
-
-                  {customerMetrics.topProducts.length > 0 && (
-                    <div className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
-                      <div className="text-[var(--text-secondary)] font-semibold">کالاهای پرمصرف این مشتری:</div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                        {customerMetrics.topProducts.map((tp, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            disabled={!tp.productId || !onOpenProductDetail}
-                            onClick={() => tp.productId && onOpenProductDetail?.(tp.productId)}
-                            className="p-2 rounded-xl bg-[var(--bg-surface)] flex items-center justify-between gap-2 text-start hover:border-[var(--brand-primary)] border border-transparent cursor-pointer disabled:cursor-default"
-                          >
-                            <span className="truncate font-medium">{tp.description}</span>
-                            <span className="text-[var(--brand-primary)] font-semibold shrink-0">
-                              {toPersianDigits(tp.totalQty)} {tp.unit}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
+                  <div>
+                    <div className="text-[var(--text-secondary)]">تعرفه و تسویه</div>
+                    <div className="font-semibold mt-0.5">
+                      {TIER_LABELS[activeParty.pricingTier || 'standard']} ·{' '}
+                      {toPersianDigits(activeParty.paymentTermsDays ?? 30)} روز
                     </div>
-                  )}
-                </div>
-              )}
-
-              {/* Supplier Dossier: Categories, Catalog Links, Price Deltas, Reliability */}
-              {supplierMetrics && (
-                <div className="space-y-3 p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs tabular-nums">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-bold">پرونده تأمین‌کننده و عملکرد تأمین</span>
-                    {(activeParty.suppliedCategories?.length || activeParty.suppliedBrands?.length) && (
-                      <span className="text-[var(--text-secondary)]">
-                        {activeParty.suppliedCategories?.join('، ')}
-                        {activeParty.suppliedBrands?.length ? ` · برندها: ${activeParty.suppliedBrands.join('، ')}` : ''}
-                      </span>
+                    {(activeParty.contractDiscountBps ?? 0) > 0 && (
+                      <div className="text-[12px] text-[var(--brand-primary)]">
+                        تخفیف قراردادی: {toPersianDigits(Math.round((activeParty.contractDiscountBps ?? 0) / 100))}٪
+                      </div>
                     )}
                   </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <div>
-                      <div className="text-[var(--text-secondary)]">جمع خرید خالص</div>
-                      <div className="font-bold mt-0.5">{formatToman(supplierMetrics.totalNetPurchasesRial)}</div>
-                    </div>
-                    <div>
-                      <div className="text-[var(--text-secondary)]">سفارش خرید / مرجوعی</div>
-                      <div className="font-bold mt-0.5">
-                        {toPersianDigits(supplierMetrics.purchaseCount)} فاکتور · {toPersianDigits(supplierMetrics.returnsCount)} مرجوعی
+                  <div>
+                    <div className="text-[var(--text-secondary)]">مسئول فروش / بازاریاب</div>
+                    <div className="font-semibold mt-0.5">{activeParty.assignedSalespersonName || 'تعیین نشده'}</div>
+                    {activeParty.nationalOrEconomicId && (
+                      <div className="text-[12px] text-[var(--text-secondary)]">
+                        شناسه: {toPersianDigits(activeParty.nationalOrEconomicId)}
                       </div>
-                    </div>
-                    <div>
-                      <div className="text-[var(--text-secondary)]">نرخ تحقق / میانگین تحویل</div>
-                      <div className="font-bold mt-0.5 text-[var(--status-success)]">
-                        {toPersianDigits(supplierMetrics.fulfillmentScorePct)}٪ ·{' '}
-                        {supplierMetrics.averageLeadTimeDays !== null
-                          ? `${toPersianDigits(supplierMetrics.averageLeadTimeDays)} روز`
-                          : '—'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[var(--text-secondary)]">آخرین خرید</div>
-                      <div className="font-bold mt-0.5">
-                        {supplierMetrics.lastPurchaseDateIso ? jalaliDateLabel(supplierMetrics.lastPurchaseDateIso) : 'ثبت نشده'}
-                      </div>
-                    </div>
+                    )}
                   </div>
-
-                  {supplierLinkedCatalog.length > 0 && (
-                    <div className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
-                      <div className="font-semibold text-[var(--text-secondary)]">
-                        کالاهای قابل تأمین و آخرین قیمت استعلام ({toPersianDigits(supplierLinkedCatalog.length)}):
-                      </div>
-                      <div className="divide-y divide-[var(--border-hairline)]">
-                        {supplierLinkedCatalog.map((link) => {
-                          const prod = products.find((p) => p.id === link.productId);
-                          return (
-                            <div key={link.id} className="py-1.5 flex items-center justify-between gap-2">
-                              <button
-                                type="button"
-                                onClick={() => onOpenProductDetail?.(link.productId)}
-                                className="inline-flex items-center gap-1.5 font-semibold text-[var(--brand-primary)] hover:underline text-start cursor-pointer"
-                              >
-                                <Package className="w-3.5 h-3.5 shrink-0" />
-                                <span>{prod?.name ?? link.productId}</span>
-                              </button>
-                              <span className="text-[var(--text-secondary)] shrink-0">
-                                {formatToman(link.lastQuotedPriceRial)} · MOQ {toPersianDigits(link.minOrderQty)} ·{' '}
-                                {toPersianDigits(link.leadTimeDays)} روز
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
+                  <div>
+                    <div className="text-[var(--text-secondary)]">آخرین تماس / پیگیری بعدی</div>
+                    <div className="font-semibold mt-0.5">
+                      {activeParty.lastContactIso ? jalaliDateLabel(activeParty.lastContactIso) : 'ثبت نشده'}
                     </div>
-                  )}
+                    {activeParty.nextFollowUpIso && (
+                      <div className="text-[12px] text-[var(--brand-gold)]">
+                        پیگیری: {jalaliDateLabel(activeParty.nextFollowUpIso)}
+                      </div>
+                    )}
+                  </div>
+                </div>
 
-                  {supplierPriceDeltas.length > 0 && (
-                    <div className="pt-2 border-t border-[var(--border-hairline)] space-y-1">
-                      <div className="font-semibold text-[var(--text-secondary)]">تاریخچه تغییر قیمت اقلام:</div>
-                      {supplierPriceDeltas.slice(0, 4).map((d) => (
-                        <div key={d.productId} className="flex items-center justify-between">
-                          <span>{d.productName}</span>
-                          <span
-                            className={
-                              d.deltaPct > 0
-                                ? 'text-[var(--status-danger)] font-semibold'
-                                : d.deltaPct < 0
-                                  ? 'text-[var(--status-success)] font-semibold'
-                                  : ''
-                            }
-                          >
-                            {formatToman(d.latestUnitCostRial)} ({d.deltaPct > 0 ? `+${toPersianDigits(d.deltaPct)}%` : `${toPersianDigits(d.deltaPct)}%`})
-                          </span>
+                {/* Customer Behavioral Analytics + Top Consumed Products */}
+                {customerMetrics && (
+                  <div className="space-y-3 p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs tabular-nums">
+                    <div className="font-bold">شاخص‌های رفتاری و الگوی خرید مشتری</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div>
+                        <div className="text-[var(--text-secondary)]">خالص خرید (LTV)</div>
+                        <div className="font-bold mt-0.5">
+                          {formatToman(activeLtv?.totalNetSalesRial ?? customerMetrics.totalNetSalesRial)}
                         </div>
-                      ))}
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-secondary)]">تعداد و میانگین سفارش</div>
+                        <div className="font-bold mt-0.5">
+                          {toPersianDigits(customerMetrics.orderCount)} سفارش ·{' '}
+                          {formatToman(customerMetrics.averageOrderValueRial)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-secondary)]">فاصله میانگین خرید</div>
+                        <div className="font-bold mt-0.5">
+                          {customerMetrics.averageIntervalDays !== null
+                            ? `هر ${toPersianDigits(customerMetrics.averageIntervalDays)} روز`
+                            : 'تک‌خرید'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-secondary)]">آخرین خرید / مرجوعی</div>
+                        <div className="font-bold mt-0.5">
+                          {customerMetrics.lastPurchaseDateIso
+                            ? jalaliDateLabel(customerMetrics.lastPurchaseDateIso)
+                            : '—'}{' '}
+                          · {toPersianDigits(customerMetrics.returnsCount)} مرجوعی
+                        </div>
+                      </div>
                     </div>
-                  )}
+
+                    {customerMetrics.topProducts.length > 0 && (
+                      <div className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
+                        <div className="text-[var(--text-secondary)] font-semibold">کالاهای پرمصرف این مشتری:</div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {customerMetrics.topProducts.map((tp, idx) => (
+                            <button
+                              key={idx}
+                              type="button"
+                              disabled={!tp.productId || !onOpenProductDetail}
+                              onClick={() => tp.productId && onOpenProductDetail?.(tp.productId)}
+                              className="p-2 rounded-xl bg-[var(--bg-surface)] flex items-center justify-between gap-2 text-start hover:border-[var(--brand-primary)] border border-transparent cursor-pointer disabled:cursor-default"
+                            >
+                              <span className="truncate font-medium">{tp.description}</span>
+                              <span className="text-[var(--brand-primary)] font-semibold shrink-0">
+                                {toPersianDigits(tp.totalQty)} {tp.unit}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Supplier Dossier: Categories, Catalog Links, Price Deltas, Reliability */}
+                {supplierMetrics && (
+                  <div className="space-y-3 p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs tabular-nums">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold">پرونده تأمین‌کننده و عملکرد تأمین</span>
+                      {(activeParty.suppliedCategories?.length || activeParty.suppliedBrands?.length) && (
+                        <span className="text-[var(--text-secondary)]">
+                          {activeParty.suppliedCategories?.join('، ')}
+                          {activeParty.suppliedBrands?.length ? ` · برندها: ${activeParty.suppliedBrands.join('، ')}` : ''}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div>
+                        <div className="text-[var(--text-secondary)]">جمع خرید خالص</div>
+                        <div className="font-bold mt-0.5">{formatToman(supplierMetrics.totalNetPurchasesRial)}</div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-secondary)]">سفارش خرید / مرجوعی</div>
+                        <div className="font-bold mt-0.5">
+                          {toPersianDigits(supplierMetrics.purchaseCount)} فاکتور · {toPersianDigits(supplierMetrics.returnsCount)} مرجوعی
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-secondary)]">نرخ تحقق / میانگین تحویل</div>
+                        <div className="font-bold mt-0.5 text-[var(--status-success)]">
+                          {toPersianDigits(supplierMetrics.fulfillmentScorePct)}٪ ·{' '}
+                          {supplierMetrics.averageLeadTimeDays !== null
+                            ? `${toPersianDigits(supplierMetrics.averageLeadTimeDays)} روز`
+                            : '—'}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-secondary)]">آخرین خرید</div>
+                        <div className="font-bold mt-0.5">
+                          {supplierMetrics.lastPurchaseDateIso ? jalaliDateLabel(supplierMetrics.lastPurchaseDateIso) : 'ثبت نشده'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {supplierLinkedCatalog.length > 0 && (
+                      <div className="pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
+                        <div className="font-semibold text-[var(--text-secondary)]">
+                          کالاهای قابل تأمین و آخرین قیمت استعلام ({toPersianDigits(supplierLinkedCatalog.length)}):
+                        </div>
+                        <div className="divide-y divide-[var(--border-hairline)]">
+                          {supplierLinkedCatalog.map((link) => {
+                            const prod = products.find((p) => p.id === link.productId);
+                            return (
+                              <div key={link.id} className="py-1.5 flex items-center justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenProductDetail?.(link.productId)}
+                                  className="inline-flex items-center gap-1.5 font-semibold text-[var(--brand-primary)] hover:underline text-start cursor-pointer"
+                                >
+                                  <Package className="w-3.5 h-3.5 shrink-0" />
+                                  <span>{prod?.name ?? link.productId}</span>
+                                </button>
+                                <span className="text-[var(--text-secondary)] shrink-0">
+                                  {formatToman(link.lastQuotedPriceRial)} · MOQ {toPersianDigits(link.minOrderQty)} ·{' '}
+                                  {toPersianDigits(link.leadTimeDays)} روز
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {supplierPriceDeltas.length > 0 && (
+                      <div className="pt-2 border-t border-[var(--border-hairline)] space-y-1">
+                        <div className="font-semibold text-[var(--text-secondary)]">تاریخچه تغییر قیمت اقلام:</div>
+                        {supplierPriceDeltas.slice(0, 4).map((d) => (
+                          <div key={d.productId} className="flex items-center justify-between">
+                            <span>{d.productName}</span>
+                            <span
+                              className={
+                                d.deltaPct > 0
+                                  ? 'text-[var(--status-danger)] font-semibold'
+                                  : d.deltaPct < 0
+                                    ? 'text-[var(--status-success)] font-semibold'
+                                    : ''
+                              }
+                            >
+                              {formatToman(d.latestUnitCostRial)} ({d.deltaPct > 0 ? `+${toPersianDigits(d.deltaPct)}%` : `${toPersianDigits(d.deltaPct)}%`})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* AI Follow-up Guidance */}
+                <div className="p-3 rounded-xl bg-[var(--brand-gold-soft)]/50 border border-[var(--border-hairline)] flex items-start gap-2 text-xs">
+                  <Sparkles className="w-4 h-4 text-[var(--brand-gold)] shrink-0 mt-0.5" />
+                  <span>
+                    <strong>راهنمای دستیار:</strong>{' '}
+                    {activeSummary.bouncedChecksCount > 0
+                      ? `به دلیل ${toPersianDigits(activeSummary.bouncedChecksCount)} چک برگشتی، فروش نسیه جدید بدون تسویه قبلی توصیه نمی‌شود؛ یادآوری «قاطع» ارسال کنید.`
+                      : activeSummary.maxOverdueDays > 7
+                        ? `فاکتور معوق با ${toPersianDigits(activeSummary.maxOverdueDays)} روز تأخیر وجود دارد؛ ارسال پیام یادآوری «رسمی» توصیه می‌شود.`
+                        : activeSummary.netReceivableRial > 0
+                          ? 'وضعیت خوش‌حسابی مناسب است؛ برای تسویه حساب می‌توانید دریافت وجه را ثبت کنید.'
+                          : activeSummary.netReceivableRial < 0
+                            ? 'مانده بستانکاری به این تأمین‌کننده ثبت شده است؛ در سررسید، پرداخت وجه را ثبت کنید.'
+                            : 'حساب این طرف‌حساب در حال حاضر تسویه است.'}
+                  </span>
                 </div>
-              )}
 
-              {/* AI Follow-up Guidance */}
-              <div className="p-3 rounded-xl bg-[var(--brand-gold-soft)]/50 border border-[var(--border-hairline)] flex items-start gap-2 text-xs">
-                <Sparkles className="w-4 h-4 text-[var(--brand-gold)] shrink-0 mt-0.5" />
-                <span>
-                  <strong>راهنمای دستیار:</strong>{' '}
-                  {activeSummary.bouncedChecksCount > 0
-                    ? `به دلیل ${toPersianDigits(activeSummary.bouncedChecksCount)} چک برگشتی، فروش نسیه جدید بدون تسویه قبلی توصیه نمی‌شود؛ یادآوری «قاطع» ارسال کنید.`
-                    : activeSummary.maxOverdueDays > 7
-                      ? `فاکتور معوق با ${toPersianDigits(activeSummary.maxOverdueDays)} روز تأخیر وجود دارد؛ ارسال پیام یادآوری «رسمی» توصیه می‌شود.`
-                      : activeSummary.netReceivableRial > 0
-                        ? 'وضعیت خوش‌حسابی مناسب است؛ برای تسویه حساب می‌توانید دریافت وجه را ثبت کنید.'
-                        : activeSummary.netReceivableRial < 0
-                          ? 'مانده بستانکاری به این تأمین‌کننده ثبت شده است؛ در سررسید، پرداخت وجه را ثبت کنید.'
-                          : 'حساب این طرف‌حساب در حال حاضر تسویه است.'}
-                </span>
-              </div>
-
-              {/* Aging Bars (30/60/90) */}
-              {activeSummary.netReceivableRial > 0 && (
-                <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] space-y-2">
-                  <div className="text-xs font-semibold text-[var(--text-secondary)]">مرور سررسید بدهی (Aging)</div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
-                    <div>
-                      <div className="text-[var(--text-secondary)]">جاری (سررسید نشده)</div>
-                      <div className="font-semibold mt-0.5">{formatToman(activeSummary.aging.currentRial)}</div>
-                    </div>
-                    <div>
-                      <div className="text-[var(--text-secondary)]">۱ تا ۳۰ روز</div>
-                      <div className="font-semibold mt-0.5 text-[var(--status-warning)]">
-                        {formatToman(activeSummary.aging.days1To30Rial)}
+                {/* Aging Bars (30/60/90) */}
+                {activeSummary.netReceivableRial > 0 && (
+                  <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] space-y-2">
+                    <div className="text-xs font-semibold text-[var(--text-secondary)]">مرور سررسید بدهی (Aging)</div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
+                      <div>
+                        <div className="text-[var(--text-secondary)]">جاری (سررسید نشده)</div>
+                        <div className="font-semibold mt-0.5">{formatToman(activeSummary.aging.currentRial)}</div>
                       </div>
-                    </div>
-                    <div>
-                      <div className="text-[var(--text-secondary)]">۳۱ تا ۶۰ روز</div>
-                      <div className="font-semibold mt-0.5 text-[var(--status-danger)]">
-                        {formatToman(activeSummary.aging.days31To60Rial)}
+                      <div>
+                        <div className="text-[var(--text-secondary)]">۱ تا ۳۰ روز</div>
+                        <div className="font-semibold mt-0.5 text-[var(--status-warning)]">
+                          {formatToman(activeSummary.aging.days1To30Rial)}
+                        </div>
                       </div>
-                    </div>
-                    <div>
-                      <div className="text-[var(--text-secondary)]">۶۱ تا ۹۰+ روز</div>
-                      <div className="font-semibold mt-0.5 text-[var(--status-danger)]">
-                        {formatToman(activeSummary.aging.days61To90Rial + activeSummary.aging.over90DaysRial)}
+                      <div>
+                        <div className="text-[var(--text-secondary)]">۳۱ تا ۶۰ روز</div>
+                        <div className="font-semibold mt-0.5 text-[var(--status-danger)]">
+                          {formatToman(activeSummary.aging.days31To60Rial)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[var(--text-secondary)]">۶۱ تا ۹۰+ روز</div>
+                        <div className="font-semibold mt-0.5 text-[var(--status-danger)]">
+                          {formatToman(activeSummary.aging.days61To90Rial + activeSummary.aging.over90DaysRial)}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              )}
+                )}
+              </MoreDetails>
 
               {/* Profile Sub-tabs */}
               <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">

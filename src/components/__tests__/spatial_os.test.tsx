@@ -47,6 +47,8 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  // The open or closed choice of a page's details is remembered; each test starts closed.
+  window.localStorage.clear();
 });
 
 function createSpatialFixture(): WorkspaceSnapshot {
@@ -376,6 +378,9 @@ describe('Spatial Future OS UX Components', () => {
       />
     );
 
+    // The scan card waits behind the disclosure; the documents waiting in it are counted beside it.
+    expect(screen.getByText('۱ سند اسکن‌شده منتظر تطبیق')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات بیشتر' }));
     expect(screen.getByText('یک پرسش کوتاه پیش از ارسال:')).toBeTruthy();
     expect(screen.getByText(/آیا مقدار «مبلغ کل»/)).toBeTruthy();
 
@@ -628,6 +633,11 @@ describe('Spatial Future OS UX Components', () => {
 
     expect(screen.queryByText(/۲۴ ماژول فعال/)).toBeNull();
     expect(screen.getByText(/۱ افزونه فعال/)).toBeTruthy();
+
+    // The directory of every page is one click away.
+    expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات بیشتر' }));
+    expect(screen.getAllByRole('heading', { level: 3 }).length).toBe(4);
 
     fireEvent.click(screen.getByRole('button', { name: /افزونه لوازم پزشکی.*قرارداد بیمارستانی/ }));
     await waitFor(() => {
@@ -890,6 +900,7 @@ describe('Spatial Future OS UX Components', () => {
       />
     );
 
+    fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات بیشتر' }));
     fireEvent.click(screen.getByRole('button', { name: 'نام، تاریخ و جمع را دیدم و تأیید می‌کنم' }));
     // The words name exactly the fields that are confirmed.
     expect(onVerifyOcrFields).toHaveBeenCalledWith(expect.any(String), ['partyName', 'issueDateIso', 'totalAmountRial']);
@@ -959,6 +970,10 @@ describe('Spatial Future OS UX Components', () => {
     expect(screen.getByText('فیلد کم‌اطمینان قفل‌شده است')).toBeTruthy();
     expect(screen.getByText('تحویل فاکتور تامین‌پخش به انبار')).toBeTruthy();
     expect(screen.getByText(/چک برگشتی/)).toBeTruthy();
+
+    // The totals are behind the disclosure, but the high-risk count stays in sight.
+    expect(screen.queryByText('کل منتظر اقدام')).toBeNull();
+    expect(screen.getByText(/^[۰-۹]+ مورد پرریسک$/)).toBeTruthy();
 
     // Filter to OCR only and ensure manual lock routes to review instead of auto-posting
     fireEvent.click(screen.getByRole('tab', { name: /اسناد OCR/ }));
@@ -1056,6 +1071,7 @@ describe('Spatial Future OS UX Components', () => {
     );
 
     expect(screen.getByText(/میز کار من — سارا فروشنده/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات بیشتر' }));
     expect(screen.getByText(/08:30 – 17:00/)).toBeTruthy();
     expect(screen.getByText('شمارش نهایی سرنگ‌ها')).toBeTruthy();
     expect(screen.getByText('هدف فروش ماهانه و پورسانت فردی')).toBeTruthy();

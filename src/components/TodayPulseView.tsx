@@ -674,7 +674,7 @@ export function TodayPulseView({
       )}
 
       {calm && (
-        <button type="button" className="calm-details-toggle" aria-expanded={showDetails} aria-controls="home-details" onClick={toggleDetails}>
+        <button type="button" className="details-toggle calm-details-toggle" aria-expanded={showDetails} aria-controls="home-details" onClick={toggleDetails}>
           <span>{showDetails ? t('نمایش کمتر', 'Show less') : t('نمایش جزئیات بیشتر', 'Show more detail')}</span>
           <ChevronDown className="w-4 h-4" aria-hidden="true" />
         </button>

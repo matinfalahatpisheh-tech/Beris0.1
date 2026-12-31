@@ -880,10 +880,7 @@ export function ProductCatalogView({
     <div className="space-y-5 pb-8">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">کاتالوگ حرفه‌ای کالاها و انبار</h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            مشخصات فنی، ضرایب بسته‌بندی، قیمت‌گذاری چندسطحی، تأمین‌کنندگان و موجودی لحظه‌ای هر کالا
-          </p>
+          <h1 className="text-2xl font-bold">کالاها و انبار</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button

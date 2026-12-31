@@ -29,6 +29,7 @@ import {
 import { toPersianDigits } from '../engine/persian.ts';
 import type { EnabledModule } from '../engine/types.ts';
 import { GlassCard } from './os/GlassPrimitives.tsx';
+import { MoreDetails } from './os/MoreDetails.tsx';
 
 export type CommandModuleTarget =
   | { pillar: 'today' }
@@ -145,9 +146,6 @@ export function CommandModulesBrowser({
             </div>
             <div>
               <h2 className="text-base font-bold">پروفایل افزونه‌های تخصصی کسب‌وکار</h2>
-              <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
-                هسته عمومی بریس سبک باقی می‌ماند؛ افزونه‌های تخصصی مثل لوازم پزشکی به‌صورت اختیاری فعال یا غیرفعال می‌شوند
-              </p>
             </div>
           </div>
           <span className="text-xs text-[var(--text-secondary)] tabular-nums">
@@ -233,48 +231,53 @@ export function CommandModulesBrowser({
         </div>
       </GlassCard>
 
-      {/* 4 Grouped Sections = 24 Navigable Modules */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {MODULE_GROUPS.map((group) => (
-          <GlassCard key={group.id} as="section" className="space-y-3">
-            <div>
-              <h3 className="text-sm font-bold text-[var(--text-primary)]">{group.title}</h3>
-              <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{group.subtitle}</p>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const disabledByProfile =
-                  item.requiresModule && !enabledModules.includes(item.requiresModule);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      if (disabledByProfile && item.requiresModule) {
-                        onToggleModule(item.requiresModule);
-                      } else {
-                        onNavigateModule(item.target);
-                      }
-                    }}
-                    className="min-h-[56px] p-3 rounded-2xl bg-[var(--bg-canvas)] hover:bg-[var(--brand-primary-soft)]/70 border border-[var(--border-hairline)] flex items-start gap-2.5 text-start transition-colors cursor-pointer"
-                  >
-                    <Icon className="w-4 h-4 text-[var(--brand-primary)] shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                        {item.title}
+      <MoreDetails pageId="modules" hint="فهرست همهٔ بخش‌های برنامه">
+        {/* 4 Grouped Sections = 24 Navigable Modules */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {MODULE_GROUPS.map((group) => (
+            <GlassCard key={group.id} as="section" className="space-y-3">
+              <div>
+                <h3 className="text-sm font-bold text-[var(--text-primary)]">{group.title}</h3>
+                <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">{group.subtitle}</p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const disabledByProfile =
+                    item.requiresModule && !enabledModules.includes(item.requiresModule);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (disabledByProfile && item.requiresModule) {
+                          onToggleModule(item.requiresModule);
+                        } else {
+                          onNavigateModule(item.target);
+                        }
+                      }}
+                      className="min-h-[56px] p-3 rounded-2xl bg-[var(--bg-canvas)] hover:bg-[var(--brand-primary-soft)]/70 border border-[var(--border-hairline)] flex items-start gap-2.5 text-start transition-colors cursor-pointer"
+                    >
+                      <Icon className="w-4 h-4 text-[var(--brand-primary)] shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                          {item.title}
+                        </div>
+                        <div className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-snug">
+                          {disabledByProfile ? 'برای فعال‌سازی کلیک کنید' : item.subtitle}
+                        </div>
                       </div>
-                      <div className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-snug">
-                        {disabledByProfile ? 'برای فعال‌سازی کلیک کنید' : item.subtitle}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </GlassCard>
-        ))}
-      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </GlassCard>
+          ))}
+        </div>
+        <p className="page-note">
+          هسته عمومی بریس سبک باقی می‌ماند؛ افزونه‌های تخصصی مثل لوازم پزشکی به‌صورت اختیاری فعال یا غیرفعال می‌شوند
+        </p>
+      </MoreDetails>
     </div>
   );
 }

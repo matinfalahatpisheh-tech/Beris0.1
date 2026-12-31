@@ -21,6 +21,7 @@ import type { CheckRecord, InvoiceRecord, OcrReviewItem, SourceTrace } from '../
 import { useI18n } from '../i18n/index.tsx';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { GlassCard, GlassSheet, InlineDecisionTwin } from './os/GlassPrimitives.tsx';
+import { MoreDetails } from './os/MoreDetails.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 import { isHighValueDocument } from '../engine/riskThresholds.ts';
 
@@ -412,78 +413,82 @@ export function ApprovalInboxView({
 
   return (
     <div className="space-y-5">
-      {/* Compact Header Summary */}
-      <GlassCard as="section" className="space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-lg font-bold text-[var(--text-primary)]">
-                {t('صف تأییدهای یکپارچه', 'Unified Approval Inbox')}
-              </h1>
-              <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
-                {t(
-                  'همه پیش‌نویس‌های مالی، اسناد OCR، تحویل‌های بین‌تیمی و چک‌های فوری در یک صف قابل ممیزی — هیچ سندی بدون تأیید انسانی ثبت قطعی نمی‌شود.',
-                  'All financial drafts, OCR reviews, team handoffs, and urgent checks in one auditable inbox — nothing posts without human approval.'
-                )}
-              </p>
-            </div>
-          </div>
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="w-10 h-10 rounded-2xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] flex items-center justify-center shrink-0">
+          <ShieldCheck className="w-5 h-5" />
+        </div>
+        <div className="min-w-0">
+          <h1 className="text-lg font-bold text-[var(--text-primary)]">
+            {t('صف تأییدهای یکپارچه', 'Unified Approval Inbox')}
+          </h1>
+        </div>
+      </div>
 
-          <div className="flex items-center gap-3 text-xs tabular-nums shrink-0">
-            <div className="text-end">
-              <div className="text-[var(--text-secondary)]">{t('کل منتظر اقدام', 'Total Pending')}</div>
-              <div className="text-base font-bold text-[var(--text-primary)]">{fmtNum(counts.all)}</div>
-            </div>
-            <div className="h-7 w-px bg-[var(--border-hairline)]" />
-            <div className="text-end">
-              <div className="text-[var(--text-secondary)]">{t('موارد پرریسک', 'High Risk')}</div>
-              <div
-                className={`text-base font-bold ${
-                  counts.high_risk > 0 ? 'text-[var(--status-danger)]' : 'text-[var(--status-success)]'
-                }`}
-              >
-                {fmtNum(counts.high_risk)}
-              </div>
+      <MoreDetails
+        pageId="approvals"
+        hint={
+          counts.high_risk > 0
+            ? `${fmtNum(counts.high_risk)} ${t('مورد پرریسک', 'high-risk items')}`
+            : t('جمع موارد منتظر اقدام', 'Pending totals')
+        }
+        trailing={
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="tablist"
+            aria-label={t('فیلتر صف تأییدها', 'Filter approval inbox')}
+          >
+            {filterChips.map((chip) => {
+              const active = filter === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setFilter(chip.id);
+                    setPage(1);
+                  }}
+                  className={`min-h-[38px] px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                    active
+                      ? 'bg-[var(--brand-primary)] border-[var(--brand-primary)] text-white font-semibold'
+                      : 'bg-[var(--bg-canvas)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <span>{chip.label}</span>
+                  <span className={active ? 'text-white/90' : 'text-[var(--text-secondary)]'}>
+                    ({fmtNum(chip.count)})
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        }
+      >
+        <div className="flex items-center gap-3 text-xs tabular-nums shrink-0">
+          <div className="text-end">
+            <div className="text-[var(--text-secondary)]">{t('کل منتظر اقدام', 'Total Pending')}</div>
+            <div className="text-base font-bold text-[var(--text-primary)]">{fmtNum(counts.all)}</div>
+          </div>
+          <div className="h-7 w-px bg-[var(--border-hairline)]" />
+          <div className="text-end">
+            <div className="text-[var(--text-secondary)]">{t('موارد پرریسک', 'High Risk')}</div>
+            <div
+              className={`text-base font-bold ${
+                counts.high_risk > 0 ? 'text-[var(--status-danger)]' : 'text-[var(--status-success)]'
+              }`}
+            >
+              {fmtNum(counts.high_risk)}
             </div>
           </div>
         </div>
-
-        {/* Filter Chips */}
-        <div
-          className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--border-hairline)]"
-          role="tablist"
-          aria-label={t('فیلتر صف تأییدها', 'Filter approval inbox')}
-        >
-          {filterChips.map((chip) => {
-            const active = filter === chip.id;
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  setFilter(chip.id);
-                  setPage(1);
-                }}
-                className={`min-h-[38px] px-3.5 rounded-full text-xs font-medium inline-flex items-center gap-1.5 border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
-                  active
-                    ? 'bg-[var(--brand-primary)] border-[var(--brand-primary)] text-white font-semibold'
-                    : 'bg-[var(--bg-canvas)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <span>{chip.label}</span>
-                <span className={active ? 'text-white/90' : 'text-[var(--text-secondary)]'}>
-                  ({fmtNum(chip.count)})
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </GlassCard>
+        <p className="page-note">
+          {t(
+            'همه پیش‌نویس‌های مالی، اسناد OCR، تحویل‌های بین‌تیمی و چک‌های فوری در یک صف قابل ممیزی — هیچ سندی بدون تأیید انسانی ثبت قطعی نمی‌شود.',
+            'All financial drafts, OCR reviews, team handoffs, and urgent checks in one auditable inbox — nothing posts without human approval.'
+          )}
+        </p>
+      </MoreDetails>
 
       {errorMsg && (
         <div

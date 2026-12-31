@@ -30,11 +30,8 @@ interface PodSlaClearingStripProps {
   authToken: string | null;
 }
 
-export function PodSlaClearingStrip({ authToken }: PodSlaClearingStripProps) {
-  const { lang, t } = useI18n();
-  const isEn = lang === 'en';
-  const fmt = (n: number | string) => (isEn ? String(n) : toPersianDigits(n));
-
+/** The rooms' SLA numbers; also read by the page that keeps the strip behind a disclosure, for its hint. */
+export function usePodSla(authToken: string | null): PodSlaPayload | null {
   const [data, setData] = useState<PodSlaPayload | null>(() =>
     authToken ? (podSlaCache.get(authToken)?.data ?? null) : null
   );
@@ -68,6 +65,15 @@ export function PodSlaClearingStrip({ authToken }: PodSlaClearingStripProps) {
     void load(controller.signal);
     return () => controller.abort();
   }, [load]);
+
+  return data;
+}
+
+export function PodSlaClearingStrip({ authToken }: PodSlaClearingStripProps) {
+  const { lang, t } = useI18n();
+  const isEn = lang === 'en';
+  const fmt = (n: number | string) => (isEn ? String(n) : toPersianDigits(n));
+  const data = usePodSla(authToken);
 
   if (!data || data.pods.length === 0) return null;
 

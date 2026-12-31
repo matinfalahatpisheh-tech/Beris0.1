@@ -10,6 +10,7 @@ import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { useAsyncAction } from './enterprise/useAsyncAction.ts';
 import { LedgerGapNotice } from './LedgerGapNotice.tsx';
 import { ConfirmAction } from './os/ConfirmAction.tsx';
+import { MoreDetails } from './os/MoreDetails.tsx';
 
 interface AccountantViewProps {
   workspace: WorkspaceSnapshot;
@@ -172,6 +173,15 @@ export function AccountantView({
     (i) => workspace.business.settings.enableMoadianPrep && i.moadianStatus && !i.moadianStatus.ready
   ).length;
 
+  // Said beside the closed disclosure, so a warning inside is never out of sight.
+  const lockedUntilIso = workspace.business.settings.lockedUntilIso;
+  const ledgerWarnings = [
+    sumDebit !== sumCredit && 'دفتر روزنامه نامتوازن',
+    openDrafts > 0 && `${toPersianDigits(openDrafts)} پیش‌نویس باز`,
+    bouncedChecks > 0 && `${toPersianDigits(bouncedChecks)} چک برگشتی`,
+    moadianIssues > 0 && `${toPersianDigits(moadianIssues)} فاکتور نیازمند کد اقتصادی مودیان`,
+  ].filter((part): part is string => Boolean(part));
+
   const manualTotals = useMemo(() => {
     let debitRial = 0;
     let creditRial = 0;
@@ -274,63 +284,8 @@ export function AccountantView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">نمای حسابدار (دفتر کل و روزنامه)</h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            ثبت‌های دوطرفه خودکار و دستی، تراز آزمایشی، مغایرت بانکی، قفل دوره و گزارش رخدادها
-          </p>
         </div>
 
-        {/* Period Lock quick control */}
-        <div className="soft-card px-4 py-2.5 flex flex-wrap items-center gap-2">
-          {workspace.business.settings.lockedUntilIso ? (
-            <>
-              <Lock className="w-4 h-4 text-[var(--status-warning)]" />
-              <span className="text-xs font-medium">
-                دوره تا {jalaliDateLabel(workspace.business.settings.lockedUntilIso)} قفل است
-              </span>
-              <ConfirmAction
-                key="unlock"
-                question="سندهای این دوره دوباره قابل تغییر می‌شوند. قفل باز شود؟"
-                confirmLabel="بله، باز شود"
-                onConfirm={() => onUpdatePeriodLock(null)}
-                className="text-xs text-[var(--brand-primary)] hover:underline me-2 cursor-pointer"
-              >
-                باز کردن قفل
-              </ConfirmAction>
-            </>
-          ) : (
-            <>
-              <Unlock className="w-4 h-4 text-[var(--status-success)]" />
-              <input
-                type="date"
-                aria-label="تاریخ قفل دوره"
-                value={lockInput}
-                onChange={(e) => setLockInput(e.target.value)}
-                className="text-xs bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded-lg px-2 py-1"
-              />
-              <ConfirmAction
-                key="lock"
-                question={`تا ${lockInput ? jalaliDateLabel(lockInput) : 'این تاریخ'} دیگر سندی ثبت یا برگردان نمی‌شود. قفل شود؟`}
-                confirmLabel="بله، قفل شود"
-                onConfirm={() => onUpdatePeriodLock(lockInput)}
-                className="px-3 py-1 rounded-lg bg-[var(--brand-primary)] text-white text-xs font-medium cursor-pointer"
-              >
-                قفل دوره تا این تاریخ
-              </ConfirmAction>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* AI Ledger Audit Strip */}
-      <div className="soft-card p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm tabular-nums">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-[var(--brand-gold)] shrink-0" />
-          <span>
-            کنترل هوشمند اسناد: تراز دفتر روزنامه <strong>{sumDebit === sumCredit ? 'متوازن ✓' : 'نامتوازن'}</strong> ·{' '}
-            {toPersianDigits(openDrafts)} پیش‌نویس باز · {toPersianDigits(bouncedChecks)} چک برگشتی
-            {workspace.business.settings.enableMoadianPrep && ` · ${toPersianDigits(moadianIssues)} فاکتور نیازمند کد اقتصادی مودیان`}
-          </span>
-        </div>
         {onCreateManualJournal && (
           <button
             type="button"
@@ -338,9 +293,9 @@ export function AccountantView({
               setTab('journal');
               setShowManualForm((v) => !v);
             }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--brand-primary)] text-white text-xs font-medium cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-sm font-medium active:scale-[0.97] shrink-0 cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4" />
             <span>ثبت سند دستی تراز</span>
           </button>
         )}
@@ -466,30 +421,102 @@ export function AccountantView({
         </form>
       )}
 
-      {/* Tabs */}
-      <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">
-        {[
-          { id: 'journal' as const, label: `دفتر روزنامه (${toPersianDigits(workspace.journalEntries.length)})` },
-          { id: 'trial' as const, label: 'تراز آزمایشی حساب‌ها' },
-          { id: 'ledger' as const, label: 'گردش دفتر کل' },
-          { id: 'reconcile' as const, label: 'مغایرت‌گیری بانک (CSV)' },
-          { id: 'audit' as const, label: `گزارش رخدادها (${toPersianDigits(workspace.auditLogs.length)})` },
-          ...(token ? [{ id: 'share' as const, label: 'اشتراک فقط‌خواندنی با حسابدار' }] : []),
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`px-4 py-2 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
-              tab === t.id
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                : 'text-[var(--text-secondary)]'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {/* Tabs; the document control strip and the period lock wait behind the disclosure */}
+      <MoreDetails
+        pageId="accountant"
+        hint={
+          <>
+            {ledgerWarnings.length > 0 && (
+              <span className="font-semibold tabular-nums text-[var(--status-warning)]">{ledgerWarnings.join(' · ')}</span>
+            )}
+            {ledgerWarnings.length > 0 && lockedUntilIso && ' · '}
+            {lockedUntilIso && `دوره تا ${jalaliDateLabel(lockedUntilIso)} قفل است`}
+            {ledgerWarnings.length === 0 && !lockedUntilIso && 'کنترل اسناد و قفل دوره'}
+          </>
+        }
+        trailing={
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">
+            {[
+              { id: 'journal' as const, label: `دفتر روزنامه (${toPersianDigits(workspace.journalEntries.length)})` },
+              { id: 'trial' as const, label: 'تراز آزمایشی حساب‌ها' },
+              { id: 'ledger' as const, label: 'گردش دفتر کل' },
+              { id: 'reconcile' as const, label: 'مغایرت‌گیری بانک (CSV)' },
+              { id: 'audit' as const, label: `گزارش رخدادها (${toPersianDigits(workspace.auditLogs.length)})` },
+              ...(token ? [{ id: 'share' as const, label: 'اشتراک فقط‌خواندنی با حسابدار' }] : []),
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`px-4 py-2 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  tab === t.id
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        }
+      >
+        {/* AI Ledger Audit Strip */}
+        <div className="soft-card p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm tabular-nums">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-[var(--brand-gold)] shrink-0" />
+            <span>
+              کنترل هوشمند اسناد: تراز دفتر روزنامه <strong>{sumDebit === sumCredit ? 'متوازن ✓' : 'نامتوازن'}</strong> ·{' '}
+              {toPersianDigits(openDrafts)} پیش‌نویس باز · {toPersianDigits(bouncedChecks)} چک برگشتی
+              {workspace.business.settings.enableMoadianPrep && ` · ${toPersianDigits(moadianIssues)} فاکتور نیازمند کد اقتصادی مودیان`}
+            </span>
+          </div>
+        </div>
+
+        {/* Period Lock quick control */}
+        <div className="soft-card px-4 py-2.5 flex flex-wrap items-center gap-2">
+          {workspace.business.settings.lockedUntilIso ? (
+            <>
+              <Lock className="w-4 h-4 text-[var(--status-warning)]" />
+              <span className="text-xs font-medium">
+                دوره تا {jalaliDateLabel(workspace.business.settings.lockedUntilIso)} قفل است
+              </span>
+              <ConfirmAction
+                key="unlock"
+                question="سندهای این دوره دوباره قابل تغییر می‌شوند. قفل باز شود؟"
+                confirmLabel="بله، باز شود"
+                onConfirm={() => onUpdatePeriodLock(null)}
+                className="text-xs text-[var(--brand-primary)] hover:underline me-2 cursor-pointer"
+              >
+                باز کردن قفل
+              </ConfirmAction>
+            </>
+          ) : (
+            <>
+              <Unlock className="w-4 h-4 text-[var(--status-success)]" />
+              <input
+                type="date"
+                aria-label="تاریخ قفل دوره"
+                value={lockInput}
+                onChange={(e) => setLockInput(e.target.value)}
+                className="text-xs bg-[var(--bg-canvas)] border border-[var(--border-hairline)] rounded-lg px-2 py-1"
+              />
+              <ConfirmAction
+                key="lock"
+                question={`تا ${lockInput ? jalaliDateLabel(lockInput) : 'این تاریخ'} دیگر سندی ثبت یا برگردان نمی‌شود. قفل شود؟`}
+                confirmLabel="بله، قفل شود"
+                onConfirm={() => onUpdatePeriodLock(lockInput)}
+                className="px-3 py-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
+              >
+                قفل دوره تا این تاریخ
+              </ConfirmAction>
+            </>
+          )}
+        </div>
+
+        <p className="page-note">
+          ثبت‌های دوطرفه خودکار و دستی، تراز آزمایشی، مغایرت بانکی، قفل دوره و گزارش رخدادها
+        </p>
+      </MoreDetails>
 
       {tab === 'journal' && (
         <div className="space-y-3">

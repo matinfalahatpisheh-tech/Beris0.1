@@ -339,9 +339,6 @@ export function AiCommandCenterPanel({
             </div>
             <div>
               <h2 className="text-base font-bold">مرکز فرمان هوشمند (AI Command Center)</h2>
-              <p className="text-xs text-[var(--text-secondary)]">
-                درک قصد ← برنامه‌ریزی ← اعتبارسنجی مجوز ← پیش‌نمایش ← تأیید انسانی ← اجرا و راستی‌آزمایی
-              </p>
             </div>
           </div>
 

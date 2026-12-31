@@ -2075,7 +2075,7 @@ export default function App() {
                 {/* 2. HUB: WORK CENTER (My Desk, Unified Approvals, Work Pods, OCR) */}
                 {activePillar === 'work_center' && (
                   <div className="space-y-5">
-                    <div className="flex sm:inline-flex items-center gap-1 p-1.5 rounded-2xl glass-pill overflow-x-auto max-w-full">
+                    <div className="page-tabs flex sm:inline-flex items-center gap-1 p-1.5 rounded-2xl glass-pill overflow-x-auto max-w-full">
                       {[
                         { id: 'inbox' as const, label: isSolo ? i18n.t('کارهای من', 'My work') : i18n.t('صندوق یکپارچه', 'Unified Inbox'), icon: Inbox },
                         { id: 'my_desk' as const, label: i18n.t('میز کار من', 'My Desk'), icon: User },
@@ -2298,7 +2298,7 @@ export default function App() {
                 {activePillar === 'business_space' && (
                   <div className="space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex sm:inline-flex items-center gap-1 p-1.5 rounded-2xl glass-pill overflow-x-auto max-w-full">
+                      <div className="page-tabs flex sm:inline-flex items-center gap-1 p-1.5 rounded-2xl glass-pill overflow-x-auto max-w-full">
                         {[
                           { id: 'sales', label: i18n.t('فروش', 'Sales'), icon: FileText, targetSection: 'business' as const },
                           { id: 'purchases', label: i18n.t('خرید', 'Purchases'), icon: ShoppingBag, targetSection: 'business' as const },
@@ -2344,13 +2344,20 @@ export default function App() {
 
                     {section === 'business' && (workflowTab === 'sales' || workflowTab === 'purchases') && (
                       <div className="space-y-4">
-                        <OperationsStockAndMatchPanel
-                          mode={workflowTab}
-                          workspace={workspace}
-                          onOpenApprovals={() => navigateTo('business', 'approvals')}
-                          onOpenInventory={() => navigateTo('business', 'inventory')}
-                        />
                         <InvoicesListView
+                          details={
+                            <OperationsStockAndMatchPanel
+                              mode={workflowTab}
+                              workspace={workspace}
+                              onOpenApprovals={() => navigateTo('business', 'approvals')}
+                              onOpenInventory={() => navigateTo('business', 'inventory')}
+                            />
+                          }
+                          detailsHint={
+                            workflowTab === 'sales'
+                              ? i18n.t('آمادگی فروش بر اساس موجودی', 'Sales readiness by stock')
+                              : i18n.t('زنجیرهٔ خرید و هشدارهای تطبیق سه‌جانبه', 'Purchase chain and three-way match warnings')
+                          }
                           mode={workflowTab}
                           workspace={workspace}
                           searchQuery={deferredSearchQuery}
@@ -2410,12 +2417,14 @@ export default function App() {
                           />
                         ) : (
                           <>
-                        <OperationsStockAndMatchPanel
-                          mode="inventory"
-                          workspace={goodsWorkspace ?? workspace}
-                          onOpenApprovals={() => navigateTo('business', 'approvals')}
-                        />
                         <WarehouseAndMedicalView
+                        details={
+                          <OperationsStockAndMatchPanel
+                            mode="inventory"
+                            workspace={goodsWorkspace ?? workspace}
+                            onOpenApprovals={() => navigateTo('business', 'approvals')}
+                          />
+                        }
                         workspace={goodsWorkspace ?? workspace}
                         token={token}
                         activeRoleId={effectiveRoleId}
@@ -2578,8 +2587,12 @@ export default function App() {
                 {/* 4. HUB: INTELLIGENCE (Analytics, Time-Machine Replay, Anomaly Radar, VAT Dry-Run) */}
                 {activePillar === 'intelligence' && (
                   <div className="space-y-5">
-                    <GovernanceIntelligencePanel mode="intelligence" workspace={workspace} />
                     <AnalyticsCenterView
+                      details={
+                        <Suspense fallback={null}>
+                          <GovernanceIntelligencePanel mode="intelligence" workspace={workspace} />
+                        </Suspense>
+                      }
                       workspace={workspace}
                       token={token}
                       activeSubTab={analyticsSubTab}
@@ -2607,8 +2620,12 @@ export default function App() {
                 {/* 5. HUB: AI WORKFORCE (Authority Telemetry, Trust-Ledger Handshake & Assistant Workspace) */}
                 {activePillar === 'ai_workforce' && (
                   <div className="space-y-5">
-                    <GovernanceIntelligencePanel mode="ai_workforce" workspace={workspace} />
                     <AssistantWorkspaceView
+                      details={
+                        <Suspense fallback={null}>
+                          <GovernanceIntelligencePanel mode="ai_workforce" workspace={workspace} />
+                        </Suspense>
+                      }
                       workspace={workspace}
                       currentRole={currentUser.role}
                       token={token}
@@ -2629,7 +2646,7 @@ export default function App() {
                 {/* 6. HUB: SYSTEM ADMIN (Access Policies, Modules & Extensions, Settings) */}
                 {activePillar === 'system_admin' && (
                   <div className="space-y-5">
-                    <div className="flex sm:inline-flex items-center gap-1 p-1.5 rounded-2xl glass-pill overflow-x-auto max-w-full">
+                    <div className="page-tabs flex sm:inline-flex items-center gap-1 p-1.5 rounded-2xl glass-pill overflow-x-auto max-w-full">
                       {[
                         { id: 'policies' as const, label: i18n.t('سیاست‌های دسترسی', 'Access Policies'), icon: User },
                         { id: 'enterprise' as const, label: i18n.t('تدارکات و کنترل سازمانی', 'Enterprise & Procurement'), icon: Scale },

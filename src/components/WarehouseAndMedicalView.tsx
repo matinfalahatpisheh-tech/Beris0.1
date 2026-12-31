@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -27,6 +27,7 @@ import type { RoleId } from '../engine/osContracts.ts';
 import type { Product } from '../engine/types.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { ProductCatalogView } from './ProductCatalogView.tsx';
+import { MoreDetails } from './os/MoreDetails.tsx';
 
 interface WarehouseAndMedicalViewProps {
   workspace: WorkspaceSnapshot;
@@ -43,6 +44,8 @@ interface WarehouseAndMedicalViewProps {
   onSaveSupplierLink: (productId: string, payload: Record<string, unknown>) => Promise<void>;
   onDeleteSupplierLink: (productId: string, linkId: string) => Promise<void>;
   onOpenSupplierDossier?: (supplierId: string) => void;
+  /** Stock breakdowns that belong to this page but are not its list. */
+  details?: ReactNode;
   onRefreshWorkspace: () => Promise<void>;
 }
 
@@ -61,6 +64,7 @@ export function WarehouseAndMedicalView({
   onSaveSupplierLink,
   onDeleteSupplierLink,
   onOpenSupplierDossier,
+  details,
   onRefreshWorkspace,
 }: WarehouseAndMedicalViewProps) {
   const { t, formatMoney, formatNum, formatDate } = useI18n();
@@ -304,8 +308,86 @@ export function WarehouseAndMedicalView({
 
   return (
     <div className="space-y-5 pb-8">
-      {/* Summary & Sub-tabs */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      {/* Sub-tabs; the stock summary waits behind the disclosure */}
+      <MoreDetails
+        pageId="inventory"
+        hint={
+          expiring.length > 0
+            ? `${formatNum(expiring.length)} ${t('بچ نزدیک انقضا (FEFO)', 'expiring batches (FEFO)')}`
+            : t('ارزش انبار و تفکیک موجودی', 'Stock value and breakdown')
+        }
+        trailing={
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface-muted)]">
+              <button
+                type="button"
+                onClick={() => setTab('catalog')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                  tab === 'catalog' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <Package className="w-3.5 h-3.5" />
+                <span>{t('کالاها', 'Products')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('warehouses')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                  tab === 'warehouses' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <WarehouseIcon className="w-3.5 h-3.5" />
+                <span>{t('انبارها و انتقال', 'Warehouses')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab('abc')}
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                  tab === 'abc' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <BarChart2 className="w-3.5 h-3.5" />
+                <span>{t('تحلیل ABC و خرید', 'ABC & Supply')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setStocktakeCounts({});
+                  setTab('stocktake');
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                  tab === 'stocktake' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                <span>{t('انبارگردانی', 'Stocktake')}</span>
+              </button>
+              {isMedicalEnabled && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setTab('batches')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                      tab === 'batches' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <ShieldAlert className="w-3.5 h-3.5" />
+                    <span>{t('بچ و FEFO', 'Batches & FEFO')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('contracts')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                      tab === 'contracts' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>{t('قراردادها', 'Contracts')}</span>
+                  </button>
+                </>
+              )}
+            </div>
+        }
+      >
         <div className="flex flex-wrap items-center gap-2">
           <div className="px-3.5 py-2 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs">
             <span className="text-[var(--text-secondary)]">{t('ارزش انبار:', 'Inventory Valuation:')} </span>
@@ -315,86 +397,17 @@ export function WarehouseAndMedicalView({
             <span className="text-[var(--text-secondary)]">{t('انبارها:', 'Warehouses:')} </span>
             <span className="font-bold tabular-nums">{formatNum(workspace.warehouses.length)}</span>
           </div>
-          {expiring.length > 0 && (
-            <div className="px-3.5 py-2 rounded-2xl bg-amber-500/10 text-[var(--status-warning)] text-xs font-semibold flex items-center gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5" />
-              <span>
-                {formatNum(expiring.length)} {t('بچ نزدیک انقضا (FEFO)', 'expiring batches (FEFO)')}
-              </span>
-            </div>
-          )}
         </div>
-
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface-muted)]">
-          <button
-            type="button"
-            onClick={() => setTab('catalog')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
-              tab === 'catalog' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
-            }`}
-          >
-            <Package className="w-3.5 h-3.5" />
-            <span>{t('کالاها', 'Products')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('warehouses')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
-              tab === 'warehouses' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
-            }`}
-          >
-            <WarehouseIcon className="w-3.5 h-3.5" />
-            <span>{t('انبارها و انتقال', 'Warehouses')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('abc')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
-              tab === 'abc' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
-            }`}
-          >
-            <BarChart2 className="w-3.5 h-3.5" />
-            <span>{t('تحلیل ABC و خرید', 'ABC & Supply')}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setStocktakeCounts({});
-              setTab('stocktake');
-            }}
-            className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
-              tab === 'stocktake' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
-            }`}
-          >
-            <ClipboardCheck className="w-3.5 h-3.5" />
-            <span>{t('انبارگردانی', 'Stocktake')}</span>
-          </button>
-          {isMedicalEnabled && (
-            <>
-              <button
-                type="button"
-                onClick={() => setTab('batches')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
-                  tab === 'batches' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                <ShieldAlert className="w-3.5 h-3.5" />
-                <span>{t('بچ و FEFO', 'Batches & FEFO')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('contracts')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
-                  tab === 'contracts' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5" />
-                <span>{t('قراردادها', 'Contracts')}</span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
+        {details}
+        {tab === 'catalog' && (
+          <p className="page-note">
+            {t(
+              'مشخصات فنی، ضرایب بسته‌بندی، قیمت‌گذاری چندسطحی، تأمین‌کنندگان و موجودی لحظه‌ای هر کالا',
+              'Specifications, pack sizes, tiered pricing, suppliers and live stock of every item'
+            )}
+          </p>
+        )}
+      </MoreDetails>
 
       {statusMsg && (
         <div className="p-3 rounded-2xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-medium flex items-center justify-between">

@@ -70,6 +70,7 @@ const clickTwice = (element: HTMLElement) => {
 
 beforeEach(() => vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({}))));
 afterEach(() => {
+  window.localStorage.clear();
   cleanup();
   vi.unstubAllGlobals();
 });
@@ -192,6 +193,7 @@ describe('steps that are hard to undo', () => {
   it('period lock asks before locking and before unlocking', async () => {
     const { save, finish } = pendingSave();
     const { rerender } = render(<AccountantView workspace={workspaceWith()} onUpdatePeriodLock={save} />);
+    fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات بیشتر' }));
     fireEvent.click(screen.getByRole('button', { name: 'قفل دوره تا این تاریخ' }));
     expect(save).not.toHaveBeenCalled();
     clickTwice(screen.getByRole('button', { name: 'بله، قفل شود' }));
@@ -226,6 +228,7 @@ describe('steps that are hard to undo', () => {
         onMergeDuplicate={save}
       />
     );
+    fireEvent.click(screen.getAllByRole('button', { name: 'نمایش جزئیات بیشتر' })[0]);
     fireEvent.click(screen.getByRole('button', { name: 'ادغام در یک پرونده' }));
     expect(save).not.toHaveBeenCalled();
     clickTwice(screen.getByRole('button', { name: 'بله، ادغام شود' }));

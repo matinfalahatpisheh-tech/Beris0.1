@@ -8,6 +8,7 @@ import type { PayrollRun } from '../engine/osContracts.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { ApiTimeoutError, createIdempotencyKey, mutateApiJson } from '../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
+import { MoreDetails } from './os/MoreDetails.tsx';
 
 /**
  * Automatic commission base for ONE salesperson and ONE payroll period:
@@ -305,139 +306,57 @@ export function HrAndAssetsView({
     .filter((a) => a.status === 'active')
     .reduce((s, a) => s + Math.round((a.purchaseCostRial - a.salvageValueRial) / Math.max(1, a.usefulLifeMonths)), 0);
 
+  const showHr = tab === 'hr' && hrEnabled;
+  const showAssets = tab === 'assets' && assetsEnabled;
+
   return (
     <div className="space-y-5 pb-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">{t('پرسنل، دارایی‌های ثابت و تسهیلات', 'HR, Fixed Assets & Loans')}</h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            {t(
-              'مدیریت همکاران و پیش‌نویس حقوق، استهلاک خط مستقیم دارایی‌ها و زمان‌بندی اقساط بانکی',
-              'Team payroll drafts, straight-line asset depreciation, and loan installment obligations'
+      <h1 className="text-2xl font-bold">{t('پرسنل، دارایی‌های ثابت و تسهیلات', 'HR, Fixed Assets & Loans')}</h1>
+
+      {/* Sub-tabs; the payslip draft, monthly totals and explanations wait behind the disclosure */}
+      <MoreDetails
+        pageId="hr-assets"
+        hasContent={showHr || showAssets}
+        hint={
+          showHr
+            ? t('پیش‌نویس فیش حقوقی', 'Payslip draft')
+            : showAssets
+              ? t('جمع استهلاک و قسط ماهانه', 'Monthly depreciation and installments')
+              : undefined
+        }
+        trailing={
+          hrEnabled || assetsEnabled ? (
+          <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface-muted)] self-start">
+            {hrEnabled && (
+              <button
+                type="button"
+                onClick={() => setTab('hr')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  tab === 'hr' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>{t(`پرسنل و حقوق (${formatNum(workspace.employees.length)})`, `HR & Payroll (${workspace.employees.length})`)}</span>
+              </button>
             )}
-          </p>
-        </div>
-
-        <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[var(--bg-surface-muted)] self-start">
-          {hrEnabled && (
-            <button
-              type="button"
-              onClick={() => setTab('hr')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                tab === 'hr' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>{t(`پرسنل و حقوق (${formatNum(workspace.employees.length)})`, `HR & Payroll (${workspace.employees.length})`)}</span>
-            </button>
-          )}
-          {assetsEnabled && (
-            <button
-              type="button"
-              onClick={() => setTab('assets')}
-              className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                tab === 'assets' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              <Building2 className="w-3.5 h-3.5" />
-              <span>{t(`دارایی ثابت و وام (${formatNum(workspace.fixedAssets.length + workspace.loans.length)})`, 'Assets & Loans')}</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {!hrEnabled && !assetsEnabled && (
-        <div className="soft-card p-5 text-sm text-[var(--text-secondary)]">
-          {t(
-            '«حقوق و دستمزد» و «دارایی ثابت» برای این کسب‌وکار خاموش است. از بخش تنظیمات روشنشان کنید.',
-            'Payroll and fixed assets are switched off for this business. Turn them on in Settings.'
-          )}
-        </div>
-      )}
-
-      {tab === 'hr' && hrEnabled && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Add employee + list */}
-          <div className="lg:col-span-6 space-y-4">
-            <form onSubmit={handleAddEmployee} className="soft-card p-5 space-y-3">
-              <h2 className="text-sm font-bold flex items-center gap-2">
-                <Plus className="w-4 h-4 text-[var(--brand-primary)]" />
-                <span>{t('ثبت همکار جدید', 'Add Team Member')}</span>
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                <input
-                  type="text"
-                  value={empName}
-                  onChange={(e) => setEmpName(e.target.value)}
-                  placeholder={t('نام و نام خانوادگی', 'Full name')}
-                  className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]"
-                />
-                <input
-                  type="text"
-                  value={empRole}
-                  onChange={(e) => setEmpRole(e.target.value)}
-                  placeholder={t('سمت شغلی', 'Role title')}
-                  className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]"
-                />
-                <input
-                  type="text"
-                  value={empPhone}
-                  onChange={(e) => setEmpPhone(e.target.value)}
-                  placeholder={t('شماره موبایل', 'Phone')}
-                  className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] tabular-nums"
-                />
-                <input
-                  type="number"
-                  value={empSalaryToman}
-                  onChange={(e) => setEmpSalaryToman(e.target.value)}
-                  placeholder={t('حقوق پایه (تومان)', 'Base salary (Toman)')}
-                  className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] tabular-nums"
-                />
-                <input
-                  type="number"
-                  value={empAdvancesToman}
-                  onChange={(e) => setEmpAdvancesToman(e.target.value)}
-                  placeholder={t('مساعده فعلی (تومان)', 'Advances (Toman)')}
-                  className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] tabular-nums"
-                />
-                <button
-                  type="submit"
-                  disabled={formBusy !== null}
-                  className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  {t('ثبت همکار', 'Save Employee')}
-                </button>
-              </div>
-            </form>
-
-            <div className="soft-card divide-y divide-[var(--border-hairline)]">
-              {workspace.employees.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[var(--text-secondary)]">
-                  {t('هنوز همکاری ثبت نشده است.', 'No employees added yet.')}
-                </div>
-              ) : (
-                workspace.employees.map((emp) => (
-                  <div key={emp.id} className="p-4 flex items-center justify-between gap-3">
-                    <div>
-                      <div className="font-semibold text-sm">{emp.fullName}</div>
-                      <div className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
-                        {emp.roleTitle} · {toPersianDigits(emp.phone || '—')}
-                      </div>
-                    </div>
-                    <div className="text-left tabular-nums">
-                      <div className="font-bold text-sm">{formatToman(emp.baseSalaryRial)}</div>
-                      <div className="text-[12px] text-[var(--text-secondary)]">
-                        مساعده: {formatToman(emp.advancesRial)}
-                      </div>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
+            {assetsEnabled && (
+              <button
+                type="button"
+                onClick={() => setTab('assets')}
+                className={`px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  tab === 'assets' ? 'bg-[var(--bg-surface)] text-[var(--brand-primary)] shadow-sm' : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>{t(`دارایی ثابت و وام (${formatNum(workspace.fixedAssets.length + workspace.loans.length)})`, 'Assets & Loans')}</span>
+              </button>
+            )}
           </div>
-
-          {/* Deterministic Payslip Draft Preview */}
-          <div className="lg:col-span-6 soft-card p-5 space-y-4">
+          ) : null
+        }
+      >
+        {showHr && (
+          <div className="soft-card p-5 space-y-4">
             <h2 className="text-sm font-bold flex items-center gap-2">
               <Calculator className="w-4 h-4 text-[var(--brand-gold)]" />
               <span>{t('محاسبه پیش‌نویس فیش حقوقی (قطعی)', 'Deterministic Payslip Draft')}</span>
@@ -513,15 +432,123 @@ export function HrAndAssetsView({
               </div>
             )}
           </div>
+        )}
+        {showAssets && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums">
+            <span className="text-[var(--text-secondary)]">
+              استهلاک ماهانه کل: {formatToman(totalMonthlyDepreciationRial)}
+            </span>
+            <span className="text-[var(--status-danger)] font-semibold">
+              تعهد قسط ماهانه: {formatToman(totalMonthlyInstallmentsRial)}
+            </span>
+          </div>
+        )}
+        <p className="page-note">
+          {t(
+            'مدیریت همکاران و پیش‌نویس حقوق، استهلاک خط مستقیم دارایی‌ها و زمان‌بندی اقساط بانکی',
+            'Team payroll drafts, straight-line asset depreciation, and loan installment obligations'
+          )}
+        </p>
+        {showHr && (
+          <p className="page-note">
+            چرخه کامل: پیش‌نویس ← بررسی حسابدار ← تأیید ← پرداخت گروهی ← ثبت سند ۶۱۰۰/۱۰۲۰
+          </p>
+        )}
+      </MoreDetails>
+
+      {!hrEnabled && !assetsEnabled && (
+        <div className="soft-card p-5 text-sm text-[var(--text-secondary)]">
+          {t(
+            '«حقوق و دستمزد» و «دارایی ثابت» برای این کسب‌وکار خاموش است. از بخش تنظیمات روشنشان کنید.',
+            'Payroll and fixed assets are switched off for this business. Turn them on in Settings.'
+          )}
+        </div>
+      )}
+
+      {showHr && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Add employee + list */}
+          <form onSubmit={handleAddEmployee} className="lg:col-span-6 soft-card p-5 space-y-3">
+            <h2 className="text-sm font-bold flex items-center gap-2">
+              <Plus className="w-4 h-4 text-[var(--brand-primary)]" />
+              <span>{t('ثبت همکار جدید', 'Add Team Member')}</span>
+            </h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <input
+                type="text"
+                value={empName}
+                onChange={(e) => setEmpName(e.target.value)}
+                placeholder={t('نام و نام خانوادگی', 'Full name')}
+                className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]"
+              />
+              <input
+                type="text"
+                value={empRole}
+                onChange={(e) => setEmpRole(e.target.value)}
+                placeholder={t('سمت شغلی', 'Role title')}
+                className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]"
+              />
+              <input
+                type="text"
+                value={empPhone}
+                onChange={(e) => setEmpPhone(e.target.value)}
+                placeholder={t('شماره موبایل', 'Phone')}
+                className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] tabular-nums"
+              />
+              <input
+                type="number"
+                value={empSalaryToman}
+                onChange={(e) => setEmpSalaryToman(e.target.value)}
+                placeholder={t('حقوق پایه (تومان)', 'Base salary (Toman)')}
+                className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] tabular-nums"
+              />
+              <input
+                type="number"
+                value={empAdvancesToman}
+                onChange={(e) => setEmpAdvancesToman(e.target.value)}
+                placeholder={t('مساعده فعلی (تومان)', 'Advances (Toman)')}
+                className="px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] tabular-nums"
+              />
+              <button
+                type="submit"
+                disabled={formBusy !== null}
+                className="px-4 py-2 rounded-xl bg-[var(--brand-primary)] text-white font-semibold cursor-pointer disabled:opacity-50"
+              >
+                {t('ثبت همکار', 'Save Employee')}
+              </button>
+            </div>
+          </form>
+
+          <div className="lg:col-span-6 soft-card divide-y divide-[var(--border-hairline)]">
+            {workspace.employees.length === 0 ? (
+              <div className="p-6 text-center text-xs text-[var(--text-secondary)]">
+                {t('هنوز همکاری ثبت نشده است.', 'No employees added yet.')}
+              </div>
+            ) : (
+              workspace.employees.map((emp) => (
+                <div key={emp.id} className="p-4 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="font-semibold text-sm">{emp.fullName}</div>
+                    <div className="text-xs text-[var(--text-secondary)] mt-0.5 tabular-nums">
+                      {emp.roleTitle} · {toPersianDigits(emp.phone || '—')}
+                    </div>
+                  </div>
+                  <div className="text-left tabular-nums">
+                    <div className="font-bold text-sm">{formatToman(emp.baseSalaryRial)}</div>
+                    <div className="text-[12px] text-[var(--text-secondary)]">
+                      مساعده: {formatToman(emp.advancesRial)}
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
 
           {/* PayrollRun Group Lifecycle */}
           <div className="lg:col-span-12 soft-card p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold">دوره‌های حقوق و دستمزد (محاسبه گروهی و ثبت سند تراز)</h2>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  چرخه کامل: پیش‌نویس ← بررسی حسابدار ← تأیید ← پرداخت گروهی ← ثبت سند ۶۱۰۰/۱۰۲۰
-                </p>
               </div>
               {onCreatePayrollRun && (
                 <div className="flex flex-wrap items-center gap-2">
@@ -680,7 +707,7 @@ export function HrAndAssetsView({
                                   setPayrollBusy(false);
                                 }
                               }}
-                              className="min-h-[36px] px-4 rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                              className="min-h-[36px] px-4 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--brand-primary)] text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                             >
                               {nextTransition.label}
                             </button>
@@ -723,7 +750,7 @@ export function HrAndAssetsView({
         </div>
       )}
 
-      {tab === 'assets' && assetsEnabled && (
+      {showAssets && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
           {/* Fixed Assets & Depreciation */}
           <div className="space-y-4">
@@ -733,9 +760,6 @@ export function HrAndAssetsView({
                   <Building2 className="w-4 h-4 text-[var(--brand-primary)]" />
                   <span>ثبت دارایی ثابت و محاسبه استهلاک</span>
                 </h2>
-                <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-                  استهلاک ماهانه کل: {formatToman(totalMonthlyDepreciationRial)}
-                </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <input
@@ -822,9 +846,6 @@ export function HrAndAssetsView({
                   <Landmark className="w-4 h-4 text-[var(--brand-gold)]" />
                   <span>تعهدات وام و اقساط بانکی</span>
                 </h2>
-                <span className="text-xs text-[var(--status-danger)] font-semibold tabular-nums">
-                  تعهد قسط ماهانه: {formatToman(totalMonthlyInstallmentsRial)}
-                </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <input

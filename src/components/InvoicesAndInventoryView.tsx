@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -7,7 +7,6 @@ import {
   Plus,
   Printer,
   RotateCcw,
-  Sparkles,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
@@ -25,6 +24,7 @@ import type { CashFlowScenario, InvoiceRecord, SourceTrace } from '../engine/typ
 import { downloadBusinessExcelWorkbook, downloadCsvFile } from '../lib/excel.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
+import { MoreDetails } from './os/MoreDetails.tsx';
 
 const INVOICES_PAGE_SIZE = 60;
 
@@ -40,6 +40,10 @@ interface InvoicesViewProps {
   onReverseInvoice: (id: string) => void;
   onSelectInvoice: (inv: InvoiceRecord) => void;
   onInspectTrace: (trace: SourceTrace) => void;
+  /** Summaries that belong to this list but are not the list (stock readiness, the purchase chain). */
+  details?: ReactNode;
+  /** A few words on what `details` holds, shown beside the closed disclosure. */
+  detailsHint?: string;
 }
 
 export function InvoicesListView({
@@ -54,6 +58,8 @@ export function InvoicesListView({
   onReverseInvoice,
   onSelectInvoice,
   onInspectTrace,
+  details,
+  detailsHint,
 }: InvoicesViewProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | 'confirmed' | 'draft' | 'reversed'>('all');
   const [subSection, setSubSection] = useState<'invoices' | 'expenses'>('invoices');
@@ -104,13 +110,15 @@ export function InvoicesListView({
 
   return (
     <div className="space-y-5 pb-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold">
             {mode === 'sales' ? 'فاکتورهای فروش' : 'خرید کالا و هزینه‌ها'}
           </h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            هر فاکتور یا هزینه تأییدشده به‌صورت خودکار سند حسابداری دوطرفه تولید می‌کند.
+          <p className="text-sm text-[var(--text-secondary)] mt-0.5 tabular-nums">
+            جمع {mode === 'sales' ? 'فروش قطعی' : 'خرید قطعی'}{' '}
+            <strong className="text-[var(--text-primary)] font-semibold">{formatToman(totalAmount)}</strong> · مانده نسیه{' '}
+            <strong className="text-[var(--text-primary)] font-semibold">{formatToman(totalRemaining)}</strong>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -145,84 +153,70 @@ export function InvoicesListView({
         </div>
       </div>
 
-      {/* AI Contextual Summary Strip */}
-      <div className="soft-card p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm tabular-nums">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
-          <span>
-            جمع {mode === 'sales' ? 'فروش قطعی' : 'خرید قطعی'}: <strong>{formatToman(totalAmount)}</strong> · مانده نسیه:{' '}
-            <strong className="text-[var(--brand-primary)]">{formatToman(totalRemaining)}</strong>
-          </span>
-        </div>
-        {draftCount > 0 && (
+      {/* Purchases: invoices or expenses */}
+      {mode === 'purchases' && (
+        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">
           <button
             type="button"
-            onClick={() => {
-              setSubSection('invoices');
-              setStatusFilter('draft');
-            }}
-            className="text-xs font-semibold text-[var(--brand-gold)] hover:underline cursor-pointer"
+            onClick={() => setSubSection('invoices')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+              subSection === 'invoices'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                : 'text-[var(--text-secondary)]'
+            }`}
           >
-            {toPersianDigits(draftCount)} پیش‌نویس منتظر تأیید ←
+            فاکتورهای خرید
           </button>
-        )}
-      </div>
+          <button
+            type="button"
+            onClick={() => setSubSection('expenses')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+              subSection === 'expenses'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            هزینه‌های عملیاتی ({toPersianDigits(workspace.expenses.length)})
+          </button>
+        </div>
+      )}
 
-      {/* Purchases/Expenses switcher & Status Filter */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {mode === 'purchases' ? (
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">
-            <button
-              type="button"
-              onClick={() => setSubSection('invoices')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
-                subSection === 'invoices'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              فاکتورهای خرید
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubSection('expenses')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
-                subSection === 'expenses'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              هزینه‌های عملیاتی ({toPersianDigits(workspace.expenses.length)})
-            </button>
-          </div>
-        ) : (
-          <div />
-        )}
 
-        {subSection === 'invoices' && (
-          <div className="flex items-center gap-1.5 overflow-x-auto">
-            {[
-              { id: 'all' as const, label: 'همه' },
-              { id: 'confirmed' as const, label: 'ثبت قطعی' },
-              { id: 'draft' as const, label: 'پیش‌نویس' },
-              { id: 'reversed' as const, label: 'برگردان' },
-            ].map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => setStatusFilter(st.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border cursor-pointer ${
-                  statusFilter === st.id
-                    ? 'bg-[var(--brand-primary)] text-white border-[var(--brand-primary)]'
-                    : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
-                }`}
-              >
-                {st.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      <MoreDetails
+        pageId={mode}
+        hint={detailsHint}
+        trailing={
+          subSection === 'invoices' ? (
+            <div className="flex items-center gap-1.5 overflow-x-auto">
+              {[
+                { id: 'all' as const, label: 'همه' },
+                { id: 'confirmed' as const, label: 'ثبت قطعی' },
+                {
+                  id: 'draft' as const,
+                  label: draftCount > 0 ? `پیش‌نویس منتظر تأیید (${toPersianDigits(draftCount)})` : 'پیش‌نویس',
+                },
+                { id: 'reversed' as const, label: 'برگردان' },
+              ].map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setStatusFilter(st.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border cursor-pointer ${
+                    statusFilter === st.id
+                      ? 'bg-[var(--brand-primary)] text-white border-[var(--brand-primary)]'
+                      : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          ) : null
+        }
+      >
+        {details}
+        <p className="page-note">هر فاکتور یا هزینه تأییدشده به‌صورت خودکار سند حسابداری دوطرفه تولید می‌کند.</p>
+      </MoreDetails>
 
       {subSection === 'expenses' && mode === 'purchases' ? (
         <div className="soft-card divide-y divide-[var(--border-hairline)]">

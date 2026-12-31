@@ -16,7 +16,7 @@ function shell(userCount: number) {
       userCount={userCount}
     >
       <OsShellLayout
-        activePillar="home"
+        activePillar="work_center"
         onSelectPillar={vi.fn()}
         businessName="فروشگاه نمونه"
         businesses={[{ id: 'biz_s', name: 'فروشگاه نمونه', tradeSegment: 'medical' }]}

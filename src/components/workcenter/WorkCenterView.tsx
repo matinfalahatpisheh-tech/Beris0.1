@@ -29,9 +29,10 @@ import type {
   WorkPriority,
   WorkTaskStatus,
 } from '../../types/workCenter.ts';
-import { PodSlaClearingStrip } from '../experience/PodSlaClearingStrip.tsx';
+import { PodSlaClearingStrip, usePodSla } from '../experience/PodSlaClearingStrip.tsx';
 import { GlassSheet } from '../os/GlassPrimitives.tsx';
 import { IdentityAvatar } from '../os/IdentityAvatar.tsx';
+import { MoreDetails } from '../os/MoreDetails.tsx';
 import { WorkCenterDetailPanel } from './WorkCenterDetailPanel.tsx';
 
 export interface WorkCenterViewProps {
@@ -267,6 +268,21 @@ export function WorkCenterView({
     { id: 'completed', label: t('تکمیل‌شده', 'Completed'), count: data?.counts.completed },
   ];
 
+  // Late work moved behind the disclosure is still counted beside it.
+  const podSla = usePodSla(authToken);
+  const overdueCount = data?.counts.overdue ?? 0;
+  const podOverdueCount = podSla?.totalOverdue ?? 0;
+  const crowdedPodCount = podSla?.pods.filter((p) => p.status !== 'healthy' && p.overdueCount === 0).length ?? 0;
+  const detailsHint =
+    [
+      overdueCount > 0 && `${fmt(overdueCount)} ${t('عقب‌افتاده', 'overdue')}`,
+      podOverdueCount > 0 && `${fmt(podOverdueCount)} ${t('عقب‌افتاده در اتاق‌های همکاری', 'overdue in Work Pods')}`,
+      crowdedPodCount > 0 && `${fmt(crowdedPodCount)} ${t('اتاق همکاری پرکار', 'crowded Work Pods')}`,
+      data && !data.withinShift && t('خارج از ساعت شیفت', 'Outside shift'),
+    ]
+      .filter(Boolean)
+      .join(' · ') || t('وضعیت اتاق‌های همکاری و بار کاری تیم', 'Work Pod status and team workload');
+
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
   const getKindLabel = (kind: InboxItemKind) => {
@@ -307,9 +323,6 @@ export function WorkCenterView({
 
   return (
     <div className="space-y-5">
-      {/* Live Work-Pod SLA Clearing Strip (Innovation #3) */}
-      <PodSlaClearingStrip authToken={authToken} />
-
       {/* Header Surface */}
       <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -317,18 +330,8 @@ export function WorkCenterView({
             <h1 className="text-xl font-bold text-[var(--text-primary)] tracking-tight">
               {t('مرکز کار یکپارچه', 'Unified Work Center')}
             </h1>
-            <p className="text-xs text-[var(--text-secondary)] leading-relaxed max-w-2xl">
-              {t(
-                'یک صندوق عملیاتی برای وظایف، درخواست‌های تأیید، تحویل کار بین‌تیمی، مأموریت‌های AI، اعلان‌ها و تاریخچه ممیزی.',
-                'One operational inbox for tasks, approvals, cross-team handoffs, AI missions, notifications, and audit activity.'
-              )}
-            </p>
             {data && (
               <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)] tabular-nums pt-0.5">
-                <span>{t('شیفت', 'Shift')}: {data.shiftLabel}</span>
-                <span aria-hidden="true">·</span>
-                <span>{data.withinShift ? t('در بازه کاری مجاز', 'Within shift') : t('خارج از ساعت شیفت', 'Outside shift')}</span>
-                <span aria-hidden="true">·</span>
                 <span>{fmt(data.counts.needsAction)} {t('مورد نیازمند اقدام شما', 'requiring your action')}</span>
               </div>
             )}
@@ -396,8 +399,8 @@ export function WorkCenterView({
           })}
         </div>
 
-        {/* Search + View Filters */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        {/* View Filters */}
+        {(section === 'all' || (section === 'notification' && (data?.counts.notificationsUnread ?? 0) > 0)) && (
           <div className="flex flex-wrap items-center gap-1.5">
             {section === 'all' &&
               views.map((v) => {
@@ -439,8 +442,15 @@ export function WorkCenterView({
               </button>
             )}
           </div>
+        )}
+      </section>
 
-          <div className="flex items-center gap-2 shrink-0">
+      {/* Priority and search share the row with the disclosure; the SLA strip and workload wait inside it */}
+      <MoreDetails
+        pageId="work_center"
+        hint={detailsHint}
+        trailing={
+          <div className="flex items-center gap-2">
             <select
               aria-label={t('فیلتر اولویت', 'Filter priority')}
               value={priority}
@@ -467,8 +477,54 @@ export function WorkCenterView({
               />
             </div>
           </div>
-        </div>
-      </section>
+        }
+      >
+        <PodSlaClearingStrip authToken={authToken} />
+        {data && data.workload.length > 0 && section === 'all' && (
+          <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                {t('بار کاری فعال تیم', 'Active Team Workload')}
+              </h2>
+              <span className="text-[12px] text-[var(--text-secondary)]">
+                {t('اطلاعات واقعی؛ بدون انتقال خودکار وظایف', 'Live counts; no auto-reassignment')}
+              </span>
+            </div>
+            <div className="divide-y divide-[var(--border-hairline)] text-xs tabular-nums">
+              {data.workload.map((w) => (
+                <div key={w.userId} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-medium text-[var(--text-primary)]">{w.userName}</div>
+                  <div className="flex items-center gap-3 text-[var(--text-secondary)]">
+                    <span>{fmt(w.activeTasks)} {t('وظیفه فعال', 'active tasks')}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{fmt(w.openHandoffs)} {t('تحویل باز', 'open handoffs')}</span>
+                    {w.overdueCount > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-[var(--status-danger)] font-semibold">
+                          {fmt(w.overdueCount)} {t('عقب‌افتاده', 'overdue')}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+        {data && (
+          <p className="page-note tabular-nums">
+            {t('شیفت', 'Shift')}: {data.shiftLabel} ·{' '}
+            {data.withinShift ? t('در بازه کاری مجاز', 'Within shift') : t('خارج از ساعت شیفت', 'Outside shift')}
+          </p>
+        )}
+        <p className="page-note">
+          {t(
+            'یک صندوق عملیاتی برای وظایف، درخواست‌های تأیید، تحویل کار بین‌تیمی، مأموریت‌های AI، اعلان‌ها و تاریخچه ممیزی.',
+            'One operational inbox for tasks, approvals, cross-team handoffs, AI missions, notifications, and audit activity.'
+          )}
+        </p>
+      </MoreDetails>
 
       {/* Partial Failure Banner (one source failing must NOT break Work Center) */}
       {data && data.sourceErrors.length > 0 && (
@@ -654,40 +710,6 @@ export function WorkCenterView({
           </div>
         )}
       </section>
-
-      {/* Lightweight Workload Summary (visible only when data exists) */}
-      {data && data.workload.length > 0 && section === 'all' && (
-        <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">
-              {t('بار کاری فعال تیم', 'Active Team Workload')}
-            </h2>
-            <span className="text-[12px] text-[var(--text-secondary)]">
-              {t('اطلاعات واقعی؛ بدون انتقال خودکار وظایف', 'Live counts; no auto-reassignment')}
-            </span>
-          </div>
-          <div className="divide-y divide-[var(--border-hairline)] text-xs tabular-nums">
-            {data.workload.map((w) => (
-              <div key={w.userId} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="font-medium text-[var(--text-primary)]">{w.userName}</div>
-                <div className="flex items-center gap-3 text-[var(--text-secondary)]">
-                  <span>{fmt(w.activeTasks)} {t('وظیفه فعال', 'active tasks')}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{fmt(w.openHandoffs)} {t('تحویل باز', 'open handoffs')}</span>
-                  {w.overdueCount > 0 && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="text-[var(--status-danger)] font-semibold">
-                        {fmt(w.overdueCount)} {t('عقب‌افتاده', 'overdue')}
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
 
       {/* Contextual Side Panel */}
       <WorkCenterDetailPanel

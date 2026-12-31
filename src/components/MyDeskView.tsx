@@ -34,6 +34,7 @@ import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { type HomeInspectorPayload, KpiDetailPanel } from './home/KpiDetailPanel.tsx';
 import { GlassCard } from './os/GlassPrimitives.tsx';
 import { IdentityAvatar } from './os/IdentityAvatar.tsx';
+import { MoreDetails } from './os/MoreDetails.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 import type { WorkTaskStatus } from '../types/workCenter.ts';
 import type { QuickActionKind } from './TodayPulseView.tsx';
@@ -227,6 +228,17 @@ export function MyDeskView({
     }
   };
 
+  // Whatever inside the disclosure needs the person is counted beside it.
+  const urgentScheduleCount = bundle.schedule.filter((ev) => ev.severity === 'high').length;
+  const missionActionCount = bundle.aiMissions.filter((m) => m.requiresHumanAction).length;
+  const detailsHint =
+    [
+      urgentScheduleCount > 0 && `${fmtNum(urgentScheduleCount)} ${t('سررسید فوری', 'urgent due dates')}`,
+      missionActionCount > 0 && `${fmtNum(missionActionCount)} ${t('مأموریت نیازمند اقدام', 'missions need action')}`,
+      !bundle.inShift && t('خارج از ساعت شیفت', 'Outside shift'),
+    ]
+      .filter(Boolean)
+      .join(' · ') || t('شیفت، میانبرها، مسئولیت‌ها و سررسیدها', 'Shift, shortcuts, responsibilities and schedule');
 
   return (
     <div className="space-y-5">
@@ -248,11 +260,6 @@ export function MyDeskView({
               </h1>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
                 <span className="font-semibold text-[var(--brand-primary)]">{bundle.roleTitleFa}</span>
-                {' · '}
-                {t(
-                  'نمای شخصی‌شده از روز کاری، مسئولیت‌ها، تحویل‌ها و اختیارات مجاز شما.',
-                  'Personalized view of your day, responsibilities, handoffs, and authorized limits.'
-                )}
               </p>
             </div>
           </div>
@@ -262,7 +269,7 @@ export function MyDeskView({
               <button
                 type="button"
                 onClick={onOpenDailyClosing}
-                className="min-h-[38px] px-3 rounded-xl bg-[var(--bg-surface-muted)] text-xs font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--brand-primary-soft)] transition-colors whitespace-nowrap"
+                className="min-h-[38px] px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-surface-muted)] transition-colors whitespace-nowrap"
               >
                 {t('جمع‌بندی پایان روز', 'Daily Closing')}
               </button>
@@ -271,7 +278,7 @@ export function MyDeskView({
               <button
                 type="button"
                 onClick={onOpenHome}
-                className="min-h-[38px] px-3 rounded-xl bg-[var(--bg-surface-muted)] text-xs font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--brand-primary-soft)] transition-colors whitespace-nowrap"
+                className="min-h-[38px] px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-surface-muted)] transition-colors whitespace-nowrap"
               >
                 {t('بازگشت به خانه', 'Back to Home')}
               </button>
@@ -382,9 +389,12 @@ export function MyDeskView({
           </div>
         )}
 
+      </GlassCard>
+
+      <MoreDetails pageId="my_desk" hint={detailsHint}>
         {/* Shift / Limit / Authorized Warehouses */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-[var(--border-hairline)] text-xs tabular-nums">
-          <div className="rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-3.5 space-y-1">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs tabular-nums">
+          <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3.5 space-y-1">
             <div className="text-[var(--text-secondary)] flex items-center gap-1.5">
               <Clock className={`w-3.5 h-3.5 ${bundle.inShift ? 'text-[var(--status-success)]' : 'text-[var(--status-warning)]'}`} />
               <span>{t('پنجره شیفت (تهران)', 'Shift Window (Tehran)')}</span>
@@ -394,7 +404,7 @@ export function MyDeskView({
             </div>
           </div>
 
-          <div className="rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-3.5 space-y-1">
+          <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3.5 space-y-1">
             <div className="text-[var(--text-secondary)] flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
               <span>{t('سقف تأیید فردی', 'Personal Approval Limit')}</span>
@@ -406,7 +416,7 @@ export function MyDeskView({
             </div>
           </div>
 
-          <div className="rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-3.5 space-y-1">
+          <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3.5 space-y-1">
             <div className="text-[var(--text-secondary)] flex items-center gap-1.5">
               <Warehouse className="w-3.5 h-3.5 text-[var(--brand-primary)]" />
               <span>{t('انبارهای مجاز', 'Authorized Warehouses')}</span>
@@ -419,7 +429,7 @@ export function MyDeskView({
 
         {/* Personal Shortcuts Strip */}
         {activeShortcuts.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-hairline)]">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-[12px] text-[var(--text-secondary)]">{t('میانبرهای من:', 'Shortcuts:')}</span>
             {activeShortcuts.map((sc) => (
               <button
@@ -436,7 +446,7 @@ export function MyDeskView({
 
         {/* My Performance (Sales target & commission if configured) */}
         {bundle.performance.hasSalesTarget && bundle.performance.monthlyTargetRial && (
-          <div className="rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-3.5 space-y-2 text-xs tabular-nums">
+          <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3.5 space-y-2 text-xs tabular-nums">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold flex items-center gap-1.5 text-[var(--text-primary)]">
                 <TrendingUp className="w-4 h-4 text-[var(--status-success)]" />
@@ -462,7 +472,101 @@ export function MyDeskView({
             )}
           </div>
         )}
-      </GlassCard>
+
+        {/* Secondary Row: Responsibilities, AI Missions & Daily Schedule */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+          {/* Official Responsibilities */}
+          <GlassCard as="section" className="space-y-3">
+            <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[var(--brand-primary)]" />
+              <span>{t('مسئولیت‌های رسمی من', 'My Responsibilities')}</span>
+            </h2>
+            <div className="divide-y divide-[var(--border-hairline)] text-xs">
+              {bundle.responsibilities.map((r) => (
+                <div key={r.id} className="py-2.5 first:pt-1 last:pb-1 space-y-0.5">
+                  <div className="font-semibold text-[var(--text-primary)]">{isEn ? r.titleEn : r.titleFa}</div>
+                  <div className="text-[var(--text-secondary)]">{isEn ? r.scopeEn : r.scopeFa}</div>
+                  <div className="text-[12px] text-[var(--text-secondary)]">{isEn ? r.basisEn : r.basisFa}</div>
+                </div>
+              ))}
+            </div>
+          </GlassCard>
+
+          {/* My AI Missions (only real automations & OCR queue) */}
+          <GlassCard as="section" className="space-y-3">
+            <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <Bot className="w-4 h-4 text-[var(--brand-primary)]" />
+              <span>{t('مأموریت‌های هوشمند من', 'My AI Missions')}</span>
+            </h2>
+            {bundle.aiMissions.length === 0 ? (
+              <div className="py-4 text-xs text-[var(--text-secondary)]">
+                {t('مأموریت هوش مصنوعی فعالی برای حساب شما تعریف نشده است.', 'No active AI missions configured for your account.')}
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)] text-xs">
+                {bundle.aiMissions.map((m) => (
+                  <div key={m.id} className="py-2.5 first:pt-1 last:pb-1 space-y-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-semibold text-[var(--text-primary)]">{m.titleFa}</span>
+                      <span className="text-[12px] text-[var(--text-secondary)] whitespace-nowrap">
+                        {missionStatusLabel(m.status)}
+                      </span>
+                    </div>
+                    {!isSimple && (
+                      <div className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
+                        {m.purposeFa} · {m.authorityLevelFa}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleNavigate(m.target.pillar, m.target.subTarget)}
+                      className="text-[12px] font-medium text-[var(--brand-primary)] hover:underline cursor-pointer"
+                    >
+                      {m.requiresHumanAction ? t('اقدام انسانی لازم', 'Action Required') : t('مشاهده جزئیات', 'Open Details')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </GlassCard>
+
+          {/* My Schedule */}
+          <GlassCard as="section" className="space-y-3">
+            <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-[var(--brand-primary)]" />
+              <span>{t('برنامه و سررسیدها', 'My Schedule')}</span>
+            </h2>
+            {bundle.schedule.length === 0 ? (
+              <div className="py-4 text-xs text-[var(--text-secondary)]">
+                {t('برنامه یا سررسید نزدیکی ثبت نشده است.', 'No upcoming schedule items.')}
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)] text-xs tabular-nums">
+                {bundle.schedule.map((ev) => (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => handleNavigate(ev.target.pillar, ev.target.subTarget)}
+                    className="w-full py-2.5 first:pt-1 last:pb-1 text-start space-y-0.5 cursor-pointer hover:text-[var(--brand-primary)] transition-colors"
+                  >
+                    <div className="font-medium text-[var(--text-primary)]">{ev.titleFa}</div>
+                    <div className="text-[12px] text-[var(--text-secondary)]">
+                      {ev.timeLabelFa} · {ev.categoryFa}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </GlassCard>
+        </div>
+
+        <p className="page-note">
+          {t(
+            'نمای شخصی‌شده از روز کاری، مسئولیت‌ها، تحویل‌ها و اختیارات مجاز شما.',
+            'Personalized view of your day, responsibilities, handoffs, and authorized limits.'
+          )}
+        </p>
+      </MoreDetails>
 
       {errorMsg && (
         <div
@@ -754,93 +858,6 @@ export function MyDeskView({
               >
                 {t('مدیریت در غرفه‌ها', 'Open Pods')}
               </button>
-            </div>
-          )}
-        </GlassCard>
-      </div>
-
-      {/* Secondary Row: Responsibilities, AI Missions & Daily Schedule */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-        {/* Official Responsibilities */}
-        <GlassCard as="section" className="space-y-3">
-          <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[var(--brand-primary)]" />
-            <span>{t('مسئولیت‌های رسمی من', 'My Responsibilities')}</span>
-          </h2>
-          <div className="divide-y divide-[var(--border-hairline)] text-xs">
-            {bundle.responsibilities.map((r) => (
-              <div key={r.id} className="py-2.5 first:pt-1 last:pb-1 space-y-0.5">
-                <div className="font-semibold text-[var(--text-primary)]">{isEn ? r.titleEn : r.titleFa}</div>
-                <div className="text-[var(--text-secondary)]">{isEn ? r.scopeEn : r.scopeFa}</div>
-                <div className="text-[12px] text-[var(--text-secondary)]">{isEn ? r.basisEn : r.basisFa}</div>
-              </div>
-            ))}
-          </div>
-        </GlassCard>
-
-        {/* My AI Missions (only real automations & OCR queue) */}
-        <GlassCard as="section" className="space-y-3">
-          <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
-            <Bot className="w-4 h-4 text-[var(--brand-primary)]" />
-            <span>{t('مأموریت‌های هوشمند من', 'My AI Missions')}</span>
-          </h2>
-          {bundle.aiMissions.length === 0 ? (
-            <div className="py-4 text-xs text-[var(--text-secondary)]">
-              {t('مأموریت هوش مصنوعی فعالی برای حساب شما تعریف نشده است.', 'No active AI missions configured for your account.')}
-            </div>
-          ) : (
-            <div className="divide-y divide-[var(--border-hairline)] text-xs">
-              {bundle.aiMissions.map((m) => (
-                <div key={m.id} className="py-2.5 first:pt-1 last:pb-1 space-y-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold text-[var(--text-primary)]">{m.titleFa}</span>
-                    <span className="text-[12px] text-[var(--text-secondary)] whitespace-nowrap">
-                      {missionStatusLabel(m.status)}
-                    </span>
-                  </div>
-                  {!isSimple && (
-                    <div className="text-[12px] text-[var(--text-secondary)] leading-relaxed">
-                      {m.purposeFa} · {m.authorityLevelFa}
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => handleNavigate(m.target.pillar, m.target.subTarget)}
-                    className="text-[12px] font-medium text-[var(--brand-primary)] hover:underline cursor-pointer"
-                  >
-                    {m.requiresHumanAction ? t('اقدام انسانی لازم', 'Action Required') : t('مشاهده جزئیات', 'Open Details')}
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </GlassCard>
-
-        {/* My Schedule */}
-        <GlassCard as="section" className="space-y-3">
-          <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-[var(--brand-primary)]" />
-            <span>{t('برنامه و سررسیدها', 'My Schedule')}</span>
-          </h2>
-          {bundle.schedule.length === 0 ? (
-            <div className="py-4 text-xs text-[var(--text-secondary)]">
-              {t('برنامه یا سررسید نزدیکی ثبت نشده است.', 'No upcoming schedule items.')}
-            </div>
-          ) : (
-            <div className="divide-y divide-[var(--border-hairline)] text-xs tabular-nums">
-              {bundle.schedule.map((ev) => (
-                <button
-                  key={ev.id}
-                  type="button"
-                  onClick={() => handleNavigate(ev.target.pillar, ev.target.subTarget)}
-                  className="w-full py-2.5 first:pt-1 last:pb-1 text-start space-y-0.5 cursor-pointer hover:text-[var(--brand-primary)] transition-colors"
-                >
-                  <div className="font-medium text-[var(--text-primary)]">{ev.titleFa}</div>
-                  <div className="text-[12px] text-[var(--text-secondary)]">
-                    {ev.timeLabelFa} · {ev.categoryFa}
-                  </div>
-                </button>
-              ))}
             </div>
           )}
         </GlassCard>

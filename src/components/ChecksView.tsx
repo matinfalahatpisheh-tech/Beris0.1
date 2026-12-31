@@ -8,6 +8,7 @@ import type { CheckRecord, CheckStatus, Party } from '../engine/types.ts';
 import { prepareUploadImageDataUrl } from '../lib/imageUpload.ts';
 import { chequeClearedQuestion } from './chequeWords.ts';
 import { ConfirmAction } from './os/ConfirmAction.tsx';
+import { MoreDetails } from './os/MoreDetails.tsx';
 
 interface ChecksViewProps {
   checks: CheckRecord[];
@@ -96,6 +97,22 @@ export function ChecksView({
     [checks, today]
   );
   const bouncedCount = useMemo(() => checks.filter((c) => c.status === 'bounced').length, [checks]);
+  const overdueCount = useMemo(
+    () =>
+      checks.filter(
+        (c) =>
+          (c.status === 'in_flow' || c.status === 'deposited') &&
+          getCheckReminderStage(c.dueDateIso, today) === 'overdue'
+      ).length,
+    [checks, today]
+  );
+  const dueSoonCount = urgentReceivables.filter((c) => getCheckReminderStage(c.dueDateIso, today) !== 'overdue').length;
+  // Said beside the closed disclosure, so a warning inside is never out of sight.
+  const chequeWarnings = [
+    bouncedCount > 0 && `${toPersianDigits(bouncedCount)} چک برگشتی`,
+    overdueCount > 0 && `${toPersianDigits(overdueCount)} چک سررسید گذشته`,
+    dueSoonCount > 0 && `${toPersianDigits(dueSoonCount)} چک نزدیک سررسید`,
+  ].filter((part): part is string => Boolean(part));
 
   const sortedByDue = useMemo(() => {
     const matches = searchQuery ? createPersianMatcher(searchQuery) : null;
@@ -120,9 +137,6 @@ export function ChecksView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">چک‌ها و اسناد دریافتنی</h1>
-          <p className="text-sm text-[var(--text-secondary)] mt-0.5">
-            پیگیری خط زمانی سررسیدها (۷، ۳ و ۱ روز مانده)، اعتبارسنجی صیاد و اسکن هوشمند چک
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <input
@@ -151,7 +165,7 @@ export function ChecksView({
             type="button"
             disabled={scanBusy}
             onClick={() => scanInputRef.current?.click()}
-            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-full bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-sm font-medium shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-sm font-medium shrink-0 cursor-pointer"
           >
             <Camera className="w-4 h-4" />
             <span>{scanBusy ? 'در حال خواندن چک...' : 'اسکن چک با عکس'}</span>
@@ -175,128 +189,151 @@ export function ChecksView({
         </div>
       )}
 
-      {/* AI Check Watchdog Strip */}
-      {(urgentReceivables.length > 0 || bouncedCount > 0) && (
-        <div className="soft-card p-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 text-xs sm:text-sm">
-            <Sparkles className="w-4 h-4 text-[var(--brand-gold)] shrink-0" />
-            <span className="tabular-nums">
-              پایش هوشمند دستیار:{' '}
-              {urgentReceivables.length > 0 && (
-                <>
-                  <strong>{toPersianDigits(urgentReceivables.length)} چک دریافتنی</strong> نزدیک سررسید نیاز به یادآوری دارد
-                </>
-              )}
-              {urgentReceivables.length > 0 && bouncedCount > 0 && ' · '}
-              {bouncedCount > 0 && (
-                <span className="text-[var(--status-danger)] font-semibold">
-                  {toPersianDigits(bouncedCount)} چک برگشتی فعال
-                </span>
-              )}
+      {/* Filters; the watchdog strip and the due-date timeline wait behind the disclosure */}
+      <MoreDetails
+        pageId="checks"
+        hint={
+          chequeWarnings.length > 0 ? (
+            <span
+              className={`font-semibold tabular-nums ${
+                bouncedCount > 0 || overdueCount > 0 ? 'text-[var(--status-danger)]' : 'text-[var(--status-warning)]'
+              }`}
+            >
+              {chequeWarnings.join(' · ')}
             </span>
-          </div>
-          {bouncedCount > 0 && (
-            <button
-              type="button"
-              onClick={() => setStatusFilter(statusFilter === 'bounced' ? 'all' : 'bounced')}
-              className="text-xs font-medium text-[var(--brand-primary)] hover:underline cursor-pointer"
-            >
-              {statusFilter === 'bounced' ? 'نمایش همه چک‌ها' : 'نمایش چک‌های برگشتی'}
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">
-          {[
-            { id: 'all' as const, label: 'همه چک‌ها' },
-            { id: 'receivable' as const, label: 'دریافتی از مشتری' },
-            { id: 'payable' as const, label: 'پرداختی ما' },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setDirectionFilter(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
-                directionFilter === tab.id
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
-                  : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-1.5 overflow-x-auto">
-          {(['all', 'in_flow', 'deposited', 'cleared', 'bounced', 'endorsed'] as const).map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
-                statusFilter === st
-                  ? 'bg-[var(--brand-primary)] text-white border-[var(--brand-primary)]'
-                  : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
-              }`}
-            >
-              {st === 'all' ? 'همه وضعیت‌ها' : STATUS_META[st].label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Due-date Timeline Strip */}
-      <section className="soft-card p-4">
-        <div className="text-sm font-semibold mb-3">خط زمانی سررسیدهای پیش‌رو</div>
-        {sortedByDue.length === 0 ? (
-          <p className="text-sm text-[var(--text-secondary)]">چکی با این فیلتر پیدا نشد.</p>
-        ) : (
-          <div className="flex items-stretch gap-3 overflow-x-auto pb-1">
-            {sortedByDue.map((chk) => {
-              const stage = getCheckReminderStage(chk.dueDateIso, today);
-              const meta = STATUS_META[chk.status];
-              const StatusIcon = meta.icon;
-              return (
+          ) : (
+            'خط زمانی سررسیدها'
+          )
+        }
+        trailing={
+          <>
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)]">
+              {[
+                { id: 'all' as const, label: 'همه چک‌ها' },
+                { id: 'receivable' as const, label: 'دریافتی از مشتری' },
+                { id: 'payable' as const, label: 'پرداختی ما' },
+              ].map((tab) => (
                 <button
-                  key={chk.id}
+                  key={tab.id}
                   type="button"
-                  onClick={() => onSelectCheck(chk)}
-                  className="min-w-[210px] text-start p-3.5 rounded-2xl bg-[var(--bg-canvas)]/80 border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] transition-colors shrink-0 cursor-pointer"
+                  onClick={() => setDirectionFilter(tab.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    directionFilter === tab.id
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
                 >
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold tabular-nums">{jalaliDateLabel(chk.dueDateIso)}</span>
-                    <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${meta.colorClass}`}>
-                      <StatusIcon className="w-3 h-3" />
-                      {meta.label}
-                    </span>
-                  </div>
-                  <div className="font-semibold text-sm mt-2 truncate">{chk.partyName}</div>
-                  <div className="text-sm font-bold text-[var(--brand-primary)] mt-1 tabular-nums">
-                    {formatToman(chk.amountRial)}
-                  </div>
-                  <div className="text-[12px] text-[var(--text-secondary)] mt-1 tabular-nums">
-                    {stage === 1
-                      ? 'سررسید فردا'
-                      : stage === 0
-                        ? 'سررسید امروز'
-                        : stage === 'overdue'
-                          ? 'سررسید گذشته'
-                          : stage
-                            ? `${toPersianDigits(stage)} روز تا سررسید`
-                            : chk.bankName}
-                  </div>
+                  {tab.label}
                 </button>
-              );
-            })}
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto">
+              {(['all', 'in_flow', 'deposited', 'cleared', 'bounced', 'endorsed'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                    statusFilter === st
+                      ? 'bg-[var(--brand-primary)] text-white border-[var(--brand-primary)]'
+                      : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {st === 'all' ? 'همه وضعیت‌ها' : STATUS_META[st].label}
+                </button>
+              ))}
+            </div>
+          </>
+        }
+      >
+        {/* AI Check Watchdog Strip */}
+        {(urgentReceivables.length > 0 || bouncedCount > 0) && (
+          <div className="soft-card p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm">
+              <Sparkles className="w-4 h-4 text-[var(--brand-gold)] shrink-0" />
+              <span className="tabular-nums">
+                پایش هوشمند دستیار:{' '}
+                {urgentReceivables.length > 0 && (
+                  <>
+                    <strong>{toPersianDigits(urgentReceivables.length)} چک دریافتنی</strong> نزدیک سررسید نیاز به یادآوری دارد
+                  </>
+                )}
+                {urgentReceivables.length > 0 && bouncedCount > 0 && ' · '}
+                {bouncedCount > 0 && (
+                  <span className="text-[var(--status-danger)] font-semibold">
+                    {toPersianDigits(bouncedCount)} چک برگشتی فعال
+                  </span>
+                )}
+              </span>
+            </div>
+            {bouncedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setStatusFilter(statusFilter === 'bounced' ? 'all' : 'bounced')}
+                className="text-xs font-medium text-[var(--brand-primary)] hover:underline cursor-pointer"
+              >
+                {statusFilter === 'bounced' ? 'نمایش همه چک‌ها' : 'نمایش چک‌های برگشتی'}
+              </button>
+            )}
           </div>
         )}
-      </section>
+
+        {/* Due-date Timeline Strip */}
+        {sortedByDue.length > 0 && (
+          <section className="soft-card p-4">
+            <div className="text-sm font-semibold mb-3">خط زمانی سررسیدهای پیش‌رو</div>
+            <div className="flex items-stretch gap-3 overflow-x-auto pb-1">
+              {sortedByDue.map((chk) => {
+                const stage = getCheckReminderStage(chk.dueDateIso, today);
+                const meta = STATUS_META[chk.status];
+                const StatusIcon = meta.icon;
+                return (
+                  <button
+                    key={chk.id}
+                    type="button"
+                    onClick={() => onSelectCheck(chk)}
+                    className="min-w-[210px] text-start p-3.5 rounded-2xl bg-[var(--bg-canvas)]/80 border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] transition-colors shrink-0 cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold tabular-nums">{jalaliDateLabel(chk.dueDateIso)}</span>
+                      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-medium ${meta.colorClass}`}>
+                        <StatusIcon className="w-3 h-3" />
+                        {meta.label}
+                      </span>
+                    </div>
+                    <div className="font-semibold text-sm mt-2 truncate">{chk.partyName}</div>
+                    <div className="text-sm font-bold text-[var(--brand-primary)] mt-1 tabular-nums">
+                      {formatToman(chk.amountRial)}
+                    </div>
+                    <div className="text-[12px] text-[var(--text-secondary)] mt-1 tabular-nums">
+                      {stage === 1
+                        ? 'سررسید فردا'
+                        : stage === 0
+                          ? 'سررسید امروز'
+                          : stage === 'overdue'
+                            ? 'سررسید گذشته'
+                            : stage
+                              ? `${toPersianDigits(stage)} روز تا سررسید`
+                              : chk.bankName}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        <p className="page-note">
+          پیگیری خط زمانی سررسیدها (۷، ۳ و ۱ روز مانده)، اعتبارسنجی صیاد و اسکن هوشمند چک
+        </p>
+      </MoreDetails>
 
       {/* Full Check List */}
       <div className="soft-card divide-y divide-[var(--border-hairline)]">
+        {sortedByDue.length === 0 && (
+          <p className="p-6 text-center text-sm text-[var(--text-secondary)]">چکی با این فیلتر پیدا نشد.</p>
+        )}
         {sortedByDue.slice(0, visibleCount).map((chk) => {
           const meta = STATUS_META[chk.status];
           const StatusIcon = meta.icon;
@@ -362,7 +399,7 @@ export function ChecksView({
                             )} در تاریخ ${jalaliDateLabel(chk.dueDateIso)}.`
                           );
                         }}
-                        className="min-h-[38px] px-3 rounded-full bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-xs font-medium flex items-center gap-1 cursor-pointer"
+                        className="min-h-[38px] px-3 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium flex items-center gap-1 cursor-pointer"
                       >
                         <Bell className="w-3.5 h-3.5" />
                         <span>ارسال یادآوری سررسید</span>
@@ -372,7 +409,7 @@ export function ChecksView({
                       question={chequeClearedQuestion(chk)}
                       confirmLabel="بله، وصول شد"
                       onConfirm={() => onChangeStatus(chk.id, 'cleared')}
-                      className="min-h-[38px] px-3.5 rounded-full bg-[var(--brand-primary)] text-white text-xs font-medium cursor-pointer"
+                      className="min-h-[38px] px-3.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--brand-primary)] text-xs font-medium cursor-pointer"
                     >
                       وصول شد
                     </ConfirmAction>

@@ -344,17 +344,15 @@ export function OsShellLayout({
 
   // Fallback local UI state when OsShellLayout is rendered standalone outside WorkspaceProvider (e.g. unit tests)
   const [localCollapsed, setLocalCollapsed] = useState(false);
-  const [localExpandedGroups, setLocalExpandedGroups] = useState<Record<string, boolean>>({
-    home: true,
-    work_center: true,
-    business_space: true,
-    intelligence: false,
-    ai_workforce: false,
-    system_admin: false,
-  });
-
   const railCollapsed = hasProvider ? ctx.uiPrefs.sidebarCollapsed : localCollapsed;
-  const expandedGroups = hasProvider ? ctx.uiPrefs.expandedGroups : localExpandedGroups;
+  // One group of pages is open at a time: the one on screen. A person can open another with its arrow,
+  // and that choice lasts until they move to a different section, so the menu always fits the window.
+  const [groupOpenChoice, setGroupOpenChoice] = useState<{ pillar: string; open: Record<string, boolean> }>({
+    pillar: activePillar,
+    open: {},
+  });
+  const groupChoices = groupOpenChoice.pillar === activePillar ? groupOpenChoice.open : {};
+  const isGroupOpen = (groupId: string, isActive: boolean) => groupChoices[groupId] ?? isActive;
   const toggleRail = () => {
     if (hasProvider) {
       ctx.toggleSidebarCollapsed();
@@ -362,12 +360,11 @@ export function OsShellLayout({
       setLocalCollapsed((v) => !v);
     }
   };
-  const toggleGroup = (groupId: string) => {
-    if (hasProvider) {
-      ctx.toggleGroupExpanded(groupId);
-    } else {
-      setLocalExpandedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
-    }
+  const toggleGroup = (groupId: string, isActive: boolean) => {
+    setGroupOpenChoice({
+      pillar: activePillar,
+      open: { ...groupChoices, [groupId]: !isGroupOpen(groupId, isActive) },
+    });
   };
 
   // Security rule: never allow client-side role switching to escalate real non-demo accounts
@@ -618,6 +615,8 @@ export function OsShellLayout({
       data-workspace={activePillar}
       data-role={activeRoleId}
       data-ui-mode={activeUiMode}
+      data-rail={isSimpleShell ? 'none' : railCollapsed ? 'collapsed' : 'open'}
+      data-menu-lists-page={navGroups.some((g) => g.pillar === activePillar && g.items.length > 1)}
       className="min-h-screen spatial-backdrop text-[var(--text-primary)] flex"
     >
       {/* Desktop Collapsible Minimal Vision Sidebar Rail */}
@@ -725,7 +724,7 @@ export function OsShellLayout({
                 const groupBadge = badgeForPillar(group.pillar);
                 const groupLabel = isEn ? group.labelEn : group.labelFa;
                 const hasMultipleItems = group.items.length > 1;
-                const isExpanded = Boolean(expandedGroups[group.id] ?? group.defaultExpanded);
+                const isExpanded = isGroupOpen(group.id, isGroupActive);
 
                 return (
                   <div key={group.id} className="space-y-0.5">
@@ -772,7 +771,7 @@ export function OsShellLayout({
                       {!railCollapsed && hasMultipleItems && (
                         <button
                           type="button"
-                          onClick={() => toggleGroup(group.id)}
+                          onClick={() => toggleGroup(group.id, isGroupActive)}
                           aria-expanded={isExpanded}
                           aria-label={
                             isExpanded
@@ -806,7 +805,7 @@ export function OsShellLayout({
                               type="button"
                               aria-current={itemActive ? 'page' : undefined}
                               onClick={() => handleNavClick(item.pillar, item.subTarget)}
-                              className={`w-full min-h-[36px] px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer whitespace-nowrap ${
+                              className={`w-full min-h-[34px] px-2.5 rounded-lg flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer whitespace-nowrap ${
                                 itemActive
                                   ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold'
                                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-muted)]/60 hover:text-[var(--text-primary)]'
@@ -836,11 +835,10 @@ export function OsShellLayout({
           <div className="space-y-2.5 pt-3 border-t border-[var(--border-hairline)] shrink-0">
             {!railCollapsed && canSwitchRole && (
               <label className="block space-y-1">
-                <span className="text-[12px] text-[var(--text-secondary)] px-1 block">
-                  {tr('پیش‌نمایش نقش (دمو)', 'Demo Role Preview')}
-                </span>
+                <span className="sr-only">{tr('پیش‌نمایش نقش (دمو)', 'Demo Role Preview')}</span>
                 <select
                   aria-label={tr('تغییر میز کار نقش', 'Switch active role workspace')}
+                  title={tr('پیش‌نمایش نقش (دمو)', 'Demo Role Preview')}
                   value={activeRoleId}
                   onChange={(e) => onSwitchRole(e.target.value as RoleId)}
                   className="w-full min-h-[38px] px-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[12px] font-medium cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/20"

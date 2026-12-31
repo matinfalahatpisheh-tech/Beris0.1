@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   Brain,
@@ -15,6 +15,7 @@ import {
   Volume2,
   Wrench,
 } from 'lucide-react';
+import { computeAiAuthorityMetrics } from '../engine/governance.ts';
 import type { AiMemoryItem, UserRole } from '../engine/types.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { fetchApiJson, mutateApiJson } from '../lib/apiClient.ts';
@@ -29,6 +30,7 @@ import {
 import { speakText, type Speaking } from '../lib/speechOutput.ts';
 import type { BusinessSubTab, FinanceSubTab, NavSection, WorkspaceSnapshot } from '../types/workspace.ts';
 import { AiCommandCenterPanel } from './ai/AiCommandCenterPanel.tsx';
+import { MoreDetails } from './os/MoreDetails.tsx';
 
 export interface AgentDraftPreview {
   docKind: 'invoice' | 'quote' | 'proforma' | 'order';
@@ -65,6 +67,8 @@ interface AgentMessage {
 }
 
 interface AssistantWorkspaceViewProps {
+  /** The trust contract and the Trust-Ledger code; they wait behind the disclosure. */
+  details?: ReactNode;
   workspace: WorkspaceSnapshot;
   /** Files are analysed for the owner and the accountant only, as on the server. */
   currentRole?: UserRole;
@@ -138,8 +142,9 @@ export function AssistantWorkspaceView({
   activeWorkspace = 'ai_workforce',
   activeSubTab,
   onAiStatusChange,
+  details,
 }: AssistantWorkspaceViewProps) {
-  const { lang, t, formatMoney, formatDate } = useI18n();
+  const { lang, t, formatMoney, formatNum, formatDate } = useI18n();
   const [workspaceTab, setWorkspaceTab] = useState<'command_center' | 'chat_memory'>('command_center');
   // The welcome message is stored as a marker only; its text is localised at render time so a
   // language toggle never has to reset the conversation.
@@ -582,6 +587,31 @@ export function AssistantWorkspaceView({
   toggleSpeakingRef.current = toggleSpeaking;
   const stableToggleSpeaking = useCallback((id: string, text: string) => void toggleSpeakingRef.current(id, text), []);
 
+  // Documents waiting for a person stay counted while the trust contract is closed.
+  const hasDetails = Boolean(details);
+  const authority = useMemo(
+    () =>
+      hasDetails
+        ? computeAiAuthorityMetrics(
+            workspace.reviewQueue,
+            workspace.invoices,
+            workspace.workPods ?? [],
+            workspace.auditLogs
+          )
+        : null,
+    [hasDetails, workspace.reviewQueue, workspace.invoices, workspace.workPods, workspace.auditLogs]
+  );
+  const detailsHint =
+    authority &&
+    ([
+      authority.aiDirectPostsCount > 0 && `${formatNum(authority.aiDirectPostsCount)} ${t('ثبت مستقیم AI', 'AI direct posts')}`,
+      authority.lockedOcrCount > 0 && `${formatNum(authority.lockedOcrCount)} ${t('OCR قفل‌شده', 'locked OCR')}`,
+      authority.draftInvoicesCount > 0 &&
+        `${formatNum(authority.draftInvoicesCount)} ${t('پیش‌نویس منتظر تأیید', 'pending drafts')}`,
+    ]
+      .filter(Boolean)
+      .join(' · ') || t('قرارداد اختیار دستیار و کد تطبیق', 'Assistant authority and handshake code'));
+
   const quickPrompts =
     lang === 'en'
       ? [
@@ -601,32 +631,77 @@ export function AssistantWorkspaceView({
 
   return (
     <div className="space-y-4 pb-10">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center p-1 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
-          <button
-            type="button"
-            onClick={() => setWorkspaceTab('command_center')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-              workspaceTab === 'command_center'
-                ? 'bg-[var(--brand-primary)] text-white'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            {t('مرکز فرمان عملیاتی AI', 'AI Command Center')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setWorkspaceTab('chat_memory')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-              workspaceTab === 'chat_memory'
-                ? 'bg-[var(--brand-primary)] text-white'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            {t('گفتگو و حافظه کسب‌وکار', 'Chat & Business Memory')}
-          </button>
-        </div>
-      </div>
+      <MoreDetails
+        pageId="ai_workforce"
+        hint={detailsHint}
+        trailing={
+          <div className="flex items-center p-1 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+            <button
+              type="button"
+              onClick={() => setWorkspaceTab('command_center')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                workspaceTab === 'command_center'
+                  ? 'bg-[var(--brand-primary)] text-white'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {t('مرکز فرمان عملیاتی AI', 'AI Command Center')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceTab('chat_memory')}
+              className={`px-4 py-2 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                workspaceTab === 'chat_memory'
+                  ? 'bg-[var(--brand-primary)] text-white'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {t('گفتگو و حافظه کسب‌وکار', 'Chat & Business Memory')}
+            </button>
+          </div>
+        }
+      >
+        {details}
+        {workspaceTab === 'chat_memory' && (
+          <>
+            <div className="soft-card p-4 space-y-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-[var(--status-warning)]">
+                <AlertTriangle className="w-4 h-4" />
+                <span>{t('تضمین حسابرسی و کنترل انسانی', 'Human-in-the-Loop Safety')}</span>
+              </div>
+              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                {t(
+                  'دستیار هرگز عدد حسابداری محاسبه نمی‌کند و بدون تأیید شما فاکتور قطعی یا چک ثبت نمی‌نماید.',
+                  'The AI Agent never computes accounting totals and never posts confirmed invoices or payments without explicit approval.'
+                )}
+              </p>
+            </div>
+            <div className="soft-card p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-[var(--text-secondary)]">
+                {t(
+                  'غرفه‌های همکاری و تحویل بین‌نقشی در بخش واحد «غرفه‌های همکاری» همین ستون مدیریت می‌شوند.',
+                  'Cross-role Work Pods and handoffs live in the single Work Pods board inside Workflow.'
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('business', 'pods')}
+                className="min-h-[38px] px-4 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                {t('باز کردن غرفه‌های همکاری ←', 'Open Work Pods →')}
+              </button>
+            </div>
+          </>
+        )}
+        <p className="page-note">
+          {workspaceTab === 'command_center'
+            ? 'درک قصد ← برنامه‌ریزی ← اعتبارسنجی مجوز ← پیش‌نمایش ← تأیید انسانی ← اجرا و راستی‌آزمایی'
+            : t(
+                'اجرای ابزارهای قطعی روی پایگاه داده، تهیه پیش‌نویس با تأیید شما، و حافظه اختصاصی',
+                'Tool-calling agent over verified accounting & inventory engines'
+              )}
+        </p>
+      </MoreDetails>
 
       {workspaceTab === 'command_center' ? (
         <AiCommandCenterPanel
@@ -651,12 +726,6 @@ export function AssistantWorkspaceView({
               <h1 className="text-base font-bold">
                 {t('مرکز فرماندهی دستیار هوشمند (AI Agent)', 'AI Business Command Center')}
               </h1>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {t(
-                  'اجرای ابزارهای قطعی روی پایگاه داده، تهیه پیش‌نویس با تأیید شما، و حافظه اختصاصی',
-                  'Tool-calling agent over verified accounting & inventory engines'
-                )}
-              </p>
             </div>
           </div>
           <button
@@ -895,35 +964,8 @@ export function AssistantWorkspaceView({
           </div>
         </div>
 
-        <div className="soft-card p-4 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-bold text-[var(--status-warning)]">
-            <AlertTriangle className="w-4 h-4" />
-            <span>{t('تضمین حسابرسی و کنترل انسانی', 'Human-in-the-Loop Safety')}</span>
-          </div>
-          <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-            {t(
-              'دستیار هرگز عدد حسابداری محاسبه نمی‌کند و بدون تأیید شما فاکتور قطعی یا چک ثبت نمی‌نماید.',
-              'The AI Agent never computes accounting totals and never posts confirmed invoices or payments without explicit approval.'
-            )}
-          </p>
-        </div>
       </aside>
 
-      <div className="lg:col-span-12 soft-card p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-[var(--text-secondary)]">
-          {t(
-            'غرفه‌های همکاری و تحویل بین‌نقشی در بخش واحد «غرفه‌های همکاری» همین ستون مدیریت می‌شوند.',
-            'Cross-role Work Pods and handoffs live in the single Work Pods board inside Workflow.'
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigate('business', 'pods')}
-          className="min-h-[38px] px-4 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-semibold cursor-pointer whitespace-nowrap"
-        >
-          {t('باز کردن غرفه‌های همکاری ←', 'Open Work Pods →')}
-        </button>
-      </div>
     </div>
       )}
     </div>

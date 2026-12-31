@@ -138,6 +138,7 @@ export function SettingsView({
         <div className="soft-card p-3.5 text-sm text-[var(--status-success)] font-medium">{statusMsg}</div>
       )}
 
+      <h2 className="text-lg font-bold pt-3">{t('برنامه', 'App')}</h2>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Appearance & Offline Mode */}
         <section className="soft-card p-5 space-y-4">
@@ -255,14 +256,6 @@ export function SettingsView({
           />
         </section>
 
-        <section className="soft-card p-5">
-          <TradeProfileSetting
-            settings={workspace.business.settings}
-            canEdit={currentRole === 'owner' || currentRole === 'accountant'}
-            onSave={onUpdateSettings}
-          />
-        </section>
-
         {/* Swappable AI & Moadian Prep */}
         <section className="soft-card p-5 space-y-4">
           <h2 className="text-base font-semibold">هوش مصنوعی، زبان و حسابداری</h2>
@@ -365,71 +358,16 @@ export function SettingsView({
             </button>
           </div>
         </section>
+      </div>
 
-        {/* Roles & Security */}
-        <section className="soft-card p-5 space-y-4">
-          <div className="flex items-center gap-2">
-            <Shield className="w-5 h-5 text-[var(--brand-primary)]" />
-            <h2 className="text-base font-semibold">نقش‌های کاربری و قفل رمز</h2>
-          </div>
-
-          {workspace.business.demoUnlocked ? (
-            <div className="space-y-3">
-              <div className="text-xs text-[var(--text-secondary)]">
-                برای آزمودن محدودیت‌های هر نقش می‌توانید نقش فعال را جابه‌جا کنید:
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {(['owner', 'accountant', 'salesperson', 'warehouse', 'buyer'] as UserRole[]).map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => onSwitchRoleDemo(r)}
-                    className={`p-2.5 rounded-xl border text-right text-xs cursor-pointer ${
-                      currentRole === r
-                        ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)] font-semibold'
-                        : 'border-[var(--border-hairline)]'
-                    }`}
-                  >
-                    {ROLE_LABELS[r]}
-                  </button>
-                ))}
-              </div>
-
-              {currentRole === 'owner' && (
-                <div className="pt-3 border-t border-[var(--border-hairline)] space-y-2">
-                  <div className="text-xs font-medium flex items-center gap-1.5">
-                    <KeyRound className="w-3.5 h-3.5" />
-                    <span>تنظیم رمز اختصاصی مالک (غیرفعال‌سازی ورود سریع)</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      value={ownerPass}
-                      onChange={(e) => setOwnerPass(e.target.value)}
-                      placeholder="رمز حداقل ۶ کاراکتر"
-                      className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
-                    />
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await onClaimOwnerPassword(ownerPass);
-                        setOwnerPass('');
-                        setStatusMsg('رمز اختصاصی مالک ثبت شد.');
-                      }}
-                      className="min-h-[40px] px-4 rounded-full bg-[var(--brand-primary)] text-white text-xs font-medium cursor-pointer"
-                    >
-                      قفل با رمز
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : (
-            <p className="text-sm text-[var(--status-success)]">
-              این کسب‌وکار با رمز اختصاصی محافظت می‌شود. نقش فعلی: {ROLE_LABELS[currentRole]}
-            </p>
-          )}
+      <h2 className="text-lg font-bold pt-3">{t('کسب‌وکار', 'Business')}</h2>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <section className="soft-card p-5">
+          <TradeProfileSetting
+            settings={workspace.business.settings}
+            canEdit={currentRole === 'owner' || currentRole === 'accountant'}
+            onSave={onUpdateSettings}
+          />
         </section>
 
         {/* Excel/CSV Onboarding Import + Create Business */}
@@ -552,6 +490,75 @@ export function SettingsView({
               ساخت کسب‌وکار و شروع
             </button>
           </div>
+        </section>
+      </div>
+
+      <h2 className="text-lg font-bold pt-3">{t('دسترسی و امنیت', 'Access & Security')}</h2>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Roles & Security */}
+        <section className="soft-card p-5 space-y-4">
+          <div className="flex items-center gap-2">
+            <Shield className="w-5 h-5 text-[var(--brand-primary)]" />
+            <h2 className="text-base font-semibold">نقش‌های کاربری و قفل رمز</h2>
+          </div>
+
+          {workspace.business.demoUnlocked ? (
+            <div className="space-y-3">
+              <div className="text-xs text-[var(--text-secondary)]">
+                برای آزمودن محدودیت‌های هر نقش می‌توانید نقش فعال را جابه‌جا کنید:
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {(['owner', 'accountant', 'salesperson', 'warehouse', 'buyer'] as UserRole[]).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => onSwitchRoleDemo(r)}
+                    className={`p-2.5 rounded-xl border text-right text-xs cursor-pointer ${
+                      currentRole === r
+                        ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)] font-semibold'
+                        : 'border-[var(--border-hairline)]'
+                    }`}
+                  >
+                    {ROLE_LABELS[r]}
+                  </button>
+                ))}
+              </div>
+
+              {currentRole === 'owner' && (
+                <div className="pt-3 border-t border-[var(--border-hairline)] space-y-2">
+                  <div className="text-xs font-medium flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5" />
+                    <span>تنظیم رمز اختصاصی مالک (غیرفعال‌سازی ورود سریع)</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={ownerPass}
+                      onChange={(e) => setOwnerPass(e.target.value)}
+                      placeholder="رمز حداقل ۶ کاراکتر"
+                      className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onClaimOwnerPassword(ownerPass);
+                        setOwnerPass('');
+                        setStatusMsg('رمز اختصاصی مالک ثبت شد.');
+                      }}
+                      className="min-h-[40px] px-4 rounded-full bg-[var(--brand-primary)] text-white text-xs font-medium cursor-pointer"
+                    >
+                      قفل با رمز
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-[var(--status-success)]">
+              این کسب‌وکار با رمز اختصاصی محافظت می‌شود. نقش فعلی: {ROLE_LABELS[currentRole]}
+            </p>
+          )}
         </section>
 
         {currentRole === 'owner' && onOpenPolicies ? (
