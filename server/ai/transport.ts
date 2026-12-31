@@ -37,9 +37,12 @@ export interface AgentTurn {
   calls: AgentToolCall[];
 }
 
-/** One conversation with tools: the first `send()` asks, later ones return tool results. */
+/**
+ * One conversation with tools: the first `send()` asks, later ones return tool results.
+ * With `answerNow` the model is given no tools and is asked to answer from what it already has.
+ */
 export interface AgentConversation {
-  send(results?: AgentToolResult[]): Promise<AgentTurn>;
+  send(results?: AgentToolResult[], options?: { answerNow?: boolean }): Promise<AgentTurn>;
 }
 
 export interface AgentStart {

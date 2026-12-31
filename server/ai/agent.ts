@@ -1098,15 +1098,28 @@ export async function runBusinessAgent(params: {
         });
         executionMetrics.toolExecutionMs += Math.max(0, Math.round(performance.now() - toolsStartedAt));
       }
-      return '';
+      // The model used every round on tools. It gets the last results and one turn without tools to answer the person.
+      if (signal.aborted) throw new Error('TIMEOUT_agent_deadline');
+      const closingStartedAt = performance.now();
+      const closing = await conversation.send(pending, { answerNow: true });
+      executionMetrics.modelRoundTrips += 1;
+      executionMetrics.modelExecutionMs += Math.max(0, Math.round(performance.now() - closingStartedAt));
+      return closing.text;
     };
 
     let finalReply = await runToolLoop();
+    if (!finalReply && state.preparedDraft) {
+      // The model said nothing, but a draft is waiting: say what was prepared, with the total the server computed.
+      finalReply =
+        lang === 'en'
+          ? `Prepared a ${state.preparedDraft.docKind} draft for ${state.preparedDraft.partyName} totaling ${Math.round(state.preparedDraft.grandTotalRial / 10).toLocaleString()} Toman. Please review and confirm.`
+          : `پیش‌نویس برای «${state.preparedDraft.partyName}» با جمع کل ${formatToman(state.preparedDraft.grandTotalRial)} آماده شد. تا پیش از تأیید شما ثبت نهایی نمی‌شود.`;
+    }
     if (!finalReply) {
       finalReply =
         lang === 'en'
-          ? 'Analysis completed using your verified business ledger.'
-          : 'بررسی بر اساس داده‌های قطعی سیستم انجام شد.';
+          ? 'I could not prepare a clear answer to this question. Please ask again, shorter or with more detail.'
+          : 'برای این سؤال جواب روشنی آماده نشد. لطفاً دوباره بپرسید؛ کوتاه‌تر یا با جزئیات بیشتر.';
     }
 
     const suggestedActions: BusinessAgentResponse['suggestedActions'] = [];
