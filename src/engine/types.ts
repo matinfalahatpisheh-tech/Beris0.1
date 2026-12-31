@@ -399,6 +399,8 @@ export interface InvoiceRecord extends ComputedInvoice {
   createdBy: string;
   createdAt: string;
   confirmedAt?: string;
+  /** Who posted the document; documents posted before this was recorded do not have it. */
+  confirmedBy?: string;
   reversedByEntryId?: string;
   moadianStatus?: MoadianPrepResult;
   version?: number;

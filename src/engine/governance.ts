@@ -185,11 +185,12 @@ export function computeAnomalyAndCollusionRadar(
     });
   }
 
-  // 3. Approval-limit breaches by non-owner users
+  // 3. Approval-limit breaches by non-owner users. The limit binds whoever posted the document, not
+  // whoever prepared it: a large draft that the owner posts is the normal route, not a breach.
   const policyByUser = new Map(userPolicies.map((p) => [p.userId, p]));
   for (const inv of invoices) {
-    if (inv.status !== 'confirmed') continue;
-    const pol = policyByUser.get(inv.createdBy);
+    if (inv.status !== 'confirmed' || !inv.confirmedBy) continue;
+    const pol = policyByUser.get(inv.confirmedBy);
     if (pol && pol.role !== 'admin' && inv.grandTotalRial > pol.approvalLimitRial) {
       alerts.push({
         id: `limit_${inv.id}`,
