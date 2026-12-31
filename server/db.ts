@@ -52,6 +52,7 @@ import {
   ensureMedicalDemoBusiness,
   shouldSeedDemoFixtures,
 } from './seedMedical.ts';
+import { MULTIBUSINESS_DEMO_IMPORT_ID, seedMultiBusinessDataset } from './seedMultiBusiness.ts';
 
 /** BERIS_DB_PATH points a command-line run at another file; the app itself always uses data/business.db. */
 const DB_PATH = path.resolve(process.cwd(), process.env.BERIS_DB_PATH || path.join('data', 'business.db'));
@@ -321,11 +322,36 @@ export function initDatabase(): void {
   runMigrations(db);
 
   const countRow = db.prepare('SELECT COUNT(*) as cnt FROM businesses').get() as { cnt: number };
-  if (countRow.cnt === 0 && shouldSeedDemoFixtures()) {
-    seedInitialData();
+  const multiBusinessDemo = process.env.BERIS_MULTI_BUSINESS_DEMO === '1';
+
+  if (multiBusinessDemo) {
+    if (!shouldSeedDemoFixtures()) {
+      throw new Error('محیط هفت‌کسب‌وکاره فقط در حالت توسعه مجاز است.');
+    }
+    const imported = db.prepare('SELECT business_count FROM demo_dataset_imports WHERE id = ?')
+      .get(MULTIBUSINESS_DEMO_IMPORT_ID) as { business_count: number } | undefined;
+    if (!imported) {
+      if (countRow.c !== 0) {
+        throw new Error(
+          'پایگاه دادهٔ محیط نمونه متعلق به seed قبلی است. سرور را متوقف و فقط data/demo-business.db را حذف کن؛ سپس دوباره اجرا کن.'
+        );
+      }
+      const archivePath = process.env.BERIS_MULTI_BUSINESS_ARCHIVE?.trim();
+      if (!archivePath) {
+        throw new Error('مسیر بستهٔ Beris_MultiBusiness_TestData_v1.zip تنظیم نشده است.');
+      }
+      seedMultiBusinessDataset(db, archivePath);
+    } else if (Number(imported.business_count) !== 7 || countRow.c !== 7) {
+      throw new Error('وضعیت پایگاه دادهٔ هفت‌کسب‌وکاره ناسازگار است؛ محیط نمونه را بازنشانی کن.');
+    }
+  } else {
+    if (countRow.c === 0 && shouldSeedDemoFixtures()) {
+      seedInitialData();
+    }
+    ensureDefaultWarehousesAndMemoriesForBahar(db);
+    ensureMedicalDemoBusiness(db);
   }
-  ensureDefaultWarehousesAndMemoriesForBahar(db);
-  ensureMedicalDemoBusiness(db);
+
   ensureOpeningValuationLayers(db);
   ensureDefaultPoliciesAndPods(db);
 }

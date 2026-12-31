@@ -320,6 +320,8 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
   const nowIso = new Date().toISOString();
   const today = todayIsoDate();
   const extraTables = [
+    'businesses',
+    'users',
     'monthly_kpis',
     'cash_shift_closings',
     'cafe_recipe_lines',
@@ -932,7 +934,7 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
     }
 
     const extraSourceId = (row: SourceRow, index: number): string => {
-      for (const key of ['scenario_id', 'project_id', 'document_id', 'line_id', 'period', 'work_item_id', 'id']) {
+      for (const key of ['scenario_id', 'project_id', 'document_id', 'line_id', 'period', 'work_item_id', 'business_id', 'user_id', 'id']) {
         if (row[key] !== undefined && row[key] !== null && text(row[key])) return text(row[key]);
       }
       return 'row_' + String(index + 1).padStart(8, '0');
