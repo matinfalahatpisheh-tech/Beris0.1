@@ -2,9 +2,9 @@ name: Beris CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, full-project]
   push:
-    branches: [main]
+    branches: [main, full-project, 'feat/**']
 
 permissions:
   contents: read
