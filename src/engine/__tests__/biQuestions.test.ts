@@ -130,8 +130,13 @@ describe('questions the dashboard can answer from the books', () => {
       { partyId: 's1', partyName: 'تأمین‌کننده', partyType: 'supplier', netReceivableRial: -8_000_000 },
       { partyId: 'p2', partyName: 'مشتری ب', partyType: 'customer', netReceivableRial: 6_000_000 },
     ] as PartyBalanceSummary[];
-    const answer = runBiAnalysis('receivables', { ...data, partyBalances: balances });
+    const answer = runBiAnalysis('receivables', { ...data, partyBalances: balances }, { access: { wholeBusiness: true } });
     expect(answer.points.map((p) => p.label)).toEqual(['مشتری ب', 'مشتری الف']);
+    // Balances come from the whole ledger. Someone who is not sent it is told so, not told that nobody owes.
+    const scoped = runBiAnalysis('receivables', { ...data, partyBalances: balances });
+    expect(scoped.points).toEqual([]);
+    expect(scoped.summaryFa).toMatch(/دسترسی/);
+    expect(scoped.summaryFa).not.toMatch(/وجود ندارد/);
   });
 
   it('says so plainly when there is nothing to show, instead of an empty chart', () => {
