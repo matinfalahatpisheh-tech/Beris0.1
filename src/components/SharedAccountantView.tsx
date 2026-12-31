@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { BookOpen, Lock, Printer, ShieldCheck } from 'lucide-react';
 import { jalaliDateLabel } from '../engine/jalali.ts';
 import { formatToman } from '../engine/money.ts';
 import { toPersianDigits } from '../engine/persian.ts';
 import { fetchApiJson } from '../lib/apiClient.ts';
+import { ListPager, usePagedList } from './os/ListPager.tsx';
 
 interface SharedPayload {
   businessName: string;
@@ -47,7 +49,8 @@ interface SharedPayload {
   }>;
 }
 
-const JOURNAL_PAGE_SIZE = 50;
+/** Whole entries on one screenful (docs/design-tokens.md, section 14). */
+const JOURNAL_PAGE_SIZE = 4;
 
 interface SharedAccountantViewProps {
   shareToken: string;
@@ -58,7 +61,20 @@ export function SharedAccountantView({ shareToken, onExitToApp }: SharedAccounta
   const [data, setData] = useState<SharedPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [journalVisible, setJournalVisible] = useState(JOURNAL_PAGE_SIZE);
+  const journalPages = usePagedList(data?.journals ?? [], JOURNAL_PAGE_SIZE, 'journal');
+  // On paper there is no next page to press: printing takes every entry.
+  const [printing, setPrinting] = useState(false);
+  useEffect(() => {
+    // The browser lays the sheet out as soon as the handler returns, so the list must be whole by then.
+    const start = () => flushSync(() => setPrinting(true));
+    const end = () => setPrinting(false);
+    window.addEventListener('beforeprint', start);
+    window.addEventListener('afterprint', end);
+    return () => {
+      window.removeEventListener('beforeprint', start);
+      window.removeEventListener('afterprint', end);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -225,7 +241,7 @@ export function SharedAccountantView({ shareToken, onExitToApp }: SharedAccounta
               خلاصه‌ها بر پایه همه اسناد محاسبه شده‌اند.
             </p>
           )}
-          {data.journals.slice(0, journalVisible).map((entry) => (
+          {(printing ? data.journals : journalPages.items).map((entry) => (
             <div key={entry.id} className="soft-card p-4 overflow-x-auto">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-[var(--border-hairline)] text-xs">
                 <span className="font-semibold">{entry.description}</span>
@@ -245,17 +261,7 @@ export function SharedAccountantView({ shareToken, onExitToApp }: SharedAccounta
               </table>
             </div>
           ))}
-          {data.journals.length > journalVisible && (
-            <div className="flex justify-center no-print">
-              <button
-                type="button"
-                onClick={() => setJournalVisible((n) => n + JOURNAL_PAGE_SIZE)}
-                className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
-              >
-                نمایش بیشتر ({toPersianDigits(data.journals.length - journalVisible)})
-              </button>
-            </div>
-          )}
+          <ListPager paged={journalPages} className="no-print" />
         </section>
       </div>
     </div>

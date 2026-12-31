@@ -8,6 +8,7 @@ import type { CheckRecord, CheckStatus, Party } from '../engine/types.ts';
 import { prepareUploadImageDataUrl } from '../lib/imageUpload.ts';
 import { chequeClearedQuestion } from './chequeWords.ts';
 import { ConfirmAction } from './os/ConfirmAction.tsx';
+import { ListPager, LIST_PAGE_SIZE, usePagedList } from './os/ListPager.tsx';
 import { MoreDetails } from './os/MoreDetails.tsx';
 
 interface ChecksViewProps {
@@ -20,8 +21,6 @@ interface ChecksViewProps {
   onOpenNewCheck: () => void;
   onScanCheckPhoto: (imageDataUrl: string) => Promise<void>;
 }
-
-const CHECKS_PAGE_SIZE = 60;
 
 const STATUS_META: Record<
   CheckStatus,
@@ -127,10 +126,9 @@ export function ChecksView({
     return filtered.sort((a, b) => a.dueDateIso.localeCompare(b.dueDateIso));
   }, [checks, directionFilter, statusFilter, searchQuery]);
 
-  const [visibleCount, setVisibleCount] = useState(CHECKS_PAGE_SIZE);
-  useEffect(() => {
-    setVisibleCount(CHECKS_PAGE_SIZE);
-  }, [directionFilter, statusFilter, searchQuery]);
+  const listKey = `${directionFilter}|${statusFilter}|${searchQuery}`;
+  const checkPages = usePagedList(sortedByDue, LIST_PAGE_SIZE, listKey);
+  const timelinePages = usePagedList(sortedByDue, 6, listKey);
 
   return (
     <div className="space-y-5 pb-8">
@@ -284,7 +282,7 @@ export function ChecksView({
           <section className="soft-card p-4">
             <div className="text-sm font-semibold mb-3">خط زمانی سررسیدهای پیش‌رو</div>
             <div className="flex items-stretch gap-3 overflow-x-auto pb-1">
-              {sortedByDue.map((chk) => {
+              {timelinePages.items.map((chk) => {
                 const stage = getCheckReminderStage(chk.dueDateIso, today);
                 const meta = STATUS_META[chk.status];
                 const StatusIcon = meta.icon;
@@ -321,6 +319,7 @@ export function ChecksView({
                 );
               })}
             </div>
+            <ListPager paged={timelinePages} />
           </section>
         )}
 
@@ -334,7 +333,7 @@ export function ChecksView({
         {sortedByDue.length === 0 && (
           <p className="p-6 text-center text-sm text-[var(--text-secondary)]">چکی با این فیلتر پیدا نشد.</p>
         )}
-        {sortedByDue.slice(0, visibleCount).map((chk) => {
+        {checkPages.items.map((chk) => {
           const meta = STATUS_META[chk.status];
           const StatusIcon = meta.icon;
           const stage = getCheckReminderStage(chk.dueDateIso, today);
@@ -344,7 +343,7 @@ export function ChecksView({
             <div
               key={chk.id}
               onClick={() => onSelectCheck(chk)}
-              className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-[var(--bg-canvas)]/50 transition-colors cursor-pointer"
+              className="px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-x-4 gap-y-2 hover:bg-[var(--bg-canvas)]/50 transition-colors cursor-pointer"
             >
               <div className="flex items-start gap-3 min-w-0">
                 <div className="w-10 h-10 rounded-xl bg-[var(--bg-canvas)] flex items-center justify-center shrink-0">
@@ -419,17 +418,7 @@ export function ChecksView({
             </div>
           );
         })}
-        {sortedByDue.length > visibleCount && (
-          <div className="p-3 flex justify-center">
-            <button
-              type="button"
-              onClick={() => setVisibleCount((n) => n + CHECKS_PAGE_SIZE)}
-              className="min-h-[38px] px-5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-medium cursor-pointer"
-            >
-              نمایش بیشتر ({toPersianDigits(sortedByDue.length - visibleCount)})
-            </button>
-          </div>
-        )}
+        <ListPager paged={checkPages} className="px-4 pb-3" />
       </div>
     </div>
   );
