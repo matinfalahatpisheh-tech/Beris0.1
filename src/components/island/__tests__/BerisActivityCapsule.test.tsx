@@ -205,7 +205,7 @@ describe('BerisActivityCapsule', () => {
     await screen.findByTestId('beris-activity-capsule');
 
     act(() => window.dispatchEvent(new Event(BERIS_CAPSULE_PREFERENCES_EVENT)));
-    expect(screen.getByRole('button', { name: 'شخصی‌سازی فعالیت‌ها' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'بستن تنظیمات نمایش' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /اسناد/ }));
     let stored = JSON.parse(window.localStorage.getItem('beris.activity-prefs.business-1.buyer-1') ?? '{}');
