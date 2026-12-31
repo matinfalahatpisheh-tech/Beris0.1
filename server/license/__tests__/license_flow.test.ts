@@ -112,6 +112,16 @@ describe('activating Beris online', () => {
     expect(store.list().map((row) => row.valid_until_iso)).toEqual(['2027-12-30T08:00:00.000Z', null]);
   });
 
+  it('does not bind a licence to something that is not a computer id', () => {
+    const key = store.create({ customer: 'پخش بهار' });
+    for (const machineId of [123, ['pc-1'], { id: 'pc-1' }, '   ', 'x'.repeat(500)]) {
+      expect(store.activate({ licenseKey: key, machineId: machineId as never }, privateKeyPem)).toMatchObject({ ok: false });
+    }
+    expect(store.list()[0].machine_id).toBeNull();
+    // The real computer can still take it.
+    expect(store.activate({ licenseKey: key, machineId: 'pc-1' }, privateKeyPem).ok).toBe(true);
+  });
+
   it('says so when the licence server cannot be reached', async () => {
     const offline = (async () => { throw new Error('network'); }) as unknown as typeof fetch;
     await expect(activateLicense('BRS-AAAA-BBBB-CCCC', machine('pc-1'), offline)).rejects.toMatchObject({ statusCode: 503 });

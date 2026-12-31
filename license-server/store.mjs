@@ -12,6 +12,7 @@ export function newLicenseKey() {
 }
 
 export const normalizeKey = (value) => String(value ?? '').trim().toUpperCase();
+const MACHINE_ID_MAX = 128;
 
 /** @param {string} file path of the SQLite file, or ':memory:' */
 export function openStore(file) {
@@ -48,8 +49,11 @@ export function openStore(file) {
     },
     /** First activation binds the licence to that computer; later calls from the same computer confirm it. */
     activate({ licenseKey, machineId, nowIso = new Date().toISOString() }, privateKeyPem) {
+      // A computer id is a short piece of text. Anything else would bind the licence to a computer
+      // that does not exist and lock the real one out until the licence is released.
+      if (typeof machineId !== 'string' || !machineId.trim() || machineId.length > MACHINE_ID_MAX) return { ok: false, reason: 'bad_request' };
       const row = find(licenseKey);
-      if (!row || !String(machineId ?? '').trim()) return { ok: false, reason: 'unknown' };
+      if (!row) return { ok: false, reason: 'unknown' };
       if (row.revoked) return { ok: false, reason: 'revoked' };
       if (row.valid_until_iso && Date.parse(nowIso) > Date.parse(row.valid_until_iso)) return { ok: false, reason: 'expired' };
       if (row.machine_id && row.machine_id !== machineId) return { ok: false, reason: 'other_machine' };
