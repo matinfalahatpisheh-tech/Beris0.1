@@ -1,14 +1,46 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertCircle, Check, CheckCircle2, ChevronDown, Clock, FileText, Package, RefreshCw, Sparkles, Timer, Users, X } from 'lucide-react';
-import type { CapsuleEvent } from '../os/capsuleTypes.ts';
+import type { CapsuleActivityStatus, CapsuleEvent, CapsuleEventKind } from '../os/capsuleTypes.ts';
 import { filterPermittedCapsuleActions } from '../os/capsuleTypes.ts';
-import { BERIS_TIMER_REQUEST_EVENT, ISLAND_HEADER_SLOT_ID, ISLAND_MOBILE_CAPSULE_SLOT_ID } from './slotIds.ts';
-import { getTimerElapsedSeconds, getTimerRemainingSeconds, selectCapsulePresentation, type CapsuleAudienceContext, type CapsuleTimerState } from './activityPresentation.ts';
+import { BERIS_CAPSULE_PREFERENCES_EVENT, BERIS_TIMER_REQUEST_EVENT, ISLAND_HEADER_SLOT_ID, ISLAND_MOBILE_CAPSULE_SLOT_ID } from './slotIds.ts';
+import { getTimerElapsedSeconds, getTimerRemainingSeconds, selectCapsulePresentation, type CapsuleAudienceContext, type CapsulePresetPreferences, type CapsuleTimerState } from './activityPresentation.ts';
 import './activity-capsule.css';
 
 type CapsuleTarget = NonNullable<CapsuleEvent['target']>;
 const PERSONAL_TIMER_EVENT_ID = 'beris-personal-timer';
+const ACTIVITY_KINDS: Array<{ kind: CapsuleEventKind; fa: string; en: string }> = [
+  { kind: 'command', fa: 'فرمان‌ها', en: 'Commands' },
+  { kind: 'document', fa: 'اسناد', en: 'Documents' },
+  { kind: 'cheque', fa: 'چک‌ها', en: 'Cheques' },
+  { kind: 'stock', fa: 'انبار', en: 'Inventory' },
+  { kind: 'reminder', fa: 'یادآورها و زمان‌سنج', en: 'Reminders and timers' },
+  { kind: 'approval', fa: 'تأییدها', en: 'Approvals' },
+  { kind: 'sync', fa: 'همگام‌سازی', en: 'Sync' },
+  { kind: 'system', fa: 'وضعیت سیستم', en: 'System status' },
+];
+
+function capsulePreferencesKey(businessId: string, userId: string): string {
+  return 'beris.activity-prefs.' + encodeURIComponent(businessId) + '.' + encodeURIComponent(userId);
+}
+
+function readCapsulePreferences(key: string): CapsulePresetPreferences {
+  if (typeof window === 'undefined') return {};
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(key) ?? '{}') as Partial<CapsulePresetPreferences>;
+    const kinds = new Set(ACTIVITY_KINDS.map((item) => item.kind));
+    return {
+      hiddenKinds: Array.isArray(parsed.hiddenKinds)
+        ? parsed.hiddenKinds.filter((kind): kind is CapsuleEventKind => typeof kind === 'string' && kinds.has(kind as CapsuleEventKind))
+        : [],
+      pinnedEventIds: Array.isArray(parsed.pinnedEventIds)
+        ? parsed.pinnedEventIds.filter((id): id is string => typeof id === 'string' && id.length > 0).slice(0, 20)
+        : [],
+    };
+  } catch {
+    return {};
+  }
+}
 
 function timerStorageKey(businessId: string, userId: string): string {
   return 'beris.personal-timer.' + encodeURIComponent(businessId) + '.' + encodeURIComponent(userId);
@@ -43,7 +75,7 @@ function formatTimer(seconds: number, isEn: boolean): string {
   const minutes = Math.floor(safe / 60);
   const remainder = safe % 60;
   const value = String(minutes).padStart(2, '0') + ':' + String(remainder).padStart(2, '0');
-  return isEn ? value : value.replace(/\\d/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)]);
+  return isEn ? value : value.replace(/\d/g, (digit) => '۰۱۲۳۴۵۶۷۸۹'[Number(digit)]);
 }
 
 interface BerisActivityCapsuleProps {
@@ -144,7 +176,27 @@ export function BerisActivityCapsule({
   onUndoInvoice,
 }: BerisActivityCapsuleProps) {
   const [expanded, setExpanded] = useState(false);
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
   const portalTarget = useCapsulePortalTarget();
+  const preferencesKey = useMemo(() => capsulePreferencesKey(businessId, userId), [businessId, userId]);
+  const [preferences, setPreferences] = useState<CapsulePresetPreferences>(() => readCapsulePreferences(capsulePreferencesKey(businessId, userId)));
+
+  useEffect(() => {
+    setPreferences(readCapsulePreferences(preferencesKey));
+  }, [preferencesKey]);
+
+  useEffect(() => {
+    try { window.localStorage.setItem(preferencesKey, JSON.stringify(preferences)); } catch { /* private storage */ }
+  }, [preferencesKey, preferences]);
+
+  useEffect(() => {
+    const open = () => {
+      setPreferencesOpen(true);
+      setExpanded(true);
+    };
+    window.addEventListener(BERIS_CAPSULE_PREFERENCES_EVENT, open);
+    return () => window.removeEventListener(BERIS_CAPSULE_PREFERENCES_EVENT, open);
+  }, []);
   const storageKey = useMemo(() => timerStorageKey(businessId, userId), [businessId, userId]);
   const [timer, setTimer] = useState<CapsuleTimerState | null>(() => readTimer(timerStorageKey(businessId, userId)));
   const [clockNow, setClockNow] = useState(() => Date.now());
@@ -221,14 +273,14 @@ export function BerisActivityCapsule({
     () => [...(capsuleEvent ? [capsuleEvent] : []), ...backgroundTasks, ...(timerEvent ? [timerEvent] : [])],
     [capsuleEvent, backgroundTasks, timerEvent]
   );
-  const presentation = useMemo(() => selectCapsulePresentation(events, context), [events, context]);
+  const presentation = useMemo(() => selectCapsulePresentation(events, context, preferences), [events, context, preferences]);
   const event = presentation.primary;
   const actions = useMemo(
     () => event ? filterPermittedCapsuleActions(event.actions, grantedPermissions).slice(0, 1) : [],
     [event, grantedPermissions]
   );
 
-  useEffect(() => setExpanded(false), [event?.id]);
+  useEffect(() => { if (!preferencesOpen) setExpanded(false); }, [event?.id, preferencesOpen]);
 
   const fallbackTitle = (isRecordingVoice ? (isEn ? 'Listening for your command' : 'در حال شنیدن فرمان صوتی') : '')
     || (commandBusy ? (isEn ? 'Beris is working on your request' : 'بریس در حال بررسی درخواست') : '')
@@ -238,13 +290,13 @@ export function BerisActivityCapsule({
         ? (isEn ? 'Last saved invoice' : 'آخرین فاکتور ثبت‌شده')
         : '');
 
-  if (!portalTarget || (!event && !fallbackTitle)) return null;
+  if (!portalTarget || (!event && !fallbackTitle && !preferencesOpen)) return null;
 
   const isPrivate = Boolean(event && event.privacy !== 'summary');
-  const title = event ? (isPrivate ? labelForKind(event.kind, isEn) : event.title) : fallbackTitle;
+  const title = preferencesOpen && !event ? (isEn ? 'Activity display settings' : 'تنظیم نمایش فعالیت‌ها') : event ? (isPrivate ? labelForKind(event.kind, isEn) : event.title) : fallbackTitle;
   const subtitle = event && !isPrivate ? event.subtitle : undefined;
-  const Icon = event ? iconForKind(event.kind) : isRecordingVoice ? Timer : commandBusy ? Sparkles : isOffline ? RefreshCw : Clock;
-  const status = event?.id === PERSONAL_TIMER_EVENT_ID ? (timer?.pausedAtIso ? (isEn ? 'Paused' : 'متوقف') : formatTimer(timerRemaining, isEn)) : event ? statusLabel(event, isEn) : isRecordingVoice
+  const Icon = event ? iconForKind(event.kind) : preferencesOpen ? Sparkles : isRecordingVoice ? Timer : commandBusy ? Sparkles : isOffline ? RefreshCw : Clock;
+  const status = preferencesOpen && !event ? (isEn ? 'Personal presentation preferences' : 'تنظیمات شخصی همین کاربر') : event?.id === PERSONAL_TIMER_EVENT_ID ? (timer?.pausedAtIso ? (isEn ? 'Paused' : 'متوقف') : formatTimer(timerRemaining, isEn)) : event ? statusLabel(event, isEn) : isRecordingVoice
     ? (isEn ? 'Listening' : 'در حال شنیدن')
     : commandBusy ? (isEn ? 'Working' : 'در حال انجام')
     : pendingQueueCount > 0
@@ -272,6 +324,27 @@ export function BerisActivityCapsule({
     });
   };
   const finishTimer = () => setTimer(null);
+  const toggleActivityKind = (kind: CapsuleEventKind) => {
+    setPreferences((current) => {
+      const hidden = new Set(current.hiddenKinds ?? []);
+      if (hidden.has(kind)) hidden.delete(kind);
+      else hidden.add(kind);
+      return { ...current, hiddenKinds: [...hidden] };
+    });
+  };
+  const togglePinnedActivity = () => {
+    if (!event) return;
+    setPreferences((current) => {
+      const pinned = current.pinnedEventIds ?? [];
+      return {
+        ...current,
+        pinnedEventIds: pinned.includes(event.id)
+          ? pinned.filter((id) => id !== event.id)
+          : [...pinned, event.id].slice(-20),
+      };
+    });
+  };
+  const resetActivityPreferences = () => setPreferences({ hiddenKinds: [], pinnedEventIds: [] });
   const progressLabel = progress === null ? '' : String(Math.round(progress * 100));
 
   const content = (
@@ -385,6 +458,57 @@ export function BerisActivityCapsule({
                 </button>
               );
             })}
+
+            <button
+              type="button"
+              className="beris-activity-capsule-preferences-trigger"
+              aria-expanded={preferencesOpen}
+              onClick={() => {
+                setPreferencesOpen((value) => !value);
+                setExpanded(true);
+              }}
+            >
+              {preferencesOpen ? (isEn ? 'Close display settings' : 'بستن تنظیمات نمایش') : (isEn ? 'Personalize activities' : 'شخصی‌سازی فعالیت‌ها')}
+            </button>
+            {preferencesOpen && (
+              <div className="beris-activity-capsule-preferences" role="group" aria-label={isEn ? 'Activity display preferences' : 'تنظیم نمایش فعالیت‌ها'}>
+                <p className="beris-activity-capsule-subtitle">
+                  {isEn ? 'Choose which activity types appear in your capsule. This changes display only, not permissions.' : 'تعیین کن چه نوع فعالیت‌هایی در کپسول دیده شوند. این تنظیم فقط نمایش را تغییر می‌دهد و مجوز دسترسی ایجاد نمی‌کند.'}
+                </p>
+                <div className="beris-activity-capsule-kind-grid">
+                  {ACTIVITY_KINDS.map((item) => {
+                    const visible = !(preferences.hiddenKinds ?? []).includes(item.kind);
+                    return (
+                      <button
+                        type="button"
+                        key={item.kind}
+                        aria-pressed={visible}
+                        className="beris-activity-capsule-kind-toggle"
+                        onClick={() => toggleActivityKind(item.kind)}
+                      >
+                        <span>{isEn ? item.en : item.fa}</span>
+                        <span>{visible ? (isEn ? 'Shown' : 'نمایش') : (isEn ? 'Hidden' : 'پنهان')}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {event && (
+                  <button
+                    type="button"
+                    className="beris-activity-capsule-action"
+                    aria-pressed={(preferences.pinnedEventIds ?? []).includes(event.id)}
+                    onClick={togglePinnedActivity}
+                  >
+                    {((preferences.pinnedEventIds ?? []).includes(event.id))
+                      ? (isEn ? 'Unpin this activity' : 'برداشتن سنجاق این فعالیت')
+                      : (isEn ? 'Pin this activity' : 'سنجاق‌کردن این فعالیت')}
+                  </button>
+                )}
+                <button type="button" className="beris-activity-capsule-dismiss" onClick={resetActivityPreferences}>
+                  {isEn ? 'Reset display preferences' : 'بازنشانی تنظیمات نمایش'}
+                </button>
+              </div>
+            )}
             {event && capsuleEvent?.id === event.id && onDismiss && (
               <button type="button" className="beris-activity-capsule-dismiss" onClick={onDismiss}>
                 <X size={14} />
