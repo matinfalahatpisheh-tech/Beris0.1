@@ -100,8 +100,10 @@ describe('validateSessionIdentityInDb (cached statements)', () => {
     db.prepare("UPDATE user_sessions SET revoked_at = ? WHERE token_jti = 'jti1'").run(now);
     const revoked = validateSessionIdentityInDb(db, payload);
     expect(revoked.ok).toBe(false);
-    // Unknown session row and unknown user: lenient (pure-token tests)
-    expect(validateSessionIdentityInDb(db, { userId: 'ghost', businessId: 'b1', role: 'owner', jti: 'nope' } as never).ok).toBe(true);
+    // A token whose session was never stored is refused, whoever it names (finding 2.16).
+    expect(validateSessionIdentityInDb(db, { userId: 'ghost', businessId: 'b1', role: 'owner', jti: 'nope' } as never).ok).toBe(false);
+    expect(validateSessionIdentityInDb(db, { userId: 'u1', businessId: 'b1', role: 'owner', jti: 'nope' } as never).ok).toBe(false);
+    expect(validateSessionIdentityInDb(db, { userId: 'u1', businessId: 'b1', role: 'owner' } as never).ok).toBe(false);
     db.prepare("UPDATE user_sessions SET revoked_at = NULL WHERE token_jti = 'jti1'").run();
     db.prepare("DELETE FROM users WHERE id = 'u1'").run();
     expect(validateSessionIdentityInDb(db, payload).ok).toBe(false);

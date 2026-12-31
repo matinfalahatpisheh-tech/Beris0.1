@@ -74,6 +74,8 @@ function setupMemDb() {
   insPol.run('u_owner', 'biz_a', 'مالک آلفا', 'admin', shift, 100_000_000_000, 1, now);
   insPol.run('u_acc', 'biz_a', 'حسابدار آلفا', 'accountant', shift, 50_000_000_000, 0, now);
   insPol.run('u_buyer', 'biz_a', 'خریدار آلفا', 'buyer', shift, 5_000_000, 0, now);
+  // A buyer orders for the warehouses of their policy only.
+  mem.prepare("UPDATE user_policies SET allowed_warehouse_ids_json = '[\"wh_main\"]' WHERE user_id = 'u_buyer'").run();
   insPol.run('u_wh', 'biz_a', 'انباردار آلفا', 'warehouse', shift, 5_000_000, 0, now);
   insPol.run('u_other', 'biz_b', 'مالک بتا', 'admin', shift, 100_000_000_000, 1, now);
 

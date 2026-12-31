@@ -21,7 +21,9 @@ import { suggestPurchaseProductMatches } from './src/engine/purchaseMatching.ts'
 import { normalizeTradeSettings } from './src/engine/trades.ts';
 import { assertValuationMethodChange } from './server/services/valuationMethodService.ts';
 import type {
+  InvoiceType,
   OcrReviewItem,
+  PartyType,
   UserRole,
 } from './src/engine/types.ts';
 import { rulesStatus } from './server/ai/config.ts';
@@ -50,12 +52,14 @@ import {
   insertAuditLogRow,
   listAllBusinesses,
 } from './server/db.ts';
-import { assertActorAmountLimit, resolveActorAuth } from './server/services/actorAuthorization.ts';
+import { assertActorAmountLimit, assertActorHolds, resolveActorAuth } from './server/services/actorAuthorization.ts';
 import { requirePermission, requireRole } from './server/services/authorizationService.ts';
 import { sodAudit } from './server/services/actorAuthorization.ts';
 import { registerBusinessTx } from './server/services/businessRegistrationService.ts';
 import { changeCheckStatusTx, createCheckTx } from './server/services/checkService.ts';
 import { createExpenseTx } from './server/services/expenseService.ts';
+import { assertCanEditParty } from './server/services/partyAccess.ts';
+import { canSeeReviewItem } from './server/services/recordVisibility.ts';
 import { createPartyTx } from './server/services/partyService.ts';
 import { createProductTx } from './server/services/productCatalogService.ts';
 import { completeFirstSignInTx, normalizeLoginName } from './server/services/userManagementService.ts';
@@ -909,10 +913,20 @@ app.post(
     }
 
     const party = db
-      .prepare('SELECT id, name, phone FROM parties WHERE id = ? AND business_id = ?')
-      .get(String(partyId), s.businessId) as { id: string; name: string; phone: string } | undefined;
+      .prepare('SELECT id, name, phone, type, assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?')
+      .get(String(partyId), s.businessId) as
+      | { id: string; name: string; phone: string; type: PartyType; assigned_salesperson_id: string | null }
+      | undefined;
     if (!party) {
       res.status(404).json({ error: 'طرف‌حساب انتخاب‌شده یافت نشد.' });
+      return;
+    }
+    // A message goes to a party the sender works with; the answer may name the party's number.
+    try {
+      assertCanEditParty(db, s, { type: party.type, assignedSalespersonId: party.assigned_salesperson_id });
+    } catch (err) {
+      if (!(err instanceof HttpServiceError)) throw err;
+      res.status(err.statusCode).json({ error: err.message });
       return;
     }
 
@@ -1125,6 +1139,38 @@ app.get('/api/ai/status', requireAuth, async (req: AuthenticatedRequest, res) =>
   }
 });
 
+type AiParty = { id: string; name: string; type: string };
+type AiProduct = { id: string; name: string; unit: string; unitPriceRial: number; sku?: string | null };
+
+/**
+ * The parties and products an AI route may recognise for this person, and so name to the model or back
+ * to them: the ones their own workspace shows. When the scope cannot be read, nothing is recognised.
+ */
+function aiCatalogFor(s: { userId: string; businessId: string; name: string; role: UserRole }): {
+  parties: AiParty[];
+  products: AiProduct[];
+} {
+  try {
+    const snapshot = getUserScopedWorkspaceSnapshot(
+      db,
+      { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+      { includeWorkTasks: false }
+    );
+    return {
+      parties: snapshot.parties.map((p) => ({ id: p.id, name: p.name, type: p.type })),
+      products: snapshot.products.map((p) => ({
+        id: p.id,
+        name: p.name,
+        unit: p.unit,
+        unitPriceRial: p.unitPriceRial,
+        sku: p.sku,
+      })),
+    };
+  } catch {
+    return { parties: [], products: [] };
+  }
+}
+
 // AI Command Parser (never computes numbers; understands full scoped business context!)
 app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
@@ -1213,19 +1259,10 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
       pendingReviewsCount: snapshot.reviewQueue.filter((r) => r.status === 'pending').length,
     };
   } catch {
-    const rawParties = db
-      .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
-      .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
-    const rawProducts = db
-      .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
-      .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
-    scopedParties = rawParties;
-    scopedProducts = rawProducts.map((p) => ({
-      id: p.id,
-      name: p.name,
-      unit: p.unit,
-      unitPriceRial: p.unit_price_rial,
-    }));
+    // The scope could not be read: the command is parsed without knowing any party or product.
+    scopedParties = [];
+    scopedProducts = [];
+    businessSummary = undefined;
   }
 
   try {
@@ -1345,26 +1382,12 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
     return;
   }
 
-  const parties = db
-    .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
-  const products = db
-    .prepare('SELECT id, name, unit, unit_price_rial, sku FROM products WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number; sku?: string | null }>;
+  const { parties, products } = aiCatalogFor(s);
 
   try {
     const { result: parsed, aiStatus } = await runAiTask(
       providerMode === 'local' ? 'local' : undefined,
-      (provider) =>
-      provider.parseCommand(transcript, {
-        parties,
-        products: products.map((p) => ({
-          id: p.id,
-          name: p.name,
-          unit: p.unit,
-          unitPriceRial: p.unit_price_rial,
-        })),
-      }),
+      (provider) => provider.parseCommand(transcript, { parties, products }),
       await localAiFor(db, s.businessId)
     );
 
@@ -1551,6 +1574,18 @@ app.get(
 app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { imageDataUrl, title = 'سند فاکتور جدید', providerMode } = req.body ?? {};
+  // Nobody puts into the review queue a document they could not see there afterwards.
+  let mayQueue: (invoiceType: InvoiceType) => boolean = () => false;
+  try {
+    const scannerAuth = resolveActorAuth(db, s);
+    mayQueue = (invoiceType) => canSeeReviewItem(scannerAuth, { kind: 'invoice_photo', invoiceType });
+  } catch {
+    // The person's access could not be read: refused below.
+  }
+  if (!mayQueue('sale') && !mayQueue('purchase')) {
+    res.status(403).json({ error: 'نقش شما مجوز فرستادن سند به صف بررسی را ندارد.' });
+    return;
+  }
   const isImageData =
     typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/');
   const isPdfData =
@@ -1591,27 +1626,18 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
     }
   }
 
-  const parties = db
-    .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
-  const products = db
-    .prepare('SELECT id, name, unit, unit_price_rial, sku FROM products WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number; sku?: string | null }>;
+  const { parties, products } = aiCatalogFor(s);
 
   try {
     const { result: extracted, aiStatus } = await readWithAi(
       providerMode === 'local' ? 'local' : undefined,
-      (provider) => provider.extractInvoiceFromImage(base64Data, mimeType, {
-      parties,
-      products: products.map((p) => ({
-        id: p.id,
-        name: p.name,
-        unit: p.unit,
-        unitPriceRial: p.unit_price_rial,
-      })),
-      }),
+      (provider) => provider.extractInvoiceFromImage(base64Data, mimeType, { parties, products }),
       await localAiFor(db, s.businessId)
     );
+    if (!mayQueue(extracted.invoiceType)) {
+      res.status(403).json({ error: 'این نوع سند در محدوده کاری شما نیست؛ آن را به همکار مسئول بدهید.' });
+      return;
+    }
 
     const expectedPartyType =
       extracted.invoiceType === 'purchase' || extracted.invoiceType === 'purchase_return'
@@ -1708,6 +1734,14 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
 app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { imageDataUrl, providerMode } = req.body ?? {};
+  try {
+    assertActorHolds(db, s, ['finance.check.read'], 'خواندن عکس چک برای نقشی است که با چک‌ها کار می‌کند.');
+  } catch (err) {
+    res.status(err instanceof HttpServiceError ? err.statusCode : 403).json({
+      error: err instanceof HttpServiceError ? err.message : 'دسترسی شما برای این عملیات بررسی نشد.',
+    });
+    return;
+  }
   if (!imageDataUrl || typeof imageDataUrl !== 'string' || !imageDataUrl.startsWith('data:image/')) {
     res.status(400).json({ error: 'تصویر معتبر چک ارسال نشده است.' });
     return;
@@ -1728,25 +1762,12 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
     return;
   }
 
-  const parties = db
-    .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
-  const products = db
-    .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
+  const { parties, products } = aiCatalogFor(s);
 
   try {
     const { result: extracted, aiStatus } = await readWithAi(
       providerMode === 'local' ? 'local' : undefined,
-      (provider) => provider.extractCheckFromImage(base64Data, mimeType, {
-      parties,
-      products: products.map((p) => ({
-        id: p.id,
-        name: p.name,
-        unit: p.unit,
-        unitPriceRial: p.unit_price_rial,
-      })),
-      }),
+      (provider) => provider.extractCheckFromImage(base64Data, mimeType, { parties, products }),
       await localAiFor(db, s.businessId)
     );
 

@@ -355,6 +355,9 @@ export function createPurchaseOrderTx(
       .prepare('SELECT id FROM warehouses WHERE id = ? AND business_id = ?')
       .get(String(params.warehouseId), actor.businessId) as { id: string } | undefined;
     if (!warehouse) throw new HttpServiceError(404, 'انبار مقصد یافت نشد.');
+    if (!isWarehouseAllowedFailClosed(auth.scopes.warehouseScope, auth.scopes.allowedWarehouseIds, warehouse.id)) {
+      throw new HttpServiceError(403, 'انبار مقصد خارج از محدوده دسترسی شماست.');
+    }
 
     let independentlyApprovedRial = 0;
     if (params.requisitionId) {

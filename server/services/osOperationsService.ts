@@ -35,9 +35,10 @@ import type {
 } from '../../src/engine/types.ts';
 import { revokeAllUserSessions } from '../auth.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
-import { assertActorPermission, enforceSegregationOfDuties, sodAudit } from './actorAuthorization.ts';
+import { assertActorPermission, enforceSegregationOfDuties, resolveActorAuth, sodAudit } from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { assertPostingDateOpen } from './periodLock.ts';
+import { canSeeReviewItem } from './recordVisibility.ts';
 import { runInTransaction } from './transaction.ts';
 import { roleLabelFa } from '../../src/engine/auditText.ts';
 
@@ -637,12 +638,18 @@ export function addPodPinnedNoteTx(
       throw new HttpServiceError(400, 'متن یادداشت سنجاق‌شده الزامی است.');
     }
     const row = db
-      .prepare('SELECT id, name_fa, pinned_notes_json FROM work_pods WHERE id = ? AND business_id = ?')
+      .prepare('SELECT id, name_fa, member_user_ids_json, pinned_notes_json FROM work_pods WHERE id = ? AND business_id = ?')
       .get(params.podId, actor.businessId) as
-      | { id: string; name_fa: string; pinned_notes_json: string }
+      | { id: string; name_fa: string; member_user_ids_json: string; pinned_notes_json: string }
       | undefined;
     if (!row) {
       throw new HttpServiceError(404, 'غرفه کاری یافت نشد.');
+    }
+    // The notes are shown to the pod's members and the owner; nobody else adds to them or gets them back.
+    const auth = resolveActorAuth(db, actor);
+    const members = JSON.parse(row.member_user_ids_json) as string[];
+    if (!auth.active || (!auth.isOwnerOrAdmin && !members.includes(actor.userId))) {
+      throw new HttpServiceError(403, 'شما عضو این غرفه همکاری نیستید.');
     }
 
     const notes = JSON.parse(row.pinned_notes_json) as string[];
@@ -671,6 +678,8 @@ export function addPodPinnedNoteTx(
   });
 }
 
+const REVIEW_ITEM_OUT_OF_SCOPE_FA = 'این سند در محدوده کاری شما نیست.';
+
 export function verifyOcrReviewFieldsTx(
   db: DatabaseSync,
   actor: LifecycleActor,
@@ -687,6 +696,9 @@ export function verifyOcrReviewFieldsTx(
     }
 
     const item = JSON.parse(row.data_json) as OcrReviewItem;
+    if (!canSeeReviewItem(resolveActorAuth(db, actor), item)) {
+      throw new HttpServiceError(403, REVIEW_ITEM_OUT_OF_SCOPE_FA);
+    }
     const existingKeys = new Set<string>(item.verifiedFields ?? []);
     if (row.verified_fields_json) {
       try {
@@ -771,6 +783,14 @@ export function handoffOcrReviewToPodTx(
     }
 
     const memberUserIds = JSON.parse(podRow.member_user_ids_json) as string[];
+    const auth = resolveActorAuth(db, actor);
+    if (!canSeeReviewItem(auth, JSON.parse(revRow.data_json) as OcrReviewItem)) {
+      throw new HttpServiceError(403, REVIEW_ITEM_OUT_OF_SCOPE_FA);
+    }
+    // The same people who may hand anything else into this pod.
+    if (!auth.isOwnerOrAdmin && !auth.activeRoles.includes('accountant') && !memberUserIds.includes(actor.userId)) {
+      throw new HttpServiceError(403, 'شما عضو این غرفه همکاری نیستید.');
+    }
     let targetUserId = String(params.targetWarehouseUserId || '').trim();
     if (!targetUserId) {
       const fallbackMember = memberUserIds.find((uid) => uid !== actor.userId) ?? memberUserIds[0] ?? actor.userId;

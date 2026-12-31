@@ -1883,6 +1883,15 @@ const MIGRATIONS: Migration[] = [
       db.exec('ALTER TABLE warehouses ADD COLUMN office_id TEXT');
     },
   },
+  {
+    id: 48,
+    name: '048_idempotency_owner',
+    run: (db) => {
+      // Who sent the request and a hash of what it held, so a reused key cannot fetch another request's answer.
+      db.exec('ALTER TABLE idempotency_records ADD COLUMN user_id TEXT');
+      db.exec('ALTER TABLE idempotency_records ADD COLUMN request_hash TEXT');
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): string[] {

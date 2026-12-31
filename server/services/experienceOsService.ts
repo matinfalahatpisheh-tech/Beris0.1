@@ -12,6 +12,7 @@ import { effectiveRoleOf, resolveActorAuth } from './actorAuthorization.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 import {
+  isWorkTaskVisibleTo,
   listAiMissions,
   listWorkApprovals,
   listWorkTasks,
@@ -753,7 +754,8 @@ export function performDailyClosingActionTx(
         task.creator_id === actor.userId ||
         task.assignee_id === actor.userId ||
         !task.assignee_id;
-      if (!canDefer) {
+      // A task the person cannot see in their own list is not theirs to move either.
+      if (!canDefer || !isWorkTaskVisibleTo(db, actor, task.id)) {
         throw new HttpServiceError(403, 'مجوز انتقال این وظیفه به فردا را ندارید.');
       }
 

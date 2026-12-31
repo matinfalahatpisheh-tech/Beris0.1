@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { getRequestContext } from './requestContext.ts';
 
 let txDepth = 0;
 
@@ -49,9 +51,21 @@ export interface IdempotentExecutionResult<T> {
   replayed: boolean;
 }
 
+const KEY_REUSED_FA =
+  'این عملیات پیش‌تر با اطلاعات دیگری ثبت شده است. صفحه را تازه کنید و در صورت نیاز دوباره انجام دهید.';
+
+function requestHash(body: unknown): string | null {
+  if (body === undefined) return null;
+  return crypto.createHash('sha256').update(JSON.stringify(body) ?? '').digest('hex');
+}
+
 /**
  * Ensures financial/inventory mutations with the same Idempotency-Key within the same business,
  * HTTP method, and path execute at most once inside an atomic BEGIN IMMEDIATE transaction.
+ *
+ * The stored answer belongs to the person and the request that produced it: the same key from
+ * somebody else, or with other contents, gets 409 and never the first answer. The person and the
+ * body come from the request unless the caller names them.
  */
 export function executeIdempotentMutation<T>(
   db: DatabaseSync,
@@ -60,6 +74,8 @@ export function executeIdempotentMutation<T>(
     idempotencyKey?: string | null;
     method: string;
     path: string;
+    userId?: string;
+    requestBody?: unknown;
     execute: () => { statusCode?: number; body: T };
   }
 ): IdempotentExecutionResult<T> {
@@ -69,18 +85,28 @@ export function executeIdempotentMutation<T>(
     return { statusCode: res.statusCode ?? 200, body: res.body, replayed: false };
   }
 
+  const request = getRequestContext();
+  const userId = params.userId ?? request?.userId ?? null;
+  const bodyHash = requestHash('requestBody' in params ? params.requestBody : request?.requestBody);
+
   const outcome = runInTransaction(db, () => {
     const existing = db
       .prepare(
-        `SELECT status_code, response_json
+        `SELECT status_code, response_json, user_id, request_hash
          FROM idempotency_records
          WHERE business_id = ? AND idempotency_key = ? AND method = ? AND path = ?`
       )
       .get(params.businessId, cleanKey, params.method.toUpperCase(), params.path) as
-      | { status_code: number; response_json: string }
+      | { status_code: number; response_json: string; user_id: string | null; request_hash: string | null }
       | undefined;
 
     if (existing) {
+      // Rows written before the person and the contents were recorded cannot be compared.
+      const otherPerson = existing.user_id !== null && existing.user_id !== userId;
+      const otherRequest = existing.request_hash !== null && existing.request_hash !== bodyHash;
+      if (otherPerson || otherRequest) {
+        return { statusCode: 409, body: { error: KEY_REUSED_FA } as T, replayed: false };
+      }
       return {
         statusCode: existing.status_code,
         body: JSON.parse(existing.response_json) as T,
@@ -93,8 +119,8 @@ export function executeIdempotentMutation<T>(
 
     if (statusCode >= 200 && statusCode < 300) {
       db.prepare(
-        `INSERT INTO idempotency_records (business_id, idempotency_key, method, path, status_code, response_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO idempotency_records (business_id, idempotency_key, method, path, status_code, response_json, created_at, user_id, request_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         params.businessId,
         cleanKey,
@@ -102,7 +128,9 @@ export function executeIdempotentMutation<T>(
         params.path,
         statusCode,
         JSON.stringify(res.body),
-        new Date().toISOString()
+        new Date().toISOString(),
+        userId,
+        bodyHash
       );
     }
 

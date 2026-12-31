@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { isIsoDate, todayIsoDate } from '../../src/engine/jalali.ts';
 import { insertAuditLogRow } from '../db.ts';
+import { assertActorPermission, resolveActorAuth, seesWholeBusiness } from './actorAuthorization.ts';
 import { assertKeepsStock } from './catalogKindService.ts';
 import { getDefaultWarehouseId, HttpServiceError, loadProductsMap, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
@@ -164,6 +165,10 @@ export function assignExistingStockToBatchTx(
   p: { productId: string; warehouseId: string; qty: number; lotNumber: string; expiryDateIso: string; mfgDateIso?: string }
 ): BatchMove {
   return runInTransaction(db, () => {
+    // Finance and the owner label stock anywhere; anybody else only in a warehouse they move goods in.
+    if (!seesWholeBusiness(resolveActorAuth(db, actor))) {
+      assertActorPermission(db, actor, 'inventory.movement.create', { warehouseId: p.warehouseId });
+    }
     const product = loadProductsMap(db, actor.businessId, [p.productId]).get(p.productId);
     if (!product) throw new HttpServiceError(404, 'کالا یافت نشد.');
     assertKeepsStock(product);
