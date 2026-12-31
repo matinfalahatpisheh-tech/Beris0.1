@@ -1,62 +1,21 @@
 import type { Express } from 'express';
 import { logPartyActivityTx } from '../services/partyService.ts';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
-import type {
-  PartyType,
-  ProductTechnicalSpec,
-  ProductVariant,
-} from '../../src/engine/types.ts';
+import type { PartyType } from '../../src/engine/types.ts';
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { requireRole, resolveEffectiveAuthContext } from '../services/authorizationService.ts';
 import { appendAuditLog, db } from '../db.ts';
 import { assertKindChangeAllowed, parseProductKind } from '../services/catalogKindService.ts';
 import { HttpServiceError } from '../services/invoiceLifecycleService.ts';
+import {
+  assertSkuFree,
+  sanitizeStringArray,
+  sanitizeTechnicalSpecs,
+  sanitizeVariants,
+} from '../services/productCatalogService.ts';
 import { assertCanEditParty, canSetPartyTerms, withoutPartyTerms } from '../services/partyAccess.ts';
 import { runInTransaction } from '../services/transaction.ts';
 import { assertExpectedVersion, validateBase64Image, VersionConflictError } from '../middleware/security.ts';
-
-function sanitizeStringArray(input: unknown): string[] {
-  if (!Array.isArray(input)) return [];
-  return input
-    .map((item) => String(item ?? '').trim())
-    .filter((s) => s.length > 0)
-    .slice(0, 40);
-}
-
-function sanitizeTechnicalSpecs(input: unknown): ProductTechnicalSpec[] {
-  if (!Array.isArray(input)) return [];
-  return input
-    .map((item) => {
-      const obj = (item ?? {}) as Record<string, unknown>;
-      return {
-        key: String(obj.key ?? '').trim().slice(0, 80),
-        value: String(obj.value ?? '').trim().slice(0, 180),
-      };
-    })
-    .filter((s) => s.key.length > 0 && s.value.length > 0)
-    .slice(0, 30);
-}
-
-function sanitizeVariants(input: unknown): ProductVariant[] {
-  if (!Array.isArray(input)) return [];
-  return input
-    .map((item, idx) => {
-      const obj = (item ?? {}) as Record<string, unknown>;
-      return {
-        id: String(obj.id || `var_${idx + 1}`).trim(),
-        label: String(obj.label ?? '').trim().slice(0, 100),
-        sku: obj.sku ? String(obj.sku).trim().slice(0, 60) : undefined,
-        size: obj.size ? String(obj.size).trim().slice(0, 40) : undefined,
-        color: obj.color ? String(obj.color).trim().slice(0, 40) : undefined,
-        priceRial:
-          obj.priceRial !== undefined && Number.isSafeInteger(Number(obj.priceRial)) && Number(obj.priceRial) >= 0
-            ? Number(obj.priceRial)
-            : undefined,
-      };
-    })
-    .filter((v) => v.label.length > 0)
-    .slice(0, 40);
-}
 
 export function validateOptionalImageDataUrl(imageDataUrl: unknown): string | null | undefined {
   if (imageDataUrl === undefined) return undefined;
@@ -207,6 +166,16 @@ export function registerMasterDataRoutes(app: Express): void {
       const nowIso = new Date().toISOString();
       const nextVersion = Number(existing.version ?? 1) + 1;
       const sku = body.sku !== undefined ? String(body.sku).trim() || String(existing.sku) : String(existing.sku);
+      // Only a changed code is checked, so two old products that share one can still be saved.
+      if (sku !== String(existing.sku)) {
+        try {
+          assertSkuFree(db, s.businessId, sku, String(existing.id));
+        } catch (err) {
+          if (!(err instanceof HttpServiceError)) throw err;
+          res.status(err.statusCode).json({ error: err.message });
+          return;
+        }
+      }
       const unit = body.unit !== undefined ? String(body.unit).trim() || 'عدد' : String(existing.unit);
 
       const techSpecsJson =

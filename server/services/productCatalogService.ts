@@ -1,11 +1,62 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { todayIsoDate } from '../../src/engine/jalali.ts';
-import type { ProductKind } from '../../src/engine/types.ts';
+import type { ProductKind, ProductTechnicalSpec, ProductVariant } from '../../src/engine/types.ts';
 import { insertAuditLogRow } from '../db.ts';
 import { parseProductKind } from './catalogKindService.ts';
 import { postStockValueJournalTx } from './inventoryAdjustmentService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
+
+export function sanitizeStringArray(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  return input
+    .map((item) => String(item ?? '').trim())
+    .filter((s) => s.length > 0)
+    .slice(0, 40);
+}
+
+export function sanitizeTechnicalSpecs(input: unknown): ProductTechnicalSpec[] {
+  if (!Array.isArray(input)) return [];
+  return input
+    .map((item) => {
+      const obj = (item ?? {}) as Record<string, unknown>;
+      return {
+        key: String(obj.key ?? '').trim().slice(0, 80),
+        value: String(obj.value ?? '').trim().slice(0, 180),
+      };
+    })
+    .filter((s) => s.key.length > 0 && s.value.length > 0)
+    .slice(0, 30);
+}
+
+export function sanitizeVariants(input: unknown): ProductVariant[] {
+  if (!Array.isArray(input)) return [];
+  return input
+    .map((item, idx) => {
+      const obj = (item ?? {}) as Record<string, unknown>;
+      return {
+        id: String(obj.id || `var_${idx + 1}`).trim(),
+        label: String(obj.label ?? '').trim().slice(0, 100),
+        sku: obj.sku ? String(obj.sku).trim().slice(0, 60) : undefined,
+        size: obj.size ? String(obj.size).trim().slice(0, 40) : undefined,
+        color: obj.color ? String(obj.color).trim().slice(0, 40) : undefined,
+        priceRial:
+          obj.priceRial !== undefined && Number.isSafeInteger(Number(obj.priceRial)) && Number(obj.priceRial) >= 0
+            ? Number(obj.priceRial)
+            : undefined,
+      };
+    })
+    .filter((v) => v.label.length > 0)
+    .slice(0, 40);
+}
+
+/** A product code names one product of the business, whatever the letter case. */
+export function assertSkuFree(db: DatabaseSync, businessId: string, sku: string, exceptProductId = ''): void {
+  const other = db
+    .prepare('SELECT sku, name FROM products WHERE business_id = ? AND lower(sku) = lower(?) AND id != ? LIMIT 1')
+    .get(businessId, sku, exceptProductId) as { sku: string; name: string } | undefined;
+  if (other) throw new HttpServiceError(409, `کد کالای ${other.sku} برای «${other.name}» ثبت شده است؛ کد دیگری بدهید.`);
+}
 
 /** Adds goods or a service to the catalogue. `imageDataUrl` must already be validated by the caller. */
 export function createProductTx(
@@ -74,10 +125,24 @@ export function createProductTx(
     throw new HttpServiceError(400, 'قیمت و تعداد کالا باید عدد صحیح نامنفی باشد.');
   }
 
+  // Same rule as editing: a figure that is sent has to be a whole number from zero up.
   const optInt = (v: unknown): number | null => {
     if (v === undefined || v === null || v === '') return null;
     const n = Number(v);
-    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+    if (!Number.isSafeInteger(n) || n < 0) {
+      throw new HttpServiceError(400, 'مقادیر عددی قیمت، موجودی و ضرایب باید عدد صحیح نامنفی باشند.');
+    }
+    return n;
+  };
+  const optional = {
+    unitsPerBox: optInt(unitsPerBox),
+    boxesPerCarton: optInt(boxesPerCarton),
+    wholesalePriceRial: optInt(wholesalePriceRial),
+    institutionalPriceRial: optInt(institutionalPriceRial),
+    vipPriceRial: optInt(vipPriceRial),
+    safetyStock: optInt(safetyStock),
+    reorderPoint: optInt(reorderPoint),
+    leadTimeDays: optInt(leadTimeDays),
   };
 
   const id = `prd_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
@@ -85,36 +150,13 @@ export function createProductTx(
   let finalSku = providedSku;
   const nowIso = new Date().toISOString();
 
-  const cleanSpecs = Array.isArray(technicalSpecs)
-    ? technicalSpecs
-        .map((t) => {
-          const o = (t ?? {}) as Record<string, unknown>;
-          return { key: String(o.key ?? '').trim(), value: String(o.value ?? '').trim() };
-        })
-        .filter((t) => t.key && t.value)
-    : [];
-
-  const cleanVariants = Array.isArray(variants)
-    ? variants
-        .map((v, idx) => {
-          const o = (v ?? {}) as Record<string, unknown>;
-          return {
-            id: String(o.id || `var_${idx + 1}`),
-            label: String(o.label ?? '').trim(),
-            sku: o.sku ? String(o.sku).trim() : undefined,
-            size: o.size ? String(o.size).trim() : undefined,
-            color: o.color ? String(o.color).trim() : undefined,
-          };
-        })
-        .filter((v) => v.label)
-    : [];
-
-  const cleanSim = Array.isArray(similarProductIds) ? similarProductIds.map((x) => String(x)).filter(Boolean) : [];
-  const cleanSub = Array.isArray(substituteProductIds)
-    ? substituteProductIds.map((x) => String(x)).filter(Boolean)
-    : [];
+  const cleanSpecs = sanitizeTechnicalSpecs(technicalSpecs);
+  const cleanVariants = sanitizeVariants(variants);
+  const cleanSim = sanitizeStringArray(similarProductIds);
+  const cleanSub = sanitizeStringArray(substituteProductIds);
 
   runInTransaction(db, () => {
+    if (providedSku) assertSkuFree(db, s.businessId, providedSku);
     if (!providedSku) {
       // Default SKU is derived inside the transaction and probed until unused (deletions break COUNT-based numbering).
       const countRow = db
@@ -143,19 +185,19 @@ export function createProductTx(
       String(unit).trim() || 'عدد',
       String(purchaseUnit).trim() || null,
       String(saleUnit).trim() || null,
-      optInt(unitsPerBox),
-      optInt(boxesPerCarton),
+      optional.unitsPerBox,
+      optional.boxesPerCarton,
       String(packagingType).trim() || null,
       salePrice,
-      optInt(wholesalePriceRial),
-      optInt(institutionalPriceRial),
-      optInt(vipPriceRial),
+      optional.wholesalePriceRial,
+      optional.institutionalPriceRial,
+      optional.vipPriceRial,
       costPrice,
       qty,
       minThr,
-      isService ? null : optInt(safetyStock),
-      isService ? null : (optInt(reorderPoint) ?? minThr),
-      optInt(leadTimeDays) ?? 3,
+      isService ? null : optional.safetyStock,
+      isService ? null : (optional.reorderPoint ?? minThr),
+      optional.leadTimeDays ?? 3,
       String(brand).trim() || null,
       String(model).trim() || null,
       String(sizeSpec).trim() || null,
