@@ -352,9 +352,15 @@ export function createMixedSettlementTx(
     let allocatedAmountRial = 0;
     const seenInv = new Set<string>();
 
+    if (params.allocations != null && !Array.isArray(params.allocations)) {
+      throw new HttpServiceError(400, 'فهرست تخصیص فاکتورها معتبر نیست.');
+    }
     for (const al of params.allocations ?? []) {
-      const amountRial = Math.trunc(Number(al.amountRial));
-      if (!al.invoiceId || !Number.isSafeInteger(amountRial) || amountRial <= 0) continue;
+      const amountRial = Math.trunc(Number(al?.amountRial));
+      // Skipping such a row would post the money with no invoice while the person believes it is settled.
+      if (!al?.invoiceId || typeof al.invoiceId !== 'string' || !Number.isSafeInteger(amountRial) || amountRial <= 0) {
+        throw new HttpServiceError(400, 'یکی از ردیف‌های تخصیص فاکتور یا مبلغ معتبر ندارد؛ مبلغ تخصیص باید عدد صحیح بزرگ‌تر از صفر باشد.');
+      }
       if (seenInv.has(al.invoiceId)) {
         throw new HttpServiceError(400, 'یک فاکتور نمی‌تواند دوبار در تخصیص یک پرداخت تکرار شود.');
       }

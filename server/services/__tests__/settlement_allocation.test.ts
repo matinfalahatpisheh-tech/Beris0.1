@@ -69,6 +69,37 @@ describe('settlement allocation validation', () => {
   });
 });
 
+describe('an allocation the server cannot read', () => {
+  it('stops the receipt instead of posting the money without its invoice', () => {
+    const db = makeDb();
+    addInvoice(db, 'ok', {});
+    const post = (allocation: { invoiceId?: unknown; amountRial?: unknown }) =>
+      createMixedSettlementTx(db, actor, {
+        direction: 'receive',
+        partyId: 'pty_a',
+        instruments: [{ kind: 'cash', amountRial: 1000 }],
+        allocations: [{ invoiceId: 'ok', amountRial: 300 }, allocation as { invoiceId: string; amountRial: number }],
+      });
+    for (const bad of [
+      { invoiceId: 'ok2', amountRial: -5 },
+      { invoiceId: 'ok2', amountRial: 'abc' },
+      { invoiceId: 'ok2', amountRial: 0 },
+      { invoiceId: 'ok2' },
+      { invoiceId: '', amountRial: 500 },
+      { amountRial: 500 },
+    ]) {
+      expect(() => post(bad), JSON.stringify(bad)).toThrow(/تخصیص/);
+    }
+    expect(() =>
+      createMixedSettlementTx(db, actor, {
+        direction: 'receive', partyId: 'pty_a', instruments: [{ kind: 'cash', amountRial: 1000 }], allocations: { invoiceId: 'ok', amountRial: 300 } as never,
+      })
+    ).toThrow(/تخصیص/);
+    expect(db.prepare('SELECT COUNT(*) AS c FROM settlement_payments').get()).toEqual({ c: 0 });
+    expect(db.prepare('SELECT COUNT(*) AS c FROM journal_entries').get()).toEqual({ c: 0 });
+  });
+});
+
 describe('settlement overview', () => {
   it('lists old unpaid invoices beyond the 120 newest and skips settled ones', () => {
     const db = makeDb();
