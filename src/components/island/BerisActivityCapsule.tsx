@@ -88,6 +88,7 @@ interface BerisActivityCapsuleProps {
   warehouseId?: string | null;
   officeIds?: readonly string[];
   isEn?: boolean;
+  idleLabel?: string;
   capsuleEvent?: CapsuleEvent | null;
   backgroundTasks?: CapsuleEvent[];
   grantedPermissions?: ReadonlySet<string> | null;
@@ -164,6 +165,7 @@ export function BerisActivityCapsule({
   warehouseId = null,
   officeIds = EMPTY_OFFICE_IDS,
   isEn = false,
+  idleLabel,
   capsuleEvent = null,
   backgroundTasks = [],
   grantedPermissions = null,
@@ -320,22 +322,26 @@ export function BerisActivityCapsule({
 
   useEffect(() => { if (!preferencesOpen) setExpanded(false); }, [event?.id, preferencesOpen]);
 
-  const fallbackTitle = (isRecordingVoice ? (isEn ? 'Listening for your command' : 'در حال شنیدن فرمان صوتی') : '')
+  const activityFallbackTitle = (isRecordingVoice ? (isEn ? 'Listening for your command' : 'در حال شنیدن فرمان صوتی') : '')
     || (commandBusy ? (isEn ? 'Beris is working on your request' : 'بریس در حال بررسی درخواست') : '')
     || (pendingQueueCount > 0
-      ? (isEn ? String(pendingQueueCount) + ' items waiting to sync' : String(pendingQueueCount) + ' مورد در صف همگام‌سازی')
+      ? (isEn ? String(pendingQueueCount) + ' items waiting to sync' : 'در صف همگام‌سازی ' + toPersianDigits(pendingQueueCount))
       : liveActivity?.undoInvoiceId
         ? (isEn ? 'Last saved invoice' : 'آخرین فاکتور ثبت‌شده')
         : '');
-
-  const hasRenderableActivity = Boolean(event || fallbackTitle || preferencesOpen);
+  // The Island is a permanent part of the shell. When nothing is running it returns
+  // to a quiet role-aware resting state instead of disappearing.
+  const fallbackTitle = activityFallbackTitle || idleLabel || (isEn ? 'Beris' : 'بریس');
+  const isIdle = !event && !isRecordingVoice && !commandBusy && pendingQueueCount <= 0
+    && !liveActivity?.undoInvoiceId && !isOffline && !preferencesOpen;
+  const hasRenderableActivity = true;
   if (!portalTarget) return null;
 
   const hasBusinessAudience = Boolean(event?.audience?.businessIds?.includes(businessId));
   const isPrivate = Boolean(event && (event.privacy !== 'summary' || !hasBusinessAudience));
   const title = preferencesOpen && !event ? (isEn ? 'Activity display settings' : 'تنظیم نمایش فعالیت‌ها') : event ? (isPrivate ? labelForKind(event.kind, isEn) : event.title) : fallbackTitle;
   const subtitle = event && !isPrivate && event.id !== PERSONAL_TIMER_EVENT_ID ? event.subtitle : undefined;
-  const Icon = event ? iconForKind(event.kind) : preferencesOpen ? Sparkles : liveActivity?.undoInvoiceId ? CheckCircle2 : isRecordingVoice ? Timer : commandBusy ? Sparkles : isOffline ? RefreshCw : Clock;
+  const Icon = event ? iconForKind(event.kind) : preferencesOpen ? Sparkles : liveActivity?.undoInvoiceId ? CheckCircle2 : isRecordingVoice ? Timer : commandBusy ? Sparkles : isOffline ? RefreshCw : Sparkles;
   const status = preferencesOpen && !event
     ? (isEn ? 'Personal presentation preferences' : 'تنظیمات شخصی همین کاربر')
     : event?.id === PERSONAL_TIMER_EVENT_ID
@@ -352,7 +358,7 @@ export function BerisActivityCapsule({
                 ? (isEn ? 'Waiting to sync' : 'در انتظار همگام‌سازی')
                 : isOffline
                   ? (isEn ? 'Offline' : 'آفلاین')
-                  : '';
+                  : (isEn ? 'Ready' : 'آماده‌به‌کار');
   const progress = event && typeof event.progress === 'number'
     ? Math.min(1, Math.max(0, event.progress))
     : null;
@@ -414,7 +420,8 @@ export function BerisActivityCapsule({
     <div
       className="beris-capsule-slot"
       dir={isEn ? 'ltr' : 'rtl'}
-      data-has-activity={event || fallbackTitle ? 'true' : 'false'}
+      data-has-activity={event || isRecordingVoice || commandBusy || pendingQueueCount > 0 || liveActivity?.undoInvoiceId ? 'true' : 'false'}
+      data-idle={isIdle ? 'true' : 'false'}
       data-presentation={presentationMode}
     >
       <AnimatePresence initial={false}>
@@ -432,6 +439,7 @@ export function BerisActivityCapsule({
         data-testid="beris-activity-capsule"
         data-presentation={presentationMode}
         data-activity-kind={event?.kind ?? (commandBusy ? 'command' : 'system')}
+        data-idle={isIdle ? 'true' : 'false'}
         data-private={isPrivate ? 'true' : 'false'}
         aria-label={isEn ? 'Beris live activity' : 'فعالیت زنده بریس'}
       >

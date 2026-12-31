@@ -36,7 +36,7 @@ The current branch already contains useful foundations; reuse them rather than r
 
 The island is currently both a status capsule and a dock/composer. These are different jobs:
 
-- **Island:** tells the user what is happening now, what needs attention and where to go. It should not be the permanent place to type, browse tools or attach files.
+- **Island:** is a persistent part of the shell, always present in a quiet role-aware resting state. It tells the user what is happening now, what needs attention and where to go; its shape and content morph with activity. It is never the place to type, browse tools or attach files.
 - **Dock:** is the deliberate input surface for text, explicit voice commands, photos/files, quick tools and history. It should not impersonate a live-activity capsule.
 
 Keep these two components visually related but structurally independent.
@@ -121,7 +121,7 @@ Requirements:
 
 ### 3.3 The Dynamic Island surface
 
-Desktop placement: a compact capsule in the header centre slot. Mobile: a small contextual capsule above the main navigation, never a full-width bottom dock. In Simple mode the capsule remains a status surface and does not become a second navigation bar.
+Desktop placement: a compact, persistent capsule in the header centre slot. Mobile: a small contextual capsule above the main navigation, never a full-width bottom dock. The resting state remains visible even when no work is active; it must not disappear or cause a layout jump. In Simple mode the capsule remains a status surface and does not become a second navigation bar.
 
 Default activity presets (user-configurable):
 

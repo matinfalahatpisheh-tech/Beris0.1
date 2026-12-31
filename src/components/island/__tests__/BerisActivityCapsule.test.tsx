@@ -76,11 +76,24 @@ describe('BerisActivityCapsule', () => {
     expect(screen.getByText('سه قلم برای بازبینی استخراج شد')).toBeTruthy();
     expect(screen.getByText('پیشرفت ۴۰٪')).toBeTruthy();
   });
-  it('does not reserve a top header lane when there is no live activity', async () => {
+  it('keeps a persistent compact Island in its resting state when no activity is running', async () => {
     addSlots();
     render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" />);
-    await act(async () => Promise.resolve());
-    expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(capsule.getAttribute('data-idle')).toBe('true');
+    expect(capsule.getAttribute('data-presentation')).toBe('compact');
+    expect(capsule.textContent).toContain('بریس');
+    expect(capsule.textContent).toContain('آماده‌به‌کار');
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /میکروفون|دستور صوتی/ })).toBeNull();
+  });
+
+  it('uses the active role workspace label in the persistent resting Island', async () => {
+    addSlots();
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" idleLabel="میز کار مسئول خرید" />);
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(capsule.getAttribute('data-idle')).toBe('true');
+    expect(capsule.textContent).toContain('میز کار مسئول خرید');
   });
 
   it('uses the separate Split presentation when another live activity is running', async () => {
@@ -167,11 +180,12 @@ describe('BerisActivityCapsule', () => {
     expect(capsule.textContent).toContain('در حال پردازش سند');
   });
 
-  it('does not create a live activity for an idle offline state with no queued operation', async () => {
+  it('keeps the Island visible and reports offline state without inventing a live activity', async () => {
     addSlots();
     render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" isOffline />);
-    await act(async () => Promise.resolve());
-    expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(capsule.getAttribute('data-has-activity')).toBe('false');
+    expect(capsule.textContent).toContain('آفلاین');
   });
 
   it('redacts summaries that do not declare an active business audience', async () => {

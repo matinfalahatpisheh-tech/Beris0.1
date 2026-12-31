@@ -1,9 +1,6 @@
 /* Beris Live Island: a glanceable, black, top-center activity surface. The composer is elsewhere. */
-/* Keep the header compact while idle; reserve the Live Island's top lane only when it exists. */
+/* The top lane is permanent: the Island never vanishes or shifts the page after loading. */
 .header-island-wrap {
-  transition: padding-top 220ms cubic-bezier(.2,.75,.25,1);
-}
-.header-island-wrap:has(.beris-live-island-slot .beris-activity-capsule) {
   padding-top: 3.35rem;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -70,6 +67,15 @@
   will-change: width, height, transform;
 }
 .dark .beris-activity-capsule { --activity-glass: rgba(5, 6, 9, .98); }
+.beris-activity-capsule[data-idle="true"] {
+  width: min(204px, calc(100vw - 26px));
+}
+.beris-activity-capsule[data-idle="true"] .beris-activity-capsule-icon {
+  color: #70d8c8;
+}
+.beris-activity-capsule[data-idle="true"] .beris-activity-capsule-status {
+  color: rgba(112,216,200,.82);
+}
 
 .beris-activity-capsule-split {
   pointer-events: auto;
