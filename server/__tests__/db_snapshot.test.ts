@@ -49,12 +49,12 @@ describe('db.ts workspace snapshot (temp database, never data/business.db)', () 
     expect(businessIds).toEqual(['biz_bahar', 'biz_medical', 'biz_new']);
 
     const counts = dbMod.db.prepare(
-      'SELECT b.id,
+      `SELECT b.id,
         (SELECT COUNT(*) FROM users u WHERE u.business_id = b.id) AS users,
         (SELECT COUNT(*) FROM parties p WHERE p.business_id = b.id) AS parties,
         (SELECT COUNT(*) FROM products p WHERE p.business_id = b.id) AS products,
         (SELECT COUNT(*) FROM invoices i WHERE i.business_id = b.id) AS invoices
-       FROM businesses b ORDER BY b.id'
+       FROM businesses b ORDER BY b.id`
     ).all() as Array<{ id: string; users: number; parties: number; products: number; invoices: number }>;
     const byId = new Map(counts.map((row) => [row.id, row]));
 

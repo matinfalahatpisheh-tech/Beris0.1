@@ -12,6 +12,14 @@ const owner = {
   role: 'owner',
 } as UserAccount;
 
+const emptyOwner = {
+  id: 'usr_empty_owner',
+  businessId: 'biz_new',
+  name: 'علی‌رضا کریمی',
+  phoneOrEmail: '09121000001',
+  role: 'owner',
+} as UserAccount;
+
 const sampleBusinesses: GateBusiness[] = [
   { id: 'biz_bahar', name: 'پخش و فروشگاه لبنیات بهار', demoUnlocked: true, demoEntryAvailable: true },
   { id: 'biz_new', name: 'کسب‌وکار جدید (شروع از صفر)', demoUnlocked: true, demoEntryAvailable: true },
@@ -45,7 +53,7 @@ describe('AuthGate demo entry', () => {
   });
 
   it('routes the empty sample business into first-run setup', async () => {
-    const onDemoEnter = vi.fn().mockResolvedValue({ token: 'empty-token', user: owner, setupRequired: true });
+    const onDemoEnter = vi.fn().mockResolvedValue({ token: 'empty-token', user: emptyOwner, setupRequired: true });
     const onSignedIn = vi.fn().mockResolvedValue(undefined);
 
     render(<AuthGate businesses={sampleBusinesses} onDemoEnter={onDemoEnter} onSignedIn={onSignedIn} />);
@@ -55,7 +63,7 @@ describe('AuthGate demo entry', () => {
     await waitFor(() => expect(onDemoEnter).toHaveBeenCalledWith('biz_new'));
     await waitFor(() => expect(onSignedIn).toHaveBeenCalledWith(
       'empty-token',
-      owner,
+      emptyOwner,
       { registered: false, setupRequired: true }
     ));
   });
