@@ -469,7 +469,7 @@ export function createManualJournalTx(
     id: `jrn_man_${crypto.randomUUID()}`,
     businessId: actor.businessId,
     dateIso: input.dateIso,
-    referenceType: 'opening',
+    referenceType: 'manual',
     referenceId: `manual_${crypto.randomUUID()}`,
     description: input.description,
     lines: cleanLines,

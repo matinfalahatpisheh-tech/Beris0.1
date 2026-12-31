@@ -483,7 +483,7 @@ export interface JournalEntry {
   id: string;
   businessId: string;
   dateIso: string;
-  referenceType: 'invoice' | 'check' | 'expense' | 'reversal' | 'opening' | 'inventory';
+  referenceType: 'invoice' | 'check' | 'expense' | 'reversal' | 'opening' | 'inventory' | 'manual';
   referenceId: string;
   description: string;
   lines: JournalLine[];
