@@ -95,6 +95,27 @@ const FIELD_LABELS: Record<string, string> = {
 const currencyLabel = (currency: HistoricalDocumentRecord['currency']) =>
   currency === 'rial' ? 'ریال' : currency === 'toman' ? 'تومان' : 'واحد نامشخص';
 
+/** Rows of the list that are drawn on the screen; a row past this cannot be checked here. */
+const SHOWN_ROWS = 80;
+/** Below this a part read from a paper has to be corrected or confirmed by a person before it is imported. */
+const CONFIDENCE_FLOOR = 0.85;
+/** The parts of a row that an import would write into the business's books. */
+const IMPORTED_FIELDS: Partial<Record<HistoricalDocumentRecord['recordType'], Array<keyof HistoricalDocumentRecord>>> = {
+  party: ['name', 'partyType'],
+  product: ['name', 'quantity', 'unitPriceRaw', 'costPriceRaw', 'currency'],
+  bank_transaction: ['amountRaw', 'direction', 'dateIso', 'currency'],
+};
+
+/** Parts of a row that would be imported, were read with doubt, and that nobody has corrected. */
+function doubtfulImportedFields(record: HistoricalDocumentRecord): string[] {
+  const edited = new Set(record.manuallyEditedFields ?? []);
+  return (IMPORTED_FIELDS[record.recordType] ?? []).filter((key) => {
+    const value = record[key];
+    if (value === null || value === undefined || value === '') return false;
+    return (record.fieldConfidence[key] ?? record.confidence) < CONFIDENCE_FLOOR && !edited.has(key);
+  });
+}
+
 function confidenceLabel(value: number): string {
   return `${toPersianDigits(Math.round(Math.max(0, Math.min(1, value)) * 100))}٪`;
 }
@@ -170,6 +191,8 @@ export function HistoricalDocumentIntakeModal({
   const [editedRecordsByIntakeId, setEditedRecordsByIntakeId] = useState<
     Record<string, HistoricalDocumentRecord[]>
   >({});
+  // Documents whose doubtful rows the person has said match the paper.
+  const [doubtComparedByIntakeId, setDoubtComparedByIntakeId] = useState<Record<string, boolean>>({});
 
   const selected = items.find((item) => item.intakeId === selectedId) ?? items[0] ?? null;
   const activeRecords = useMemo(
@@ -237,6 +260,7 @@ export function HistoricalDocumentIntakeModal({
     setItems([]);
     setSelectedId('');
     setEditedRecordsByIntakeId({});
+    setDoubtComparedByIntakeId({});
     setError(null);
     setLoading(false);
     setProgress(null);
@@ -390,6 +414,18 @@ export function HistoricalDocumentIntakeModal({
       ['in', 'out', 'debit', 'credit'].includes(record.direction)
     );
 
+  const doubtfulRows = useMemo(
+    () =>
+      activeRecords
+        .map((record, index) => ({ index, rowIndex: record.rowIndex, fields: doubtfulImportedFields(record) }))
+        .filter((row) => row.fields.length > 0),
+    [activeRecords]
+  );
+  const doubtfulRowHidden = doubtfulRows.some((row) => row.index >= SHOWN_ROWS);
+  const doubtCompared = Boolean(selected && doubtComparedByIntakeId[selected.intakeId]);
+  // Numbers read with doubt (stock counts, prices, bank amounts) are not imported on the model's word alone.
+  const stageBlockedByDoubt = doubtfulRows.length > 0 && (doubtfulRowHidden || !doubtCompared);
+
   const handleFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = event.target.files;
     if (!fileList || fileList.length === 0) return;
@@ -457,7 +493,7 @@ export function HistoricalDocumentIntakeModal({
   };
 
   const handleStage = async () => {
-    if (!selected || !token || isOffline || stageBusy) return;
+    if (!selected || !token || isOffline || stageBusy || stageBlockedByDoubt) return;
     let kind: 'parties' | 'products' | 'bank_statements';
     let rows: Array<Record<string, unknown>>;
     let endpoint = '/api/onboarding/import/prepare';
@@ -777,7 +813,8 @@ export function HistoricalDocumentIntakeModal({
             </div>
 
             <div className="max-h-[360px] overflow-y-auto rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
-              {activeRecords.slice(0, 80).map((record, recordIndex) => {
+              {activeRecords.slice(0, SHOWN_ROWS).map((record, recordIndex) => {
+                const doubtfulFields = doubtfulImportedFields(record);
                 const candidateFields: Array<[string, unknown]> =
                   record.recordType === 'party'
                     ? [
@@ -865,7 +902,7 @@ export function HistoricalDocumentIntakeModal({
                               />
                             )}
                             {confidence !== undefined && (
-                              <span className="block text-[12px] text-[var(--text-tertiary)]">
+                              <span className={`block text-[12px] ${doubtfulFields.includes(key) ? 'font-semibold text-[var(--status-warning)]' : 'text-[var(--text-tertiary)]'}`}>
                                 {t('اطمینان AI', 'AI confidence')}: {confidenceLabel(confidence)}
                                 {(record.manuallyEditedFields ?? []).includes(key) ? ` · ${t('اصلاح‌شده', 'edited')}` : ''}
                               </span>
@@ -880,7 +917,7 @@ export function HistoricalDocumentIntakeModal({
                   </div>
                 );
               })}
-              {activeRecords.length > 80 && (
+              {activeRecords.length > SHOWN_ROWS && (
                 <div className="p-3 text-[12px] text-[var(--text-secondary)]">
                   {t('۸۰ ردیف نخست نمایش داده شده؛ خروجی CSV همه ردیف‌ها را دارد.', 'Showing first 80 rows. CSV contains all rows.')}
                 </div>
@@ -924,11 +961,41 @@ export function HistoricalDocumentIntakeModal({
                 </p>
               </div>
             )}
+            {(canStageParties || canStageProducts || canStageBankStatements) && !selected.staged && doubtfulRows.length > 0 && (
+              <div role="status" className="w-full rounded-xl border border-[var(--status-warning)] bg-[var(--brand-gold-soft)]/50 p-3 space-y-2 text-xs leading-relaxed">
+                <p>
+                  {t(
+                    `${toPersianDigits(doubtfulRows.length)} ردیف با اطمینان کم خوانده شده است (${doubtfulRows.slice(0, 10).map((row) => `ردیف ${toPersianDigits(row.rowIndex)}`).join('، ')}${doubtfulRows.length > 10 ? ' و …' : ''}). خانه‌های علامت‌خوردهٔ این ردیف‌ها را با سند مقایسه کنید و اگر یکی نیست اصلاح کنید.`,
+                    `${doubtfulRows.length} rows were read with low confidence (${doubtfulRows.slice(0, 10).map((row) => `row ${row.rowIndex}`).join(', ')}${doubtfulRows.length > 10 ? ', …' : ''}). Compare their highlighted fields with the paper and correct them if they differ.`
+                  )}
+                </p>
+                {doubtfulRowHidden ? (
+                  <p className="font-semibold">
+                    {t(
+                      `بعضی از این ردیف‌ها بعد از ردیف ${toPersianDigits(SHOWN_ROWS)} هستند و در این صفحه دیده نمی‌شوند. سند را به فایل‌های کوچک‌تر تقسیم کنید و هر بخش را جدا بدهید.`,
+                      `Some of these rows come after row ${SHOWN_ROWS} and are not shown on this screen. Split the document into smaller files and analyze each part separately.`
+                    )}
+                  </p>
+                ) : (
+                  <label className="flex items-center gap-2 min-h-[28px] font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={doubtCompared}
+                      disabled={stageBusy}
+                      onChange={(event) =>
+                        setDoubtComparedByIntakeId((previous) => ({ ...previous, [selected.intakeId]: event.target.checked }))
+                      }
+                    />
+                    <span>{t('ردیف‌های کم‌اطمینان را با سند مقایسه کردم و درست است', 'I compared the low-confidence rows with the paper and they are right')}</span>
+                  </label>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               {(canStageParties || canStageProducts || canStageBankStatements) && !selected.staged && (
                 <button
                   type="button"
-                  disabled={stageBusy}
+                  disabled={stageBusy || stageBlockedByDoubt}
                   onClick={() => void handleStage()}
                   className="min-h-[38px] px-3.5 rounded-xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-semibold disabled:opacity-50 inline-flex items-center gap-1.5"
                 >
