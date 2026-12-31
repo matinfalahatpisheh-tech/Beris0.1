@@ -1183,6 +1183,7 @@ export function OsShellLayout({
 
         {/* The assistant dock owns deliberate input; the activity capsule is a separate status surface in the header. */}
         <BerisActivityCapsule
+          businessId={activeBusinessId}
           userId={hasProvider ? (ctx.activeUser?.id ?? userName) : userName}
           workspaceId={hasProvider ? ctx.activeWorkspaceId : null}
           warehouseId={hasProvider ? ctx.activeWarehouseId : null}
@@ -1192,6 +1193,7 @@ export function OsShellLayout({
           grantedPermissions={grantedPermissions}
           commandBusy={commandBusy}
           isRecordingVoice={isRecordingVoice}
+          onCancelCommand={onCancelCommand}
           isOffline={isOffline}
           pendingQueueCount={pendingQueueCount}
           liveActivity={liveActivity}
