@@ -69,7 +69,8 @@ const TASK_FILTERS: Array<{ id: TaskFilterId; labelFa: string; labelEn: string }
   { id: 'completed', labelFa: 'تکمیل‌شده', labelEn: 'Completed' },
 ];
 
-const TASK_PAGE_SIZE = 50;
+/** One screenful: the list is paged, never one endless column. */
+const TASK_PAGE_SIZE = 8;
 
 export function MyDeskView({
   workspace,
@@ -134,6 +135,12 @@ export function MyDeskView({
     () => filterWorkspaceTasks(bundle.tasks, taskFilter, bundle.asOfIso),
     [bundle.tasks, taskFilter, bundle.asOfIso]
   );
+
+  const taskCounts = useMemo(() => {
+    const counts = {} as Record<TaskFilterId, number>;
+    for (const f of TASK_FILTERS) counts[f.id] = filterWorkspaceTasks(bundle.tasks, f.id, bundle.asOfIso).length;
+    return counts;
+  }, [bundle.tasks, bundle.asOfIso]);
 
   const taskPageCount = Math.max(1, Math.ceil(filteredTasks.length / TASK_PAGE_SIZE));
   const currentTaskPage = Math.min(taskPage, taskPageCount);
@@ -609,25 +616,44 @@ export function MyDeskView({
             </div>
           </div>
 
-          {/* 6 Task Filters */}
-          <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)] overflow-x-auto max-w-full">
-            {TASK_FILTERS.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => {
-                  setTaskFilter(f.id);
-                  setTaskPage(1);
-                }}
-                className={`px-2.5 py-1.5 rounded-lg text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                  taskFilter === f.id
-                    ? 'bg-[var(--bg-surface-solid)] text-[var(--text-primary)] shadow-sm'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {isEn ? f.labelEn : f.labelFa}
-              </button>
-            ))}
+          {/* Filters, each with how many tasks it holds */}
+          <div
+            role="tablist"
+            aria-label={t('دسته‌بندی وظایف', 'Task filters')}
+            className="flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface-muted)] overflow-x-auto max-w-full"
+          >
+            {TASK_FILTERS.map((f) => {
+              const selected = taskFilter === f.id;
+              const count = taskCounts[f.id];
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => {
+                    setTaskFilter(f.id);
+                    setTaskPage(1);
+                  }}
+                  className={`min-h-[32px] px-2.5 rounded-lg text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+                    selected
+                      ? 'bg-[var(--bg-surface-solid)] text-[var(--text-primary)] shadow-sm'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <span>{isEn ? f.labelEn : f.labelFa}</span>
+                  {count > 0 && (
+                    <span
+                      className={`tabular-nums text-[12px] ${
+                        f.id === 'overdue' ? 'text-[var(--status-danger)] font-semibold' : 'text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {fmtNum(count)}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {filteredTasks.length === 0 ? (
@@ -639,48 +665,50 @@ export function MyDeskView({
               <p>{t('تحویل‌های جدید یا اسناد نیازمند پیگیری بلافاصله اینجا قرار می‌گیرند.', 'New handoffs and pending items appear here automatically.')}</p>
             </div>
           ) : (
-            <div className="divide-y divide-[var(--border-hairline)]">
-              {pagedTasks.map((task) => (
-                <div key={task.id} className={`${isCompact ? 'py-2.5' : 'py-3.5'} space-y-2`}>
-                  <div className="flex items-start justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setInspector({ kind: 'task', task })}
-                      className="min-w-0 text-start cursor-pointer group"
-                    >
-                      <div className="text-xs font-bold text-[var(--text-primary)] group-hover:text-[var(--brand-primary)] transition-colors">
-                        {task.titleFa}
-                      </div>
-                      {!isCompact && (
-                        <div className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                          {task.metaFa}
+            <>
+              <ul role="list" aria-label={t('وظایف من', 'My tasks')} className="divide-y divide-[var(--border-hairline)]">
+                {pagedTasks.map((task) => {
+                  const tone =
+                    task.bucket === 'overdue'
+                      ? 'bg-[var(--status-danger)]'
+                      : task.severity === 'critical' || task.severity === 'high'
+                        ? 'bg-[var(--status-warning)]'
+                        : 'bg-[var(--border-strong,var(--border-hairline))]';
+                  return (
+                    <li key={task.id} className={`flex items-center gap-3 ${isCompact ? 'py-2' : 'py-2.5'}`}>
+                      <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full shrink-0 ${task.isCompleted ? 'bg-[var(--status-success)]' : tone}`} />
+                      <button
+                        type="button"
+                        onClick={() => setInspector({ kind: 'task', task })}
+                        className="min-w-0 flex-1 text-start cursor-pointer group"
+                      >
+                        <div className="text-[13px] font-semibold text-[var(--text-primary)] group-hover:text-[var(--brand-ink)] transition-colors truncate">
+                          {task.titleFa}
                         </div>
-                      )}
-                    </button>
-                    {typeof task.amountRial === 'number' && (
-                      <span className="text-xs font-bold tabular-nums shrink-0">
-                        {formatToman(task.amountRial)}
-                      </span>
-                    )}
-                  </div>
-
-                  {!isCompact && (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <SourceTraceButton trace={task.trace} onInspect={onInspectTrace} />
-                        {task.handoffItem?.stage === 'handed_off' && task.trace.actorName && (
-                          <span className="text-[12px] text-[var(--text-secondary)]">
-                            {t('تحویل از:', 'From:')} {task.trace.actorName}
-                          </span>
+                        {!isCompact && (
+                          <div className="text-[12px] text-[var(--text-secondary)] mt-0.5 truncate">
+                            {task.handoffItem?.stage === 'handed_off' && task.trace.actorName
+                              ? `${t('تحویل از', 'From')} ${task.trace.actorName} · `
+                              : ''}
+                            {task.metaFa}
+                          </div>
                         )}
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {task.handoffItem?.stage === 'handed_off' && (
+                      </button>
+                      {typeof task.amountRial === 'number' && (
+                        <span className="text-xs font-bold tabular-nums shrink-0">{formatToman(task.amountRial)}</span>
+                      )}
+                      {!isCompact && (
+                        <span className="shrink-0 hidden sm:inline-flex">
+                          <SourceTraceButton trace={task.trace} onInspect={onInspectTrace} />
+                        </span>
+                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!isCompact && task.handoffItem?.stage === 'handed_off' && (
                           <button
                             type="button"
                             disabled={busyId === task.handoffItem.id}
                             onClick={() => handleAdvance(task.handoffItem!.id, 'disputed')}
-                            className="min-h-[34px] px-3 rounded-lg bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--status-danger)] text-[12px] font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            className="min-h-[32px] px-3 rounded-lg bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--status-danger)] text-[12px] font-medium cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
                             {t('رد / اختلاف', 'Dispute')}
                           </button>
@@ -697,7 +725,11 @@ export function MyDeskView({
                                   : 'completed'
                               )
                             }
-                            className="min-h-[34px] px-3.5 rounded-lg bg-[var(--brand-primary)] text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            className={`min-h-[32px] px-3 rounded-lg text-[12px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap ${
+                              task.workTask.status === 'open' || task.workTask.status === 'accepted'
+                                ? 'border border-[var(--border-hairline)] text-[var(--brand-ink)] hover:bg-[var(--bg-surface-muted)]'
+                                : 'bg-[var(--brand-primary)] text-white'
+                            }`}
                           >
                             {task.workTask.status === 'open' || task.workTask.status === 'accepted'
                               ? t('شروع انجام', 'Start')
@@ -708,7 +740,7 @@ export function MyDeskView({
                             type="button"
                             disabled={busyId === task.handoffItem.id}
                             onClick={() => handleAdvance(task.handoffItem!.id, task.nextStage!)}
-                            className="min-h-[34px] px-3.5 rounded-lg bg-[var(--brand-primary)] text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                            className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary)] text-white text-[12px] font-semibold cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
                             {isEn ? task.nextStageLabelEn : task.nextStageLabelFa}
                           </button>
@@ -716,43 +748,47 @@ export function MyDeskView({
                           <button
                             type="button"
                             onClick={() => handleNavigate(task.target.pillar, task.target.subTarget)}
-                            className="text-[12px] font-medium text-[var(--brand-primary)] hover:underline cursor-pointer whitespace-nowrap"
+                            className="min-h-[32px] px-2 text-[12px] font-medium text-[var(--brand-ink)] hover:underline cursor-pointer whitespace-nowrap"
                           >
                             {t('مشاهده', 'Open')}
                           </button>
                         )}
                       </div>
-                    </div>
-                  )}
-                </div>
-              ))}
+                    </li>
+                  );
+                })}
+              </ul>
               {taskPageCount > 1 && (
                 <nav
                   aria-label={t('صفحه‌بندی وظایف', 'Task pagination')}
-                  className="flex items-center justify-center gap-3 pt-3 text-[12px] text-[var(--text-secondary)] tabular-nums"
+                  className="flex items-center justify-between gap-3 pt-2 text-[12px] text-[var(--text-secondary)] tabular-nums"
                 >
-                  <button
-                    type="button"
-                    disabled={currentTaskPage <= 1}
-                    onClick={() => setTaskPage(currentTaskPage - 1)}
-                    className="min-h-[34px] px-3 rounded-lg bg-[var(--bg-surface-muted)] cursor-pointer disabled:opacity-45"
-                  >
-                    {t('قبلی', 'Previous')}
-                  </button>
                   <span>
-                    {fmtNum(currentTaskPage)} / {fmtNum(taskPageCount)}
+                    {fmtNum((currentTaskPage - 1) * TASK_PAGE_SIZE + 1)} {t('تا', 'to')}{' '}
+                    {fmtNum(Math.min(currentTaskPage * TASK_PAGE_SIZE, filteredTasks.length))} {t('از', 'of')}{' '}
+                    {fmtNum(filteredTasks.length)}
                   </span>
-                  <button
-                    type="button"
-                    disabled={currentTaskPage >= taskPageCount}
-                    onClick={() => setTaskPage(currentTaskPage + 1)}
-                    className="min-h-[34px] px-3 rounded-lg bg-[var(--bg-surface-muted)] cursor-pointer disabled:opacity-45"
-                  >
-                    {t('بعدی', 'Next')}
-                  </button>
+                  <span className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={currentTaskPage <= 1}
+                      onClick={() => setTaskPage(currentTaskPage - 1)}
+                      className="min-h-[32px] px-3 rounded-lg bg-[var(--bg-surface-muted)] cursor-pointer disabled:opacity-45"
+                    >
+                      {t('قبلی', 'Previous')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={currentTaskPage >= taskPageCount}
+                      onClick={() => setTaskPage(currentTaskPage + 1)}
+                      className="min-h-[32px] px-3 rounded-lg bg-[var(--bg-surface-muted)] cursor-pointer disabled:opacity-45"
+                    >
+                      {t('بعدی', 'Next')}
+                    </button>
+                  </span>
                 </nav>
               )}
-            </div>
+            </>
           )}
         </GlassCard>
 

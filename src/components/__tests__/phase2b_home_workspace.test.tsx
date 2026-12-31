@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import {
   buildHomeDataBundle,
   buildPersonalWorkspaceBundle,
@@ -571,6 +571,81 @@ describe('Phase 2B: Intelligent Home & Role-Aware Personal Workspace', () => {
     });
     expect(unassignedSameRoleDesk.approvalLimitRial).toBe(0);
     expect(unassignedSameRoleDesk.tasks.filter((item) => item.source === 'work_task')).toHaveLength(0);
+  });
+});
+
+describe('my desk task list', () => {
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+  });
+
+  it('shows one short page of tasks with a count on each filter, not one endless column', () => {
+    const ws = createFixture();
+    ws.workTasks = Array.from({ length: 30 }, (_, index) => ({
+      id: `desk_task_${index}`,
+      businessId: ws.business.id,
+      title: `وظیفه شماره ${index + 1}`,
+      description: '',
+      creatorId: 'u_buyer',
+      creatorName: 'خریدار',
+      assigneeId: 'u_owner',
+      assigneeName: 'مدیر آریا',
+      priority: 'high' as const,
+      sensitive: false,
+      status: 'open' as const,
+      dependencyIds: [],
+      attachmentRefs: [],
+      comments: [],
+      history: [],
+      createdAtIso: '2026-12-19T08:00:00.000Z',
+      updatedAtIso: '2026-12-19T08:00:00.000Z',
+    }));
+    const bundle = buildPersonalWorkspaceBundle({
+      workspace: ws,
+      currentUserId: 'u_owner',
+      currentUserName: 'مدیر آریا',
+      activeRoleId: 'admin',
+    });
+    const thisWeek = filterWorkspaceTasks(bundle.tasks, 'week', bundle.asOfIso).length;
+    expect(thisWeek).toBeGreaterThanOrEqual(30);
+
+    render(
+      <WorkspaceProvider
+        activeUser={{ id: 'u_owner', name: 'مدیر آریا', role: 'owner' }}
+        activeRoleId="admin"
+        canSwitchDemoRole={false}
+        activeOrganization={{ id: 'biz_2b', name: ws.business.name }}
+        warehouses={ws.warehouses}
+        enabledModules={['medical_supplies']}
+      >
+        <MyDeskView
+          workspace={ws}
+          currentUserId="u_owner"
+          currentUserName="مدیر آریا"
+          activeRoleId="admin"
+          onTransitionHandoff={vi.fn().mockResolvedValue(undefined)}
+          onTransitionTask={vi.fn().mockResolvedValue(undefined)}
+          onOpenApprovals={vi.fn()}
+          onOpenPods={vi.fn()}
+          onOpenOcrReview={vi.fn()}
+          onOpenQuickScan={vi.fn()}
+          onOpenNewSale={vi.fn()}
+          onInspectTrace={vi.fn()}
+        />
+      </WorkspaceProvider>
+    );
+
+    const weekTab = screen.getByRole('tab', { name: new RegExp('این هفته') });
+    expect(weekTab.textContent).toContain(thisWeek.toLocaleString('fa-IR'));
+    fireEvent.click(weekTab);
+    const list = screen.getByRole('list', { name: 'وظایف من' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(8);
+    // The row's own action stays on the row.
+    expect(within(within(list).getAllByRole('listitem')[0]).getByRole('button', { name: 'شروع انجام' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'بعدی' }));
+    expect(within(screen.getByRole('list', { name: 'وظایف من' })).getAllByRole('listitem')).toHaveLength(8);
   });
 });
 
