@@ -19,8 +19,11 @@ export interface BusinessDescriptionReading {
 
 const NUMBER_WORDS: Record<string, number> = {
   یک: 1, یه: 1, دو: 2, سه: 3, چهار: 4, پنج: 5, شش: 6, شیش: 6, هفت: 7, هشت: 8, نه: 9, ده: 10,
-  یازده: 11, دوازده: 12, پانزده: 15, بیست: 20, سی: 30, چهل: 40, پنجاه: 50,
+  یازده: 11, دوازده: 12, سیزده: 13, چهارده: 14, پانزده: 15, شانزده: 16, هفده: 17, هجده: 18, هیجده: 18, نوزده: 19,
+  بیست: 20, سی: 30, چهل: 40, پنجاه: 50, شصت: 60, هفتاد: 70, هشتاد: 80, نود: 90,
 };
+/** «بیست و پنج»: the tens word before «و» belongs to the number, it is not left out. */
+const TENS_WORDS = 'بیست|سی|چهل|پنجاه|شصت|هفتاد|هشتاد|نود';
 /** Branches, warehouses and staff of a small business; a larger figure next to the word is something else. */
 const MAX_COUNT = 500;
 
@@ -29,11 +32,17 @@ const WAREHOUSE_WORDS = 'انبار|سردخانه';
 const PEOPLE_WORDS = 'کارمند|کارمندان|پرسنل|نیرو|نفر|کارگر|همکار';
 
 function countBefore(text: string, nouns: string): number | undefined {
-  const number = `(\\d+|${Object.keys(NUMBER_WORDS).join('|')})`;
-  // "۲ شعبه", "دو تا انبار", "۱۲ نفر کارمند"
+  const number = `(?:(${TENS_WORDS})\\s+و\\s+)?(\\d+|${Object.keys(NUMBER_WORDS).join('|')})`;
+  // "۲ شعبه", "دو تا انبار", "۱۲ نفر کارمند", "بیست و پنج کارمند"
   const match = text.match(new RegExp(`(?:^|\\s)${number}\\s*(?:تا\\s+|عدد\\s+|نفر\\s+|باب\\s+)?(?:${nouns})`));
   if (!match) return undefined;
-  const value = /^\d+$/.test(match[1]) ? Number(match[1]) : NUMBER_WORDS[match[1]];
+  const [, tens, last] = match;
+  let value = /^\d+$/.test(last) ? Number(last) : NUMBER_WORDS[last];
+  if (tens) {
+    // Only a tens word with a word from one to nine after it is one number; anything else is not guessed.
+    if (/^\d+$/.test(last) || value > 9) return undefined;
+    value += NUMBER_WORDS[tens];
+  }
   return value >= 1 && value <= MAX_COUNT ? value : undefined;
 }
 

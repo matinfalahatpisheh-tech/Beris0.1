@@ -49,6 +49,13 @@ describe('reading what an owner says about the business', () => {
     expect(readBusinessDescription('لبنیاتی داریم با یک کارمند').tradeId).toBe('food_distribution');
   });
 
+  it('reads a number said in two words, and the numbers between ten and twenty', () => {
+    expect(readBusinessDescription('بیست و پنج کارمند داریم').people).toBe(25);
+    expect(readBusinessDescription('سی و دو نفر پرسنل و سیزده انبار').people).toBe(32);
+    expect(readBusinessDescription('سی و دو نفر پرسنل و سیزده انبار').warehouses).toBe(13);
+    expect(readBusinessDescription('خودم و پنج کارمند').people).toBe(5);
+  });
+
   it('never invents a count that is too large to be a number of branches', () => {
     expect(readBusinessDescription('فروش ماهانه ۵۰۰۰ شعبه').offices).toBeUndefined();
   });
