@@ -57,7 +57,7 @@ import {
   getRoleAccent,
   resolveEffectiveAccent,
 } from '../lib/workspaceTheme.ts';
-import { BerisIsland, ISLAND_HEADER_SLOT_ID, type IslandAttentionQueue, type IslandNotification } from './island/BerisIsland.tsx';
+import { BerisDock, ISLAND_HEADER_SLOT_ID, type IslandAttentionQueue, type IslandNotification } from './island/BerisIsland.tsx';
 import { requestIslandOpen } from './island/islandModel.ts';
 import { BerisActivityCapsule } from './island/BerisActivityCapsule.tsx';
 import { ISLAND_MOBILE_CAPSULE_SLOT_ID } from './island/slotIds.ts';
@@ -1200,7 +1200,7 @@ export function OsShellLayout({
           onOpenTarget={(target) => handleNavClick(target.pillar as ShellPillarId, target.subTarget)}
           onUndoInvoice={onUndoInvoice}
         />
-        <BerisIsland
+        <BerisDock
           isEn={isEn}
           sidebarCollapsed={railCollapsed}
           noRail={isSimpleShell}
