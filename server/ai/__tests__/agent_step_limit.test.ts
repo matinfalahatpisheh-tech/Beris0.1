@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceSnapshot } from '../../../src/types/workspace.ts';
 import { db, initDatabase } from '../../db.ts';
 import { runBusinessAgent } from '../agent.ts';
@@ -36,6 +36,9 @@ beforeAll(() => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await Promise.all(servers.splice(0).map((server) => server.close()));
+});
+afterAll(() => {
+  db.prepare('DELETE FROM businesses WHERE id = ?').run(BIZ);
 });
 
 describe('a model that keeps asking for tools', () => {
