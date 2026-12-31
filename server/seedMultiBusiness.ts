@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import { DatabaseSync } from 'node:sqlite';
 import { inflateRawSync } from 'node:zlib';
 import type { AccountCode, InvoiceRecord, InvoiceStatus, InvoiceType, JournalEntry, JournalLine, ProductVariant, UserRole } from '../src/engine/types.ts';
 import { jalaliDateLabel, todayIsoDate } from '../src/engine/jalali.ts';
@@ -110,10 +110,6 @@ function groupRows(rows: SourceRow[], key: string): Map<string, SourceRow[]> {
     groups.set(id, list);
   }
   return groups;
-}
-
-function insertRows(stmt: StatementSync, rows: unknown[][]): void {
-  for (const row of rows) stmt.run(...row);
 }
 
 function mapUserRole(role: unknown): UserRole {
@@ -294,9 +290,7 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
   const bankTransactions = sourceRows(sourceDb, 'bank_transactions');
   const workItems = sourceRows(sourceDb, 'work_items');
 
-  const businessById = new Map(sourceBusinessRows.map((row) => [text(row.business_id), row]));
   const usersByBusiness = groupRows(users, 'business_id');
-  const userById = new Map(users.map((row) => [text(row.user_id), row]));
   const ownerByBusiness = new Map<string, string>();
   for (const [businessId, businessUsers] of usersByBusiness) {
     const owner = businessUsers.find((user) => text(user.role) === 'owner');
@@ -308,7 +302,6 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
   const linesByDocument = groupRows(documentLines, 'document_id');
   const journalLinesByEntry = groupRows(journalLines, 'journal_id');
   const allocationsByPayment = groupRows(allocations, 'payment_id');
-  const paymentsByDocument = groupRows(payments, 'reference_document_id');
   const movementsByProduct = new Map<string, number>();
   for (const movement of movements) {
     const id = text(movement.product_id);
@@ -322,7 +315,6 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
     if (text(entry.reference_type) === 'payment') paymentJournalById.set(text(entry.reference_id), text(entry.journal_id));
   }
   const paymentById = new Map(payments.map((payment) => [text(payment.payment_id), payment]));
-  const sourceUsersByBusiness = new Map(users.map((user) => [text(user.user_id), mapUserRole(user.role)]));
 
   const nowIso = new Date().toISOString();
   const today = todayIsoDate();
@@ -394,7 +386,7 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
   );
   const insertInvoice = targetDb.prepare(
     'INSERT INTO invoices (id, business_id, number, type, status, party_id, party_name, issue_date_iso, due_date_iso, data_json, created_by, created_at, confirmed_at, doc_kind, version, updated_at) ' +
-    'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)'
+    'VALUES ($id, $business_id, $number, $type, $status, $party_id, $party_name, $issue_date_iso, $due_date_iso, $data_json, $created_by, $created_at, $confirmed_at, $doc_kind, 1, $updated_at)'
   );
   const insertJournal = targetDb.prepare(
     'INSERT INTO journal_entries (id, business_id, date_iso, reference_type, reference_id, description, lines_json, created_by, created_at, is_reversal, reverses_entry_id) ' +
@@ -433,14 +425,11 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
 
   runInTransaction(targetDb, () => {
     const passwordHash = hashPassword('Beris-Demo-Only-2026');
-    const businessNames = new Map<string, string>();
-    const businessOwners = new Map<string, SourceRow>();
     const allSourceUserIds = new Set(users.map((user) => text(user.user_id)));
 
     for (const row of sourceBusinessRows) {
       const businessId = text(row.business_id);
       const industry = text(row.industry);
-      const profile = INDUSTRY_PROFILE[industry] ?? { tradeId: 'general', modules: ['hr_payroll'] };
       const businessUsers = usersByBusiness.get(businessId) ?? [];
       const owner = businessUsers.find((user) => text(user.role) === 'owner');
       if (!owner) throw new Error('مالک نمونه پیدا نشد: ' + businessId);
@@ -449,8 +438,6 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
       const hasStockableGoods = productList.some((product) => flag(product.stockable));
       const settings = tradeSettings(industry, hasStockableGoods);
       const createdAt = isoTimestamp(row.created_on, nowIso);
-      businessNames.set(businessId, text(row.name));
-      businessOwners.set(businessId, owner);
 
       insertBusiness.run(businessId, text(row.name), text(row.model, industry), ownerName, JSON.stringify(settings), createdAt);
       for (const user of businessUsers) {
@@ -512,7 +499,6 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
           size: text(variant.size) || undefined,
           color: text(variant.color) || undefined,
           sku: text(product.sku),
-          barcode: undefined,
         } as ProductVariant));
         const technicalSpecs: Array<{ key: string; value: string }> = [];
         if (text(product.metal)) technicalSpecs.push({ key: 'فلز', value: text(product.metal) });
@@ -637,9 +623,6 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
       }
     }
 
-    const variantGroups = variantsByProduct;
-    const batchById = new Map(batches.map((batch) => [text(batch.batch_id), batch]));
-    const productByBusiness = new Map(products.map((product) => [text(product.product_id), text(product.business_id)]));
     for (const batch of batches) {
       const businessId = text(batch.business_id);
       const ownerId = ownerByBusiness.get(businessId) ?? '';
@@ -696,7 +679,6 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
       const accountId = parts[1] ?? '';
       if (!businessId || !accountId) continue;
       bankAccountBySource.set(compound, accountId);
-      const ownerId = ownerByBusiness.get(businessId) ?? '';
       insertBankAccount.run(
         accountId,
         businessId,
@@ -845,25 +827,23 @@ export function seedMultiBusinessDatasetFromDatabase(targetDb: DatabaseSync, sou
         version: 1,
         updatedAt: isoTimestamp(issueDate, nowIso),
       };
-      insertInvoice.run(
-        invoice.id,
-        businessId,
-        invoice.number,
-        invoice.type,
-        invoice.status,
-        invoice.partyId,
-        invoice.partyName,
-        issueDate,
-        dueDate,
-        JSON.stringify(invoice),
-        creator,
-        invoice.createdAt,
-        invoice.confirmedAt ?? null,
-        'invoice',
-        invoice.updatedAt
-      );
-      const documentOwner = businessOwners.get(businessId);
-      if (documentOwner) documentOwnerNames.set(businessId, text(documentOwner.name));
+      insertInvoice.run({
+        $id: invoice.id,
+        $business_id: businessId,
+        $number: invoice.number,
+        $type: invoice.type,
+        $status: invoice.status,
+        $party_id: invoice.partyId,
+        $party_name: invoice.partyName,
+        $issue_date_iso: issueDate,
+        $due_date_iso: dueDate,
+        $data_json: JSON.stringify(invoice),
+        $created_by: creator,
+        $created_at: invoice.createdAt,
+        $confirmed_at: invoice.confirmedAt ?? null,
+        $doc_kind: 'invoice',
+        $updated_at: invoice.updatedAt ?? nowIso,
+      });
     }
 
     for (const entry of journalEntries) {
