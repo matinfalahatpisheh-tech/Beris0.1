@@ -1500,9 +1500,18 @@ export default function App() {
                 }
               : undefined
           }
+          onDemoEnter={async (businessId) => {
+            const res = await fetch('/api/auth/demo-enter', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ businessId, role: 'owner' }),
+            });
+            const data = await safeReadJson<{ token: string; user: UserAccount }>(res, 'ورود آزمایشی ناموفق');
+            return { ...data, setupRequired: businessId === 'biz_new' };
+          }}
           onSignedIn={async (nextToken, nextUser, info) => {
             applySession(nextToken, nextUser);
-            if (info?.registered) setSetupBusinessId(nextUser.businessId);
+            if (info?.registered || info?.setupRequired) setSetupBusinessId(nextUser.businessId);
             // From here on the session belongs to this business, so another one's data must not stay on screen.
             setWorkspace((current) => (current?.business.id === nextUser.businessId ? current : null));
             try {

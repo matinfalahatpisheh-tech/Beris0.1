@@ -188,11 +188,13 @@ app.get('/api/health', (_req, res) => {
 
 // Public list of businesses for the sign-in screen (no sensitive data)
 app.get('/api/auth/businesses', (_req, res) => {
+  const demoEntryAllowed = !isProductionRuntime();
   const list = listAllBusinesses().map((b) => ({
     id: b.id,
     name: b.name,
     tradeSegment: b.tradeSegment,
     demoUnlocked: b.demoUnlocked,
+    demoEntryAvailable: b.demoUnlocked && demoEntryAllowed,
   }));
   res.json({ businesses: list });
 });

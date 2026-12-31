@@ -6,6 +6,10 @@ import type { UserAccount } from '../engine/types.ts';
 export interface GateBusiness {
   id: string;
   name: string;
+  tradeSegment?: string;
+  demoUnlocked?: boolean;
+  /** True only when this unlocked fixture can be entered on a non-production server. */
+  demoEntryAvailable?: boolean;
 }
 
 interface AuthGateProps {
@@ -14,8 +18,9 @@ interface AuthGateProps {
   selectedId?: string;
   /** Set when a business is already open behind the gate, so switching can be called off. */
   onBack?: { label: string; run: () => void };
-  /** `registered` is true when this sign-in created the business, so its first-run setup can follow. */
-  onSignedIn: (token: string, user: UserAccount, info?: { registered: boolean }) => Promise<void>;
+  onDemoEnter: (businessId: string) => Promise<{ token: string; user: UserAccount; setupRequired?: boolean }>;
+  /** `registered` is true when this sign-in created the business; setupRequired also supports the empty demo fixture. */
+  onSignedIn: (token: string, user: UserAccount, info?: { registered: boolean; setupRequired?: boolean }) => Promise<void>;
 }
 
 const FIELD =
@@ -41,8 +46,10 @@ export function AuthGate({ businesses, selectedId, onBack, onSignedIn }: AuthGat
   const [newPassword, setNewPassword] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
 
-  const businessLabel = businesses.find((b) => b.id === businessId)?.name ?? '';
+  const selectedBusiness = businesses.find((b) => b.id === businessId);
+  const businessLabel = selectedBusiness?.name ?? '';
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -65,6 +72,23 @@ export function AuthGate({ businesses, selectedId, onBack, onSignedIn }: AuthGat
     } catch (err) {
       setError(err instanceof Error ? err.message : t('ورود ناموفق', 'Could not sign in'));
       setBusy(false);
+    }
+  };
+
+  const enterDemo = async () => {
+    if (!selectedBusiness?.demoEntryAvailable || demoBusy || busy) return;
+    setDemoBusy(true);
+    setError(null);
+    try {
+      const result = await onDemoEnter(selectedBusiness.id);
+      await onSignedIn(result.token, result.user, {
+        registered: false,
+        setupRequired: result.setupRequired === true,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('ورود آزمایشی ناموفق بود', 'Demo entry failed'));
+    } finally {
+      setDemoBusy(false);
     }
   };
 
@@ -107,11 +131,33 @@ export function AuthGate({ businesses, selectedId, onBack, onSignedIn }: AuthGat
               <span className="text-xs text-[var(--text-secondary)]">{t('کسب‌وکار', 'Business')}</span>
               <select value={businessId} onChange={(e) => setBusinessId(e.target.value)} className={FIELD}>
                 {businesses.map((b) => (
-                  <option key={b.id} value={b.id}>{b.name}</option>
+                  <option key={b.id} value={b.id}>
+                    {b.name}{b.demoEntryAvailable ? t(' · نمونه', ' · Demo') : ''}
+                  </option>
                 ))}
               </select>
             </label>
           )
+        )}
+
+        {!registering && selectedBusiness?.demoEntryAvailable && (
+          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-muted)] p-3 space-y-2">
+            <button
+              type="button"
+              data-testid="auth-demo-entry"
+              onClick={() => void enterDemo()}
+              disabled={demoBusy || busy}
+              className={PRIMARY + ' w-full'}
+            >
+              {demoBusy
+                ? t('در حال ورود به محیط نمونه…', 'Opening demo workspace…')
+                : t('ورود سریع به محیط نمونه', 'Enter demo workspace')}
+            </button>
+            <p className="text-xs leading-5 text-[var(--text-secondary)]">
+              {t('ورود با نقش مالک و بدون رمز عبور؛ اطلاعات این محیط ساختگی و مخصوص بررسی برنامه است.',
+                'Enters as the owner without a password. All data in this workspace is fictional and for testing only.')}
+            </p>
+          </div>
         )}
 
         {field(t('شماره موبایل یا ایمیل', 'Phone or email'), phone, setPhone, { autoComplete: 'username' })}
