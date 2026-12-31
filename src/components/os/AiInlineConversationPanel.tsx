@@ -13,6 +13,15 @@ import {
   X,
 } from 'lucide-react';
 import type { AgentDraftPreview } from '../AssistantWorkspaceView.tsx';
+import { ReplyEvidence } from '../assistant/ReplyEvidence.tsx';
+import { scrollThreadToLatest } from '../assistant/threadScroll.ts';
+import {
+  type AgentFigureCaution,
+  type AgentReplyPart,
+  readFigureCaution,
+  readReplyParts,
+} from '../../engine/assistantReply.ts';
+import { assistantToolLabels } from '../../lib/assistantToolLabels.ts';
 import { roundHalfUp } from '../../engine/money.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import { safeReadJson } from '../../lib/http.ts';
@@ -41,6 +50,10 @@ interface InlineMessage {
   toolsUsed?: string[];
   suggestedActions?: InlineSuggestion[];
   preparedDraft?: AgentDraftPreview;
+  /** Table, bars and source documents the server's tools built for this answer. */
+  evidence?: AgentReplyPart[];
+  /** Figures in the model's wording that the recorded data does not hold. */
+  figureCaution?: AgentFigureCaution | null;
   processingMs?: number;
 }
 
@@ -119,6 +132,8 @@ function mapConversationMessages(conversation: PersistedConversation): InlineMes
         metadata.preparedDraft && typeof metadata.preparedDraft === 'object'
           ? metadata.preparedDraft as AgentDraftPreview
           : undefined,
+      evidence: readReplyParts(metadata.evidence),
+      figureCaution: readFigureCaution(metadata.figureCaution),
       processingMs: typeof metadata.processingMs === 'number' ? metadata.processingMs : undefined,
     };
   });
@@ -165,6 +180,12 @@ export function AiInlineConversationPanel({
   const busyRef = useRef(false);
   const loadedScopeRef = useRef<string | null>(null);
   const conversationHydratingRef = useRef(true);
+
+  /** A source document is opened where its list is; the panel steps aside, as it does for a suggested screen. */
+  const openSourceList = useCallback((section: string, subTab?: string) => {
+    onNavigate(section as NavSection, subTab);
+    onClose();
+  }, [onNavigate, onClose]);
 
   const welcomeMessage = useCallback((): InlineMessage => ({
     id: 'beris-inline-welcome',
@@ -280,6 +301,8 @@ export function AiInlineConversationPanel({
         aiStatus?: AssistantStatus;
         toolsUsed?: string[];
         preparedDraft?: AgentDraftPreview;
+        evidence?: unknown;
+        figureCaution?: unknown;
         memorySaved?: unknown;
         processingMs?: number;
       }>(response, t('پاسخ دستیار دریافت نشد.', 'The assistant response could not be loaded.'));
@@ -296,6 +319,8 @@ export function AiInlineConversationPanel({
         suggestedActions: data.answer.suggestedActions ?? [],
         toolsUsed: data.toolsUsed ?? [],
         preparedDraft: data.preparedDraft,
+        evidence: readReplyParts(data.evidence),
+        figureCaution: readFigureCaution(data.figureCaution),
         processingMs: data.processingMs,
       }]));
       if (data.memorySaved) await onRefreshWorkspace();
@@ -445,9 +470,8 @@ export function AiInlineConversationPanel({
 
   useEffect(() => {
     if (!open) return;
-    const node = scrollRef.current;
-    if (node && typeof node.scrollTo === 'function') node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
-  }, [messages, busy, open, historyOpen]);
+    scrollThreadToLatest(scrollRef.current);
+  }, [messages, busy, open, historyOpen, expanded]);
 
   const visibleMessages = expanded || historyOpen ? messages : messages.slice(-2);
   const lastUserMessage = [...messages].reverse().find((item) => item.role === 'user') ?? null;
@@ -673,7 +697,7 @@ export function AiInlineConversationPanel({
           ) : (
             <>
               {lastUserMessage && (
-                <p className="text-[12px] text-white/55 leading-relaxed whitespace-pre-wrap break-words">
+                <p data-thread-message className="text-[12px] text-white/55 leading-relaxed whitespace-pre-wrap break-words">
                   {lastUserMessage.text}
                 </p>
               )}
@@ -689,6 +713,12 @@ export function AiInlineConversationPanel({
                   <div className="text-[14px] leading-[1.75] text-white/95 whitespace-pre-wrap break-words">
                     {lastAssistantMessage.text}
                   </div>
+                  <ReplyEvidence
+                    tone="island"
+                    parts={lastAssistantMessage.evidence}
+                    caution={lastAssistantMessage.figureCaution}
+                    onOpen={openSourceList}
+                  />
                   {(lastAssistantMessage.providerName || (lastAssistantMessage.toolsUsed && lastAssistantMessage.toolsUsed.length > 0)) && (
                     <div className="flex items-center flex-wrap gap-2 text-[12px] text-white/50">
                       {lastAssistantMessage.providerName && <span>{lastAssistantMessage.providerName}</span>}
@@ -698,8 +728,8 @@ export function AiInlineConversationPanel({
                           {(Math.round(lastAssistantMessage.processingMs / 100) / 10).toFixed(1)}s
                         </span>
                       )}
-                      {lastAssistantMessage.toolsUsed && lastAssistantMessage.toolsUsed.slice(0, 4).map((tool) => (
-                        <span key={tool} className="px-2 py-0.5 rounded-full bg-white/[0.08] text-white/60 text-[12px]">{tool}</span>
+                      {assistantToolLabels(lastAssistantMessage.toolsUsed, lang).slice(0, 4).map((label) => (
+                        <span key={label} className="px-2 py-0.5 rounded-full bg-white/[0.08] text-white/70 text-[12px]">{label}</span>
                       ))}
                     </div>
                   )}
@@ -802,9 +832,12 @@ export function AiInlineConversationPanel({
               {t('در حال بازیابی گفتگوی قبلی…', 'Restoring your last conversation…')}
             </div>
           ) : visibleMessages.map((message) => (
-            <article key={message.id} className={'flex ' + (message.role === 'user' ? 'justify-start' : 'justify-end')}>
+            <article key={message.id} data-thread-message className={'flex ' + (message.role === 'user' ? 'justify-start' : 'justify-end')}>
               <div className={'max-w-[88%] min-w-0 px-3.5 py-2.5 ' + (message.role === 'user' ? 'ai-bubble-user' : 'ai-bubble-assistant')}>
                 <div className="text-[12.5px] leading-relaxed whitespace-pre-wrap break-words">{message.text}</div>
+                {message.role === 'assistant' && (
+                  <ReplyEvidence tone="island" parts={message.evidence} caution={message.figureCaution} onOpen={openSourceList} />
+                )}
                 {message.role === 'assistant' && message.providerName && (
                   <div className="mt-2 flex items-center flex-wrap gap-2 text-[12px] text-white/50">
                     <span>{message.providerName}</span>
@@ -818,8 +851,8 @@ export function AiInlineConversationPanel({
                 )}
                 {message.toolsUsed && message.toolsUsed.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">
-                    {message.toolsUsed.slice(0, 4).map((tool) => (
-                      <span key={tool} className="px-2 py-0.5 rounded-full bg-white/[0.08] text-[12px] text-white/60">{tool}</span>
+                    {assistantToolLabels(message.toolsUsed, lang).slice(0, 4).map((label) => (
+                      <span key={label} className="px-2 py-0.5 rounded-full bg-white/[0.08] text-[12px] text-white/70">{label}</span>
                     ))}
                   </div>
                 )}

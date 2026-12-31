@@ -15,6 +15,12 @@ import {
   Volume2,
   Wrench,
 } from 'lucide-react';
+import {
+  type AgentFigureCaution,
+  type AgentReplyPart,
+  readFigureCaution,
+  readReplyParts,
+} from '../engine/assistantReply.ts';
 import { computeAiAuthorityMetrics } from '../engine/governance.ts';
 import type { AiMemoryItem, UserRole } from '../engine/types.ts';
 import { useI18n } from '../i18n/index.tsx';
@@ -29,7 +35,10 @@ import {
 } from '../lib/voiceInput.ts';
 import { speakText, type Speaking } from '../lib/speechOutput.ts';
 import type { BusinessSubTab, FinanceSubTab, NavSection, WorkspaceSnapshot } from '../types/workspace.ts';
+import { assistantToolLabels } from '../lib/assistantToolLabels.ts';
 import { AiCommandCenterPanel } from './ai/AiCommandCenterPanel.tsx';
+import { ReplyEvidence } from './assistant/ReplyEvidence.tsx';
+import { scrollThreadToLatest } from './assistant/threadScroll.ts';
 import { MoreDetails } from './os/MoreDetails.tsx';
 
 export interface AgentDraftPreview {
@@ -61,6 +70,10 @@ interface AgentMessage {
   providerName?: string;
   toolsUsed?: string[];
   preparedDraft?: AgentDraftPreview;
+  /** Table, bars and source documents the server's tools built for this answer. */
+  evidence?: AgentReplyPart[];
+  /** Figures in the model's wording that the recorded data does not hold. */
+  figureCaution?: AgentFigureCaution | null;
   suggestedActions?: Array<{
     label: string;
     targetSection: NavSection;
@@ -173,11 +186,17 @@ export function AssistantWorkspaceView({
     []
   );
   const abortRef = useRef<AbortController | null>(null);
+  const threadRef = useRef<HTMLDivElement | null>(null);
   const [memError, setMemError] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversationLoading, setConversationLoading] = useState(true);
+  // A new question or answer is brought into view from its first line, also when the conversation tab
+  // is opened; before this the thread stayed where it was and an answer could arrive out of sight.
+  useEffect(() => {
+    scrollThreadToLatest(threadRef.current);
+  }, [messages, busy, workspaceTab]);
   const [recording, setRecording] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -244,6 +263,8 @@ export function AssistantWorkspaceView({
               preparedDraft: metadata.preparedDraft && typeof metadata.preparedDraft === 'object'
                 ? metadata.preparedDraft as AgentDraftPreview
                 : undefined,
+              evidence: readReplyParts(metadata.evidence),
+              figureCaution: readFigureCaution(metadata.figureCaution),
             };
           }));
         }
@@ -301,6 +322,8 @@ export function AssistantWorkspaceView({
         aiStatus?: AssistantWorkspaceViewProps['aiStatus'];
         toolsUsed?: string[];
         preparedDraft?: AgentDraftPreview;
+        evidence?: unknown;
+        figureCaution?: unknown;
         memorySaved?: unknown;
       }>({
         url: '/api/ai/advisor',
@@ -332,6 +355,8 @@ export function AssistantWorkspaceView({
           providerName: ag.providerName,
           toolsUsed: data.toolsUsed,
           preparedDraft: data.preparedDraft,
+          evidence: readReplyParts(data.evidence),
+          figureCaution: readFigureCaution(data.figureCaution),
           suggestedActions: ag.suggestedActions,
         },
       ]);
@@ -773,7 +798,7 @@ export function AssistantWorkspaceView({
         </div>
 
         {/* Messages */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div ref={threadRef} className="flex-1 overflow-y-auto p-5 space-y-4">
           {conversationLoading && (
             <div className="text-xs text-[var(--text-secondary)] animate-pulse px-2" role="status">
               {t('در حال بازیابی گفتگوی قبلی…', 'Restoring previous conversation…')}
@@ -987,10 +1012,11 @@ const MessageBubble = memo(function MessageBubble({
   onNavigate: AssistantWorkspaceViewProps['onNavigate'];
   onSaveDraft: (draft: AgentDraftPreview, confirmNow: boolean) => Promise<void>;
 }) {
-  const { t, formatMoney } = useI18n();
+  const { t, lang, formatMoney } = useI18n();
   return (
     <div
       key={m.id}
+      data-thread-message
       className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}
     >
       <div
@@ -1002,17 +1028,25 @@ const MessageBubble = memo(function MessageBubble({
       >
         <div className="whitespace-pre-line">{m.text}</div>
 
+        {m.role === 'assistant' && (
+          <ReplyEvidence
+            parts={m.evidence}
+            caution={m.figureCaution}
+            onOpen={(section, subTab) => onNavigate(section as NavSection, subTab)}
+          />
+        )}
+
         {m.toolsUsed && m.toolsUsed.length > 0 && (
           <div className="mt-2.5 pt-2 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
-            <Wrench className="w-3 h-3 text-[var(--brand-primary)]" />
-            <span>{t('ابزارهای اجراشده:', 'Verified tools:')}</span>
-            {m.toolsUsed.map((tool) => (
-              <code
-                key={tool}
+            <Wrench className="w-3 h-3 text-[var(--brand-primary)]" aria-hidden="true" />
+            <span>{t('از روی داده‌های ثبت‌شده بررسی شد:', 'Checked against recorded data:')}</span>
+            {assistantToolLabels(m.toolsUsed, lang === 'en' ? 'en' : 'fa').map((label) => (
+              <span
+                key={label}
                 className="px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-hairline)]"
               >
-                {tool}
-              </code>
+                {label}
+              </span>
             ))}
           </div>
         )}

@@ -82,7 +82,9 @@ describe('inline AI conversation', () => {
     expect(await screen.findByText('فروش این ماه بر اساس اسناد ثبت‌شده بررسی شد.')).toBeTruthy();
     expect(screen.getByText('وضعیت فروش این ماه را بررسی کن')).toBeTruthy();
     expect(screen.getByText('Beris Agent')).toBeTruthy();
-    expect(screen.getByText('get_financial_snapshot')).toBeTruthy();
+    // The tool behind the answer is named the way a person would, never by its internal name.
+    expect(screen.getByText('خلاصهٔ مالی')).toBeTruthy();
+    expect(screen.queryByText('get_financial_snapshot')).toBeNull();
     expect(screen.getByText('0.9s')).toBeTruthy();
     expect(consumed).toHaveBeenCalledWith('dock_1');
 

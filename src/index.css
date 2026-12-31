@@ -1221,6 +1221,123 @@ body {
   .details-toggle svg { transition: none; }
 }
 
+/* Evidence under an assistant answer: bars, a compact table and the source documents behind the
+   disclosure. One set of rules for a page in either theme and for the dark island capsule. */
+.reply-evidence {
+  --ev-text: var(--text-primary);
+  --ev-muted: var(--text-secondary);
+  --ev-line: var(--border-hairline);
+  --ev-track: var(--bg-surface-muted);
+  --ev-fill: var(--brand-primary);
+  --ev-caution: var(--status-warning);
+  --ev-link: var(--brand-ink);
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  min-width: 0;
+  color: var(--ev-text);
+}
+.reply-evidence-island {
+  --ev-text: rgba(248, 250, 252, 0.95);
+  --ev-muted: rgba(248, 250, 252, 0.7);
+  --ev-line: rgba(255, 255, 255, 0.14);
+  --ev-track: rgba(255, 255, 255, 0.1);
+  --ev-fill: rgba(255, 255, 255, 0.74);
+  --ev-caution: #FCD34D;
+  --ev-link: #fff;
+}
+.reply-evidence-block { display: grid; gap: 6px; min-width: 0; margin: 0; }
+.reply-evidence-title {
+  caption-side: top;
+  padding-bottom: 4px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--ev-muted);
+  text-align: start;
+}
+.reply-evidence-note { font-size: var(--fs-12); line-height: 1.7; color: var(--ev-muted); }
+.reply-evidence-caution {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--ev-caution);
+  font-size: var(--fs-13);
+  line-height: 1.7;
+  color: var(--ev-text);
+}
+.reply-evidence-caution svg { margin-top: 4px; color: var(--ev-caution); }
+
+.reply-evidence-bars { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.reply-evidence-bars li {
+  display: grid;
+  grid-template-columns: minmax(84px, 36%) minmax(40px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 22px;
+  font-size: var(--fs-12);
+}
+.reply-evidence-bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-evidence-bar-track { display: block; height: 8px; border-radius: 4px; background: var(--ev-track); overflow: hidden; }
+.reply-evidence-bar-fill { display: block; height: 100%; border-radius: 4px; background: var(--ev-fill); }
+.reply-evidence-bar-value { min-width: 3ch; text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.reply-evidence-table-wrap { overflow-x: auto; }
+.reply-evidence-table { width: 100%; border-collapse: collapse; font-size: var(--fs-13); line-height: 1.6; }
+.reply-evidence-table th {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--ev-line);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--ev-muted);
+  text-align: start;
+  white-space: nowrap;
+}
+.reply-evidence-table td { padding: 6px 8px; border-bottom: 1px solid var(--ev-line); vertical-align: top; }
+.reply-evidence-table tbody tr:last-child td { border-bottom: 0; }
+.reply-evidence-table th:first-child,
+.reply-evidence-table td:first-child { padding-inline-start: 0; }
+.reply-evidence-table th:last-child,
+.reply-evidence-table td:last-child { padding-inline-end: 0; }
+.reply-evidence-table .is-number { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+.reply-evidence-sources { gap: 8px; }
+.reply-evidence-sources .details-toggle { min-height: 30px; padding-inline: 12px; font-size: var(--fs-12); }
+.reply-evidence-island .details-toggle { color: rgba(248, 250, 252, 0.86); border-color: var(--ev-line); }
+.reply-evidence-island .details-toggle:hover { color: #fff; background: rgba(255, 255, 255, 0.08); }
+.reply-evidence-island .more-details-hint { color: var(--ev-muted); }
+.reply-evidence-documents { display: grid; margin: 0; padding: 0; list-style: none; }
+.reply-evidence-documents li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--ev-line);
+  font-size: var(--fs-13);
+}
+.reply-evidence-document-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; line-height: 1.7; }
+.reply-evidence-documents li:last-child { border-bottom: 0; }
+.reply-evidence-document-name { font-weight: 600; }
+.reply-evidence-document-meta { font-size: var(--fs-12); color: var(--ev-muted); font-variant-numeric: tabular-nums; }
+.reply-evidence-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding-inline: 10px;
+  white-space: nowrap;
+  border: 1px solid var(--ev-line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--ev-link);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+.reply-evidence-open:hover { background: var(--ev-track); }
+
 /* The tab bar inside a section repeats the pages the open sidebar already lists; it shows only where
    the sidebar does not (collapsed rail, phones, a section hidden from the menu). */
 @media (min-width: 768px) {

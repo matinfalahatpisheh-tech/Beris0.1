@@ -32,6 +32,7 @@ import { computeDueIsoFromDays } from './server/ai/provider.ts';
 import { describeAiFailure, localAiFor, modelStatus, NO_MODEL_FA, noteAiFailure, readWithAi, runAiTask } from './server/ai/sources.ts';
 import { registerLocalAiRoutes } from './server/routes/localAi.ts';
 import { runBusinessAgent } from './server/ai/agent.ts';
+import { readFigureCaution, readReplyParts } from './src/engine/assistantReply.ts';
 import {
   type AuthenticatedRequest,
   ensureServerSessionSecret,
@@ -1924,6 +1925,8 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
         ? savedResponse.responseMetadata.toolsUsed.filter((item): item is string => typeof item === 'string').slice(0, 20)
         : [],
       preparedDraft: savedResponse.responseMetadata?.preparedDraft ?? undefined,
+      evidence: readReplyParts(savedResponse.responseMetadata?.evidence),
+      figureCaution: readFigureCaution(savedResponse.responseMetadata?.figureCaution) ?? undefined,
       memorySaved: savedResponse.responseMetadata?.memorySaved ?? undefined,
       aiStatus: savedResponse.responseMetadata?.aiStatus ?? undefined,
       executionMetrics: savedResponse.responseMetadata?.executionMetrics ?? undefined,
@@ -1979,6 +1982,9 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       responseMetadata: {
         toolsUsed: result.toolsUsed,
         preparedDraft: result.preparedDraft ?? null,
+        // Built by the tools from stored documents; the screen shows them under the text when the thread is opened again.
+        evidence: result.evidence ?? [],
+        figureCaution: result.figureCaution ?? null,
         memorySaved: result.memorySaved ?? null,
         aiStatus: result.aiStatus ?? null,
         executionMetrics: result.executionMetrics ?? null,
@@ -1995,6 +2001,8 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
             ? replay.responseMetadata.toolsUsed.filter((item): item is string => typeof item === 'string').slice(0, 20)
             : result.toolsUsed,
           preparedDraft: replay.responseMetadata?.preparedDraft ?? undefined,
+          evidence: readReplyParts(replay.responseMetadata?.evidence),
+          figureCaution: readFigureCaution(replay.responseMetadata?.figureCaution) ?? undefined,
           memorySaved: replay.responseMetadata?.memorySaved ?? undefined,
           aiStatus: replay.responseMetadata?.aiStatus ?? result.aiStatus,
           executionMetrics: replay.responseMetadata?.executionMetrics ?? result.executionMetrics,
@@ -2018,6 +2026,8 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       aiStatus: result.aiStatus,
       toolsUsed: result.toolsUsed,
       preparedDraft: result.preparedDraft,
+      evidence: result.evidence ?? [],
+      figureCaution: result.figureCaution,
       memorySaved: result.memorySaved,
       executionMetrics: result.executionMetrics,
       processingMs,
