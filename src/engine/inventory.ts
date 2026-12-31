@@ -4,11 +4,13 @@ import { toPersianDigits } from './persian.ts';
 import type {
   AbcInventoryItem,
   BatchAllocationRecord,
+  CashFlowForecast,
   InventoryMovement,
   InventoryValuationMethod,
   InvoiceRecord,
   Product,
   ProductBatch,
+  ProfitAndLossSummary,
   StockValuationLayer,
   Warehouse,
 } from './types.ts';
@@ -326,6 +328,30 @@ export interface DigitalTwinSimulationResult {
   assumptions: string[];
   summaryTextFa: string;
   summaryTextEn: string;
+}
+
+/**
+ * The simulator's starting figures, read from the books: the cost of goods is the cost of what was sold
+ * (plus purchases booked straight to cost where stock is not kept in the ledger), and what falls due in
+ * thirty days comes from the thirty-day forecast.
+ */
+export function digitalTwinBaseFromBooks(
+  pnl: Pick<ProfitAndLossSummary, 'netSalesRial' | 'cogsRial' | 'purchasesRial' | 'expensesRial'>,
+  liquidRial: number,
+  forecast30: Pick<CashFlowForecast, 'horizonDays' | 'totalInflowRial' | 'totalOutflowRial'>
+): Pick<
+  DigitalTwinSimulationInput,
+  'baseRevenueRial' | 'baseCostOfGoodsRial' | 'baseExpensesRial' | 'baseLiquidRial' | 'baseReceivables30dRial' | 'basePayables30dRial'
+> {
+  if (forecast30.horizonDays !== 30) throw new Error('پیش‌بینی شبیه‌ساز باید ۳۰ روزه باشد.');
+  return {
+    baseRevenueRial: Math.max(pnl.netSalesRial, 1),
+    baseCostOfGoodsRial: (pnl.cogsRial ?? 0) + pnl.purchasesRial,
+    baseExpensesRial: pnl.expensesRial,
+    baseLiquidRial: liquidRial,
+    baseReceivables30dRial: forecast30.totalInflowRial,
+    basePayables30dRial: forecast30.totalOutflowRial,
+  };
 }
 
 export function computeWhatIfDigitalTwin(input: DigitalTwinSimulationInput): DigitalTwinSimulationResult {

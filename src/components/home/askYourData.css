@@ -1,4 +1,5 @@
-/* Ask your data: one question field, ready questions, then one sentence, one chart, one basis line.
+/* Ask your data: one question field, a few ready questions, then the sentence, one chart and one basis line.
+   The table, the comparison and the source documents wait behind one disclosure.
    Single series: the accent carries the marks; all text wears text tokens. */
 .ask-form { display: flex; gap: var(--space-2); }
 .ask-input {
@@ -27,7 +28,9 @@
 .ask-input:focus-visible,
 .ask-submit:focus-visible,
 .ask-chip:focus-visible,
-.ask-toggle:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
+.ask-more:focus-visible,
+.ask-source-open:focus-visible,
+.ask-table-wrap:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 2px; }
 
 .ask-suggestions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
 .ask-chip {
@@ -43,25 +46,28 @@
 }
 .ask-chip:hover { border-color: var(--border-control); }
 .ask-chip[aria-pressed="true"] { background: var(--brand-primary-soft); border-color: var(--brand-primary); color: var(--brand-ink); }
-.ask-note { margin-top: var(--space-3); font-size: var(--fs-13); line-height: 22px; color: var(--text-secondary); }
+/* The quiet control that shows the rest of the ready questions: text only, so it does not read as one more chip. */
+.ask-more {
+  min-height: 32px;
+  padding-inline: 8px;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-13);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ask-more:hover { color: var(--text-primary); }
+.ask-note { margin-top: var(--space-3); display: grid; gap: var(--space-2); font-size: var(--fs-13); line-height: 22px; color: var(--text-primary); }
+.ask-note-offers { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--text-secondary); }
 
 .ask-answer { margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border-hairline); display: grid; gap: var(--space-3); }
-.ask-answer-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
-.ask-answer-title { font-size: var(--fs-15); line-height: var(--lh-15); font-weight: 600; color: var(--text-primary); }
-.ask-summary { margin-top: 2px; font-size: var(--fs-13); line-height: 22px; color: var(--text-secondary); }
-.ask-toggle {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding-inline: 12px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-hairline);
-  color: var(--text-secondary);
-  font-size: var(--fs-12);
-  cursor: pointer;
-}
+/* The sentence is the answer; its title is only a caption above it. */
+.ask-answer-title { font-size: var(--fs-12); line-height: var(--lh-12); font-weight: 500; color: var(--text-secondary); }
+.ask-summary { margin-top: 4px; font-size: var(--fs-15); line-height: 26px; font-weight: 600; color: var(--text-primary); }
+.ask-caveat { margin-top: 6px; font-size: var(--fs-13); line-height: 22px; color: var(--text-secondary); }
+.ask-chart { display: grid; gap: 6px; }
+.ask-chart-name { font-size: var(--fs-12); line-height: var(--lh-12); color: var(--text-secondary); }
 .ask-basis { font-size: var(--fs-12); line-height: var(--lh-12); color: var(--text-secondary); }
 
 /* Bars: thin, rounded at the data end, anchored to the reading edge, value beside each. */
@@ -97,3 +103,59 @@
 .ask-table th, .ask-table td { padding: 8px 4px; text-align: start; border-bottom: 1px solid var(--border-hairline); color: var(--text-primary); font-weight: 400; }
 .ask-table thead th { color: var(--text-secondary); font-size: var(--fs-12); }
 .ask-table td { text-align: end; font-weight: 600; }
+
+/* Behind the disclosure: the comparison, the same figures as a table, and the documents they come from. */
+.ask-details { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ask-details-hint { font-size: var(--fs-12); color: var(--text-secondary); }
+.ask-details-body { flex: 1 0 100%; min-width: 0; display: grid; gap: var(--space-4); }
+.ask-compare { font-size: var(--fs-13); line-height: 22px; color: var(--text-secondary); }
+.ask-compare strong { color: var(--text-primary); font-weight: 600; }
+.ask-table-wrap { max-height: 320px; overflow: auto; border-radius: var(--radius-md); }
+.ask-table thead th { position: sticky; top: 0; background: var(--bg-surface-solid); text-align: end; }
+.ask-table thead th:first-child { text-align: start; }
+
+.ask-sources { display: grid; gap: var(--space-2); }
+.ask-sources-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-2); font-size: var(--fs-12); color: var(--text-secondary); }
+.ask-sources-head h4 { font-size: var(--fs-13); font-weight: 600; color: var(--text-primary); }
+.ask-sources ul { display: grid; }
+.ask-source {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) auto auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 36px;
+  padding-block: 4px;
+  border-bottom: 1px solid var(--border-hairline);
+  font-size: var(--fs-13);
+  color: var(--text-primary);
+}
+.ask-source:last-child { border-bottom: 0; }
+.ask-source-name,
+.ask-source-party { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-source-open {
+  justify-self: start;
+  max-width: 100%;
+  min-height: 28px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  color: var(--brand-ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--brand-ink) 40%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.ask-source-open:hover { text-decoration-color: var(--brand-ink); }
+.ask-source-party,
+.ask-source-date { color: var(--text-secondary); }
+.ask-source-date { white-space: nowrap; }
+.ask-source-amount { font-weight: 600; white-space: nowrap; text-align: end; }
+@media (max-width: 559px) {
+  .ask-source { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
+  .ask-source-party { order: 3; }
+  .ask-source-date { order: 4; text-align: end; }
+}

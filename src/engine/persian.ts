@@ -106,7 +106,8 @@ export function parsePersianInteger(input: string): number | null {
   return Number.isSafeInteger(num) ? num : null;
 }
 
-const WORD_NUMBERS: Record<string, number> = {
+/** Persian number words up to the hundreds, as they are spoken. */
+export const WORD_NUMBERS: Record<string, number> = {
   یک: 1,
   یه: 1,
   دو: 2,

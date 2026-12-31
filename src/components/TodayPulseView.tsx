@@ -32,6 +32,7 @@ import {
   monthlyNetSalesRial,
   performThreeWayMatch,
 } from '../engine/accounting.ts';
+import { biAccessFromAuth, type BiData } from '../engine/biQuery.ts';
 import { jalaliDateLabel, jalaliLongLabel, todayIsoDate } from '../engine/jalali.ts';
 import { formatToman } from '../engine/money.ts';
 import type { PodHandoffItem, RoleId } from '../engine/osContracts.ts';
@@ -277,6 +278,23 @@ export function TodayPulseView({
         : [],
     [ledger, workspace.parties, workspace.invoices, workspace.checks, workspace.journalEntries, today]
   );
+  // "Ask your data" reads the same scoped snapshot the rest of the page does, and is told what this person may see.
+  const biData = useMemo<BiData>(
+    () => ({
+      invoices: workspace.invoices,
+      partyBalances,
+      asOfIso: today,
+      expenses: workspace.expenses,
+      checks: workspace.checks,
+      products: workspace.products,
+      warehouses: workspace.warehouses,
+      inventoryMovements: workspace.inventoryMovements,
+      users: workspace.users,
+      journalEntries: workspace.journalEntries,
+    }),
+    [workspace, partyBalances, today]
+  );
+  const biAccess = useMemo(() => biAccessFromAuth(workspace.authContext), [workspace.authContext]);
   const matchIssues = useMemo(
     () => (isFieldMode ? [] : performThreeWayMatch(workspace.invoices, workspace.products)),
     [isFieldMode, workspace.invoices, workspace.products]
@@ -585,6 +603,12 @@ export function TodayPulseView({
           activities={bundle.activities}
           invoices={workspace.invoices}
           partyBalances={partyBalances}
+          biData={biData}
+          biAccess={biAccess}
+          onOpenInvoice={(invoiceId) => {
+            const invoice = workspace.invoices.find((candidate) => candidate.id === invoiceId);
+            if (invoice) onSelectInvoice(invoice);
+          }}
           formatMoney={formatMoney}
           onOpenTarget={onOpenPillar}
           onOpenAllAttention={() => onOpenPillar('workflow', 'approvals')}

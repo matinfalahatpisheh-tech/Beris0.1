@@ -14,12 +14,13 @@ import {
 import {
   buildLedgerAggregate,
   computeBalanceSheet,
+  computeCashFlowForecast,
   computeCashFlowStatement,
   computeLiquiditySummary,
   computeProfitAndLoss,
 } from '../engine/accounting.ts';
 import { computeAnomalyAndCollusionRadar } from '../engine/governance.ts';
-import { computeInventoryAnalytics, computeWhatIfDigitalTwin } from '../engine/inventory.ts';
+import { computeInventoryAnalytics, computeWhatIfDigitalTwin, digitalTwinBaseFromBooks } from '../engine/inventory.ts';
 import { todayIsoDate } from '../engine/jalali.ts';
 import { tomanToRial } from '../engine/money.ts';
 import type { SourceTrace } from '../engine/types.ts';
@@ -90,19 +91,25 @@ export function AnalyticsCenterView({
       today,
       ledger
     );
-    return { pnl, liquidity };
-  }, [activeSubTab, workspace.journalEntries, workspace.invoices, workspace.checks, today, ledger]);
+    const forecast30 = computeCashFlowForecast(
+      workspace.journalEntries,
+      workspace.invoices,
+      workspace.checks,
+      workspace.parties,
+      today,
+      30,
+      'baseline',
+      undefined,
+      ledger
+    );
+    return digitalTwinBaseFromBooks(pnl, liquidity.totalLiquidRial, forecast30);
+  }, [activeSubTab, workspace.journalEntries, workspace.invoices, workspace.checks, workspace.parties, today, ledger]);
 
   const simResult = useMemo(
     () =>
       simBase
         ? computeWhatIfDigitalTwin({
-            baseRevenueRial: Math.max(simBase.pnl.netSalesRial, 1),
-            baseCostOfGoodsRial: simBase.pnl.purchasesRial,
-            baseExpensesRial: simBase.pnl.expensesRial,
-            baseLiquidRial: simBase.liquidity.totalLiquidRial,
-            baseReceivables30dRial: simBase.liquidity.receivablesDue7DaysRial * 2,
-            basePayables30dRial: simBase.liquidity.payablesDue7DaysRial * 2,
+            ...simBase,
             priceChangePct: pricePct,
             volumeChangePct: volumePct,
             collectionDelayDays: delayDays,

@@ -1000,6 +1000,49 @@ function isAgingSaleInvoice(inv: InvoiceRecord): boolean {
 }
 
 /**
+ * Spreads an open balance over the unpaid invoices behind it by how late each is, the newest invoice
+ * first; what no invoice explains counts as not yet due. `unpaid` is sorted in place (stable, idempotent).
+ */
+export function ageOpenBalance(
+  openRial: number,
+  unpaid: Array<Pick<InvoiceRecord, 'issueDateIso' | 'dueDateIso' | 'openBalanceRial' | 'remainingCreditRial'>> | undefined,
+  asOfIso: string
+): { aging: AgingBuckets; maxOverdueDays: number } {
+  const aging: AgingBuckets = {
+    currentRial: 0,
+    days1To30Rial: 0,
+    days31To60Rial: 0,
+    days61To90Rial: 0,
+    over90DaysRial: 0,
+  };
+  let maxOverdueDays = 0;
+  if (openRial <= 0) return { aging, maxOverdueDays };
+
+  let remainingToAllocate = openRial;
+  const newestFirst = unpaid ? unpaid.sort((a, b) => b.issueDateIso.localeCompare(a.issueDateIso)) : [];
+  for (const inv of newestFirst) {
+    if (remainingToAllocate <= 0) break;
+    const portion = Math.min(remainingToAllocate, invoiceOpenBalanceRial(inv));
+    remainingToAllocate -= portion;
+    const overdue = diffDaysIso(inv.dueDateIso, asOfIso);
+    if (overdue <= 0) {
+      aging.currentRial += portion;
+    } else if (overdue <= 30) {
+      aging.days1To30Rial += portion;
+    } else if (overdue <= 60) {
+      aging.days31To60Rial += portion;
+    } else if (overdue <= 90) {
+      aging.days61To90Rial += portion;
+    } else {
+      aging.over90DaysRial += portion;
+    }
+    if (overdue > maxOverdueDays) maxOverdueDays = overdue;
+  }
+  if (remainingToAllocate > 0) aging.currentRial += remainingToAllocate;
+  return { aging, maxOverdueDays };
+}
+
+/**
  * Builds one party summary.
  * `agingSales` = the party's confirmed sale invoices with remaining credit, in input order
  * (sorted here, in place; sorting is stable and idempotent).
@@ -1021,44 +1064,7 @@ function summarizePartyBalance(
     // Positive means party owes the business; negative means business owes the party
     const netReceivableRial = (receivableDebit - receivableCredit) - (payableCredit - payableDebit);
 
-    const aging: AgingBuckets = {
-      currentRial: 0,
-      days1To30Rial: 0,
-      days31To60Rial: 0,
-      days61To90Rial: 0,
-      over90DaysRial: 0,
-    };
-    let maxOverdueDays = 0;
-
-    // Allocate outstanding receivable across unpaid confirmed sale invoices (FIFO-style)
-    if (netReceivableRial > 0) {
-      let remainingToAllocate = netReceivableRial;
-      const confirmedSales = agingSales
-        ? agingSales.sort((a, b) => b.issueDateIso.localeCompare(a.issueDateIso))
-        : [];
-
-      for (const inv of confirmedSales) {
-        if (remainingToAllocate <= 0) break;
-        const portion = Math.min(remainingToAllocate, invoiceOpenBalanceRial(inv));
-        remainingToAllocate -= portion;
-        const overdue = diffDaysIso(inv.dueDateIso, asOfIso);
-        if (overdue <= 0) {
-          aging.currentRial += portion;
-        } else if (overdue <= 30) {
-          aging.days1To30Rial += portion;
-        } else if (overdue <= 60) {
-          aging.days31To60Rial += portion;
-        } else if (overdue <= 90) {
-          aging.days61To90Rial += portion;
-        } else {
-          aging.over90DaysRial += portion;
-        }
-        if (overdue > maxOverdueDays) maxOverdueDays = overdue;
-      }
-      if (remainingToAllocate > 0) {
-        aging.currentRial += remainingToAllocate;
-      }
-    }
+    const { aging, maxOverdueDays } = ageOpenBalance(netReceivableRial, agingSales, asOfIso);
 
     // Deterministic Risk Score (0-100) based purely on bounced checks & overdue days
     const bouncedPenalty = Math.min(60, bouncedChecksCount * 30);
@@ -1359,10 +1365,32 @@ export function generateJournalForSettlement(
   };
 }
 
+/** Both ends included; a missing end is open. Dates are compared by their day (YYYY-MM-DD). */
+export interface DateRangeIso {
+  fromIso?: string;
+  toIso?: string;
+}
+
+/**
+ * Profit and loss of the whole books, or of the entries dated inside `range` when one is given.
+ * A ledger passed in covers the whole books, so it is used only when no range is asked for.
+ */
 export function computeProfitAndLoss(
   entries: JournalEntry[],
-  ledger: LedgerAggregate = buildLedgerAggregate(entries)
+  wholeLedger?: LedgerAggregate,
+  range?: DateRangeIso
 ): ProfitAndLossSummary {
+  const from = range?.fromIso?.slice(0, 10);
+  const to = range?.toIso?.slice(0, 10);
+  const ledger =
+    from || to
+      ? buildLedgerAggregate(
+          entries.filter((entry) => {
+            const day = entry.dateIso.slice(0, 10);
+            return (!from || day >= from) && (!to || day <= to);
+          })
+        )
+      : (wholeLedger ?? buildLedgerAggregate(entries));
   const byCode = (code: AccountCode) => ledger.accounts.get(code);
 
   // Revenue has credit balance (credit - debit)
