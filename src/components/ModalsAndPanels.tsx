@@ -610,7 +610,8 @@ export function QuickActionModal({
   prefillExpense?: ExpensePrefill | null;
   currentLiquidRial?: number;
   onClose: () => void;
-  onSubmitInvoice: (payload: Record<string, unknown>) => Promise<void>;
+  /** Answers `false` when nothing was saved and the form should stay open (the person went back to look again). */
+  onSubmitInvoice: (payload: Record<string, unknown>, info?: { grandTotalRial: number }) => Promise<void | false>;
   onSubmitCheck: (payload: Record<string, unknown>) => Promise<void>;
   onSubmitExpense: (payload: Record<string, unknown>) => Promise<void>;
   onSubmitParty: (payload: Record<string, unknown>) => Promise<void>;
@@ -875,7 +876,7 @@ export function QuickActionModal({
         ...(needsLot(l) ? { lotNumber: l.lotNumber?.trim(), expiryDateIso: l.expiryDateIso } : {}),
       }));
       const totalRial = invPreview?.grandTotalRial ?? 0;
-      await onSubmitInvoice({
+      const saved = await onSubmitInvoice({
         type: modalType,
         partyId,
         issueDateIso: today,
@@ -898,7 +899,8 @@ export function QuickActionModal({
           : {}),
         confirmNow: canPostInvoice,
         ...answer,
-      });
+      }, { grandTotalRial: totalRial });
+      if (saved === false) return;
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطا');

@@ -348,6 +348,8 @@ export default function App() {
   const [fatigueConfirm, setFatigueConfirm] = useState<{
     messageFa: string;
     onProceed: () => Promise<void>;
+    /** Runs when the person goes back to look again, so the form that asked can stay open. */
+    onCancel?: () => void;
   } | null>(null);
 
   // Offline-first & Conflict State (scoped per active business + user)
@@ -888,7 +890,7 @@ export default function App() {
   };
 
   const draftSavingRef = useRef(false);
-  const runWithFatigueGuard = async (isHighRisk: boolean, onProceed: () => Promise<void>) => {
+  const runWithFatigueGuard = async (isHighRisk: boolean, onProceed: () => Promise<void>, onCancel?: () => void) => {
     const check = checkApprovalFatigue({
       recentTimestampsMs: recentRiskyApprovalsRef.current,
       isHighRisk,
@@ -901,6 +903,7 @@ export default function App() {
           setRecentRiskyApprovals(recentRiskyApprovalsRef.current);
           await onProceed();
         },
+        onCancel,
       });
       return;
     }
@@ -3027,18 +3030,32 @@ export default function App() {
               navigateTo('home');
               setImportWizardOpen(true);
             }}
-            onSubmitInvoice={async (payload) => {
-              const res = await apiMutate('/api/invoices', 'POST', payload, 'ثبت فاکتور');
-              // Queued offline: the queue has already said so. Otherwise say what really happened.
-              if (!res) return;
-              const saved = res.invoice as { id?: string; status?: string } | undefined;
-              showToast(
-                saved?.status === 'draft'
-                  ? i18n.t('پیش‌نویس ذخیره شد و منتظر تأیید است ✓', 'Draft saved, waiting for approval ✓')
-                  : i18n.t('فاکتور ثبت قطعی شد ✓', 'Invoice posted ✓'),
-                saved?.id
-              );
-            }}
+            onSubmitInvoice={(payload, info) =>
+              // Posting from this form counts toward the same pause as confirming drafts. The form waits for the
+              // answer: `false` means the person went back to look again and nothing was saved.
+              new Promise<void | false>((resolve, reject) => {
+                const save = async () => {
+                  try {
+                    const res = await apiMutate('/api/invoices', 'POST', payload, 'ثبت فاکتور');
+                    // Queued offline: the queue has already said so. Otherwise say what really happened.
+                    if (res) {
+                      const saved = res.invoice as { id?: string; status?: string } | undefined;
+                      showToast(
+                        saved?.status === 'draft'
+                          ? i18n.t('پیش‌نویس ذخیره شد و منتظر تأیید است ✓', 'Draft saved, waiting for approval ✓')
+                          : i18n.t('فاکتور ثبت قطعی شد ✓', 'Invoice posted ✓'),
+                        saved?.id
+                      );
+                    }
+                    resolve();
+                  } catch (err) {
+                    reject(err);
+                  }
+                };
+                const posts = payload.confirmNow === true && isHighValueDocument(info?.grandTotalRial ?? 0);
+                void runWithFatigueGuard(posts, save, () => resolve(false));
+              })
+            }
             onSubmitCheck={async (payload) => {
               await apiMutate('/api/checks', 'POST', payload, 'ثبت چک');
               showToast('چک صیادی ثبت شد ✓');
@@ -3073,7 +3090,11 @@ export default function App() {
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
-                    onClick={() => setFatigueConfirm(null)}
+                    onClick={() => {
+                      const cancel = fatigueConfirm.onCancel;
+                      setFatigueConfirm(null);
+                      cancel?.();
+                    }}
                     className="min-h-[38px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-xs font-medium cursor-pointer"
                   >
                     انصراف و بررسی دوباره
