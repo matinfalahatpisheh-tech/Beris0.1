@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BerisActivityCapsule } from '../BerisActivityCapsule.tsx';
 import type { CapsuleEvent } from '../../os/capsuleTypes.ts';
-import { ISLAND_HEADER_SLOT_ID, ISLAND_MOBILE_CAPSULE_SLOT_ID } from '../slotIds.ts';
+import { BERIS_CAPSULE_PREFERENCES_EVENT, ISLAND_HEADER_SLOT_ID, ISLAND_MOBILE_CAPSULE_SLOT_ID } from '../slotIds.ts';
 
 function addSlots() {
   const desktop = document.createElement('div');
@@ -36,6 +36,7 @@ describe('BerisActivityCapsule', () => {
     document.getElementById(ISLAND_MOBILE_CAPSULE_SLOT_ID)?.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
     vi.useRealTimers();
     window.localStorage.clear();
     window.localStorage.clear();
@@ -157,6 +158,32 @@ describe('BerisActivityCapsule', () => {
     expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
   });
 
+
+  it('persists per-user capsule visibility and pin preferences', async () => {
+    addSlots();
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event()} />);
+    await screen.findByTestId('beris-activity-capsule');
+
+    act(() => window.dispatchEvent(new Event(BERIS_CAPSULE_PREFERENCES_EVENT)));
+    expect(screen.getByRole('button', { name: 'شخصی‌سازی فعالیت‌ها' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /اسناد/ }));
+    let stored = JSON.parse(window.localStorage.getItem('beris.activity-prefs.business-1.buyer-1') ?? '{}');
+    expect(stored.hiddenKinds).toContain('document');
+    expect(screen.queryByText('فاکتور خرید تأمین‌کننده')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /اسناد/ }));
+    expect(screen.getByText('فاکتور خرید تأمین‌کننده')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'سنجاق‌کردن این فعالیت' }));
+    stored = JSON.parse(window.localStorage.getItem('beris.activity-prefs.business-1.buyer-1') ?? '{}');
+    expect(stored.pinnedEventIds).toContain('purchase-scan-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'بازنشانی تنظیمات نمایش' }));
+    stored = JSON.parse(window.localStorage.getItem('beris.activity-prefs.business-1.buyer-1') ?? '{}');
+    expect(stored.hiddenKinds).toEqual([]);
+    expect(stored.pinnedEventIds).toEqual([]);
+  });
   it('uses the mobile slot on a narrow viewport', async () => {
     addSlots();
     vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
