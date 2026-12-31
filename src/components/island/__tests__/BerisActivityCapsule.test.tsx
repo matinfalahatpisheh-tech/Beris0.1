@@ -232,7 +232,8 @@ describe('BerisActivityCapsule', () => {
     fireEvent.click(screen.getByRole('button', { name: 'ادامه زمان‌سنج' }));
     expect(screen.getByRole('button', { name: 'مکث زمان‌سنج' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'پایان زمان‌سنج' }));
-    expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
+    vi.useRealTimers(); // exit animation is time-based; do not strand waitFor behind fake timers.
+    await waitFor(() => expect(screen.queryByTestId('beris-activity-capsule')).toBeNull(), { timeout: 1500 });
     expect(window.localStorage.getItem('beris.personal-timer.business-1.buyer-1')).toBeNull();
   });
 

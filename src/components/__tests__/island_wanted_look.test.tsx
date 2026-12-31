@@ -36,16 +36,16 @@ describe('Island: the resting pill carries every tool', () => {
     vi.restoreAllMocks();
   });
 
-  it('shows the core dock controls: voice, a unified attachment, history, tools and send', () => {
+  it('shows the core dock controls: voice, direct image capture, history, tools and send', () => {
     const props = renderIsland();
     const dock = island();
     expect(within(dock).getByRole('button', { name: 'دستور صوتی' })).toBeTruthy();
     expect(within(dock).getByRole('button', { name: 'ایجاد سریع' })).toBeTruthy();
     expect(within(dock).getByRole('button', { name: 'ارسال به بریس' })).toBeTruthy();
 
-    fireEvent.click(within(dock).getByRole('button', { name: 'افزودن تصویر یا فایل' }));
-    expect(props.onTriggerUploadFile).toHaveBeenCalledTimes(1);
-    expect(props.onTriggerScanCamera).not.toHaveBeenCalled();
+    fireEvent.click(within(dock).getByRole('button', { name: 'گرفتن عکس یا انتخاب تصویر' }));
+    expect(props.onTriggerScanCamera).toHaveBeenCalledTimes(1);
+    expect(props.onTriggerUploadFile).not.toHaveBeenCalled();
     expect(mode()).toBe('idle');
 
     fireEvent.click(within(dock).getByRole('button', { name: 'تاریخچه گفتگوهای بریس' }));
@@ -54,7 +54,7 @@ describe('Island: the resting pill carries every tool', () => {
 
   it('leaves out the attachment action when the shell gives no attachment handler', () => {
     renderIsland({ onTriggerScanCamera: undefined, onTriggerUploadFile: undefined });
-    expect(screen.queryByRole('button', { name: 'افزودن تصویر یا فایل' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'گرفتن عکس یا انتخاب تصویر' })).toBeNull();
   });
 
   it('keeps the inbox button beside the pill even when nothing is waiting', () => {

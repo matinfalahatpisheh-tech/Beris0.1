@@ -598,5 +598,7 @@ export function BerisActivityCapsule({
       </AnimatePresence>
     </div>
   );
-  return createPortal(content, portalTarget);
+  // A business/user change is a privacy boundary: changing the portal key unmounts the old
+  // activity subtree immediately, instead of retaining its content for an exit animation.
+  return createPortal(content, portalTarget, `${businessId}:${userId}`);
 }
