@@ -90,6 +90,17 @@ describe('BerisActivityCapsule', () => {
     await act(async () => Promise.resolve());
     expect(screen.queryByTestId('beris-activity-capsule')).toBeNull();
   });
+
+  it('redacts summaries that do not declare an active business audience', async () => {
+    addSlots();
+    render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" capsuleEvent={event({
+      audience: undefined,
+      title: 'نام مشتری و جزئیات اختصاصی خرید',
+    })} />);
+    const capsule = await screen.findByTestId('beris-activity-capsule');
+    expect(capsule.textContent).not.toContain('نام مشتری و جزئیات اختصاصی خرید');
+    expect(capsule.textContent).toContain('در حال پردازش سند');
+  });
   it('does not show an event addressed to a different user or workspace', async () => {
     addSlots();
     render(<BerisActivityCapsule businessId="business-1" userId="buyer-1" workspaceId="purchases" capsuleEvent={event({
