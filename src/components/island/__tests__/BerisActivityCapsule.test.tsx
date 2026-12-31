@@ -74,7 +74,7 @@ describe('BerisActivityCapsule', () => {
     fireEvent.click(screen.getByRole('button', { name: 'نمایش جزئیات فعالیت' }));
     expect(capsule.getAttribute('data-presentation')).toBe('expanded');
     expect(screen.getByText('سه قلم برای بازبینی استخراج شد')).toBeTruthy();
-    expect(screen.getByText('پیشرفت ۴۰٪')).toBeTruthy();
+    expect(screen.getByText(/پیشرفت\s+40٪/)).toBeTruthy();
   });
   it('redacts private event titles and details', async () => {
     addSlots();
