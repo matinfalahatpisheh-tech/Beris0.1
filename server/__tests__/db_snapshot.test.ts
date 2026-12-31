@@ -53,9 +53,11 @@ describe('db.ts workspace snapshot (temp database, never data/business.db)', () 
         (SELECT COUNT(*) FROM users u WHERE u.business_id = b.id) AS users,
         (SELECT COUNT(*) FROM parties p WHERE p.business_id = b.id) AS parties,
         (SELECT COUNT(*) FROM products p WHERE p.business_id = b.id) AS products,
-        (SELECT COUNT(*) FROM invoices i WHERE i.business_id = b.id) AS invoices
+        (SELECT COUNT(*) FROM invoices i WHERE i.business_id = b.id) AS invoices,
+        (SELECT COUNT(*) FROM warehouses w WHERE w.business_id = b.id) AS warehouses,
+        (SELECT COUNT(*) FROM work_pods wp WHERE wp.business_id = b.id) AS pods
        FROM businesses b ORDER BY b.id`
-    ).all() as Array<{ id: string; users: number; parties: number; products: number; invoices: number }>;
+    ).all() as Array<{ id: string; users: number; parties: number; products: number; invoices: number; warehouses: number; pods: number }>;
     const byId = new Map(counts.map((row) => [row.id, row]));
 
     expect(byId.get('biz_bahar')?.products).toBeGreaterThan(0);
@@ -63,7 +65,11 @@ describe('db.ts workspace snapshot (temp database, never data/business.db)', () 
     expect(byId.get('biz_medical')?.products).toBeGreaterThan(0);
     expect(byId.get('biz_medical')?.parties).toBeGreaterThan(0);
     expect(byId.get('biz_new')?.users).toBe(1);
+    expect(byId.get('biz_new')?.parties).toBe(0);
     expect(byId.get('biz_new')?.products).toBe(0);
+    expect(byId.get('biz_new')?.invoices).toBe(0);
+    expect(byId.get('biz_new')?.warehouses).toBe(0);
+    expect(byId.get('biz_new')?.pods).toBe(0);
   });
 
   it('keeps the exact snapshot field set and the unscoped list of all businesses', () => {

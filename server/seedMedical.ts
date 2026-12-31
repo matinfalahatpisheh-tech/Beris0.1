@@ -25,7 +25,7 @@ import type {
 import { hashPassword } from './auth.ts';
 import { runInTransaction } from './services/transaction.ts';
 
-export const DEMO_BUSINESS_IDS: ReadonlySet<string> = new Set(['biz_bahar', 'biz_new', 'biz_medical']);
+export const DEMO_BUSINESS_IDS: ReadonlySet<string> = new Set(['biz_bahar', 'biz_medical']);
 
 /** Demo businesses exist for the automated tests, which ask for them with BERIS_DEMO_FIXTURES=1 (vite.config.ts). */
 export function shouldSeedDemoFixtures(
@@ -53,15 +53,6 @@ export function ensureDefaultWarehousesAndMemoriesForBahar(db: DatabaseSync): vo
     ).run('wh_bahar_cold', 'biz_bahar', 'سردخانه لبنیات', 'WH-02', 'انبار یخچالی شرق', 0, nowIso);
   }
 
-  const newWhCount = db
-    .prepare("SELECT COUNT(*) as c FROM warehouses WHERE business_id = 'biz_new'")
-    .get() as { c: number };
-  if (newWhCount.c === 0) {
-    db.prepare(
-      `INSERT INTO warehouses (id, business_id, name, code, location, is_default, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    ).run('wh_new_main', 'biz_new', 'انبار اصلی', 'WH-01', 'دفتر مرکزی', 1, nowIso);
-  }
 
   const memCount = db
     .prepare("SELECT COUNT(*) as c FROM ai_memories WHERE business_id = 'biz_bahar'")
