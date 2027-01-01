@@ -82,7 +82,7 @@ export function validateBase64Image(
 
   const approxBytes = Math.floor((stripped.length * 3) / 4);
   if (approxBytes <= 0 || approxBytes > MAX_IMAGE_BYTES) {
-    throw new Error('حجم تصویر باید کمتر از ۶ مگابایت باشد.');
+    throw new Error('حجم تصویر باید حداکثر ۶ مگابایت باشد.');
   }
 
   return { cleanBase64: stripped, mimeType: mime, byteSize: approxBytes };

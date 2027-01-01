@@ -2163,7 +2163,7 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
     }
     const approxBytes = Math.floor((cleanPdfBase64.length * 3) / 4);
     if (approxBytes <= 0 || approxBytes > 6 * 1024 * 1024) {
-      res.status(400).json({ error: 'حجم فایل PDF باید کمتر از ۶ مگابایت باشد.' });
+      res.status(400).json({ error: 'حجم فایل PDF باید حداکثر ۶ مگابایت باشد.' });
       return;
     }
     if (providerMode === 'local') {
